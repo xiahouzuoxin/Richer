@@ -9,7 +9,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: command -v xcodegen || brew install xcodegen
@@ -23,3 +23,16 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - run: tools/tests/run-agent-tests.sh
+      - name: Launch packaged app on macOS
+        run: |
+          volume="$RUNNER_TEMP/RicherImage"
+          mkdir "$volume"
+          hdiutil attach -readonly -nobrowse -mountpoint "$volume" Richer-Agent-0.4.0.dmg
+          trap 'hdiutil detach "$volume"' EXIT
+          ditto "$volume/Richer.app" "$RUNNER_TEMP/Richer.app"
+          codesign --verify --deep --strict "$RUNNER_TEMP/Richer.app"
+          "$RUNNER_TEMP/Richer.app/Contents/MacOS/Richer" &
+          pid=$!
+          sleep 6
+          kill -0 "$pid"
+          kill "$pid"

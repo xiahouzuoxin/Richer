@@ -17,7 +17,7 @@ xcodebuild -project Richer.xcodeproj -scheme Richer -configuration Release \
 mkdir "$work/image"
 app="$work/image/Richer.app"
 ditto build/Build/Products/Release/Richer.app "$app"
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Richer"
+lipo "$app/Contents/MacOS/Richer" -verify_arch arm64 x86_64
 codesign --force --sign - --entitlements Richer/Resources/Richer.entitlements "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 ln -s /Applications "$work/image/Applications"

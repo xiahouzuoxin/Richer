@@ -8,8 +8,7 @@ import AVFoundation
 @MainActor
 final class InputViewModel {
     var inputText: String = ""
-    let agent = AgentSession()
-    var agentMode = true
+    let agent = AgentSession<CardViewModel>()
     var pinned: Bool = false
     var sourceOverride: String? = nil    // nil = auto-detect
     var targetOverride: String? = nil    // nil = auto-select (use primary/secondary fallback)
@@ -35,7 +34,8 @@ final class InputViewModel {
     let replySettings: ReplySettings
     let actionCardStore: ActionCardStore
 
-    private(set) var cardViewModels: [UUID: CardViewModel] = [:]
+    private(set) var actions: [ActionCard] = []
+    var selected = Set<UUID>()
 
     init(
         providerStore: ProviderStore,
@@ -49,6 +49,7 @@ final class InputViewModel {
         self.translateSettings = translateSettings
         self.replySettings = replySettings
         self.actionCardStore = actionCardStore
+        refreshActions()
     }
 
     var isRecording: Bool { speechRecognizer.isRecording }
@@ -152,47 +153,31 @@ final class InputViewModel {
         return prefix + (needsSpace ? " " : "") + suffix
     }
 
-    func rebuildViewModels() {
-        var next: [UUID: CardViewModel] = [:]
-        for card in enabledCards {
-            // Reuse the existing view model only if the card's content hasn't changed.
-            // CardViewModel snapshots `card` at init, so any edit (action, provider,
-            // refine mode) needs a fresh view model to render correctly.
-            if let existing = cardViewModels[card.id], existing.card == card {
-                next[card.id] = existing
-            } else {
-                next[card.id] = CardViewModel(
-                    card: card,
-                    providerStore: providerStore,
-                    refinePromptStore: refinePromptStore,
-                    translateSettings: translateSettings,
-                    replySettings: replySettings
-                )
+    func refreshActions() {
+        selected.removeAll()
+        actions = actionCardStore.cards.filter(\.enabled)
+        guard actionCardStore.cards.isEmpty else { return }
+        if let provider = providerStore.activeProvider, provider.kind.isLLMKind {
+            actions = [ActionKind.translate, .refine(.polish), .reply].map {
+                ActionCard(providerID: provider.id, action: $0)
             }
         }
-        for (id, vm) in cardViewModels where next[id] !== vm { vm.cancel() }
-        cardViewModels = next
-    }
-
-    var enabledCards: [ActionCard] {
-        actionCardStore.cards.filter { $0.enabled }
-    }
-
-    func cancelAll() {
-        for vm in cardViewModels.values { vm.cancel() }
-    }
-
-    func resetAllResults() {
-        for vm in cardViewModels.values where vm.isExpanded || vm.isStreaming || vm.lastRunInputHash != nil {
-            vm.collapse()
-            vm.reset()
+        if let dictionary = providerStore.providers.first(where: { $0.kind.isDictionaryKind }) {
+            actions.append(ActionCard(providerID: dictionary.id, action: .dictionary))
         }
     }
 
-    var hasTranslateCard: Bool {
-        enabledCards.contains { card in
-            if case .translate = card.action { return true } else { return false }
+    func runSelected(_ text: String, in context: ModelContext) {
+        let results = actions.filter { selected.contains($0.id) }.map {
+            CardViewModel(card: $0, providerStore: providerStore, refinePromptStore: refinePromptStore,
+                          translateSettings: translateSettings, replySettings: replySettings)
         }
+        agent.addResults(results, for: text)
+        for result in results {
+            result.run(input: text, targetOverride: targetOverride, sourceOverride: sourceOverride, modelContext: context)
+        }
+        selected.removeAll()
+        inputText = ""
     }
 }
 
@@ -207,51 +192,28 @@ struct InputView: View {
     var body: some View {
         VStack(spacing: 10) {
             topToolbar
-            if viewModel.agentMode {
-                Divider()
-                AgentView(session: viewModel.agent, draft: $viewModel.inputText)
-                inputBlock
-            } else {
-                inputBlock
-                if viewModel.hasTranslateCard {
-                    LanguagePickers(source: $viewModel.sourceOverride, target: $viewModel.targetOverride)
-                }
-                cardsList
-            }
+            Divider()
+            AgentView(session: viewModel.agent, draft: $viewModel.inputText)
+            inputBlock
         }
         .padding(14)
         .frame(minWidth: 440, minHeight: 350)
         .background(Color(nsColor: .windowBackgroundColor))
-        .onChange(of: viewModel.inputText) { _, _ in
-            if !viewModel.agentMode { viewModel.resetAllResults() }
-        }
-        .onChange(of: viewModel.actionCardStore.cards) { _, _ in
-            if !viewModel.agentMode { viewModel.rebuildViewModels() }
-        }
-        .onChange(of: viewModel.agentMode) { _, agent in
-            if agent { viewModel.resetAllResults() }
-            else { viewModel.rebuildViewModels() }
-        }
-        .onChange(of: viewModel.providerStore.activeProvider) { _, _ in
+        .onChange(of: viewModel.actionCardStore.cards) { viewModel.refreshActions() }
+        .onChange(of: viewModel.providerStore.providers) { viewModel.refreshActions() }
+        .onChange(of: viewModel.providerStore.activeProvider) {
             viewModel.agent.clear()
+            viewModel.refreshActions()
         }
     }
 
     private var topToolbar: some View {
         HStack(spacing: 4) {
-            Picker("Mode", selection: $viewModel.agentMode) {
-                Text("Agent").tag(true)
-                Text("Cards").tag(false)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            if viewModel.agentMode {
-                Button { openSettings() } label: {
-                    Text(viewModel.providerStore.activeProvider?.label ?? String(localized: "Add provider"))
-                        .font(.caption).lineLimit(1).foregroundStyle(.secondary)
-                }.buttonStyle(.plain)
-            }
+            Label("Richer", systemImage: "sparkles").font(.headline)
+            Button { openSettings() } label: {
+                Text(viewModel.providerStore.activeProvider?.label ?? String(localized: "Add provider"))
+                    .font(.caption).lineLimit(1).foregroundStyle(.secondary)
+            }.buttonStyle(.plain)
             Spacer()
             iconButton(
                 systemName: viewModel.pinned ? "pin.fill" : "pin",
@@ -262,16 +224,11 @@ struct InputView: View {
             }
             .foregroundStyle(viewModel.pinned ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
 
-            if viewModel.agentMode {
-                iconButton(systemName: "square.and.pencil", help: "New chat") {
-                    viewModel.speechRecognizer.stop()
-                    viewModel.agent.clear()
-                    viewModel.inputText = ""
-                }
-            } else {
-                iconButton(systemName: "arrow.clockwise", help: "Re-run expanded cards") {
-                    submit(expandedOnly: true)
-                }
+            iconButton(systemName: "square.and.pencil", help: "New chat") {
+                viewModel.speechRecognizer.stop()
+                viewModel.agent.clear()
+                viewModel.selected.removeAll()
+                viewModel.inputText = ""
             }
             iconButton(systemName: "clock.arrow.circlepath", help: "History") {
                 onOpenHistory()
@@ -319,13 +276,19 @@ struct InputView: View {
 
     private var inputBlock: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if !viewModel.actions.isEmpty {
+                quickActions
+                if viewModel.actions.contains(where: { viewModel.selected.contains($0.id) && $0.action == .translate }) {
+                    LanguagePickers(source: $viewModel.sourceOverride, target: $viewModel.targetOverride)
+                }
+            }
             ZStack(alignment: .topLeading) {
                 RicherTextEditor(
                     text: $viewModel.inputText,
                     onSubmit: { submit() }
                 )
                 .frame(minHeight: 50, maxHeight: 100)
-                PlaceholderOverlay(text: viewModel.agentMode ? "Ask anything or describe a task…" : "Type or paste text here…", isVisible: viewModel.inputText.isEmpty)
+                PlaceholderOverlay(text: "Ask anything or describe a task…", isVisible: viewModel.inputText.isEmpty)
             }
             HStack(spacing: 8) {
                 dictationControl
@@ -360,7 +323,7 @@ struct InputView: View {
                         .lineLimit(1)
                         .help(activeMicName)
                 }
-                if viewModel.agentMode && viewModel.agent.running {
+                if viewModel.agent.running {
                     Button("Stop") {
                         if viewModel.inputText.isEmpty { viewModel.inputText = viewModel.agent.question }
                         viewModel.agent.stop()
@@ -375,7 +338,7 @@ struct InputView: View {
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.circle)
                     .help("Enter to run · Shift↵ for newline")
-                    .disabled(viewModel.inputText.isEmpty || (viewModel.agentMode && viewModel.agent.proposal != nil))
+                    .disabled(viewModel.inputText.isEmpty || viewModel.agent.proposal != nil)
                 }
             }
         }
@@ -387,67 +350,32 @@ struct InputView: View {
         )
     }
 
-    // MARK: - Cards list
-
-    private var cardsList: some View {
-        Group {
-            if viewModel.enabledCards.isEmpty {
-                emptyCardsState
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(viewModel.enabledCards) { card in
-                            if let cardVM = viewModel.cardViewModels[card.id] {
-                                CardRow(
-                                    viewModel: cardVM,
-                                    onTap: {
-                                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                            cardVM.toggle(
-                                                input: viewModel.inputText,
-                                                targetOverride: viewModel.targetOverride,
-                                                sourceOverride: viewModel.sourceOverride,
-                                                modelContext: modelContext
-                                            )
-                                        }
-                                    },
-                                    onRerun: {
-                                        cardVM.run(
-                                            input: viewModel.inputText,
-                                            targetOverride: viewModel.targetOverride,
-                                            sourceOverride: viewModel.sourceOverride,
-                                            modelContext: modelContext
-                                        )
-                                    }
-                                )
-                            }
+    private var quickActions: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(viewModel.actions) { action in
+                    let provider = viewModel.providerStore.providers.first { $0.id == action.providerID }
+                    let label = provider?.label ?? String(localized: "Missing provider")
+                    let showProvider = provider?.id != viewModel.providerStore.activeProvider?.id
+                    let title = action.action.label + (showProvider ? " · " + label : "")
+                    Toggle(isOn: Binding(
+                        get: { viewModel.selected.contains(action.id) },
+                        set: { on in
+                            if on { viewModel.selected.insert(action.id) }
+                            else { viewModel.selected.remove(action.id) }
                         }
+                    )) {
+                        Label(title, systemImage: action.action.symbol)
                     }
+                    .toggleStyle(.button)
+                    .controlSize(.small)
+                    .help(label)
+                    .disabled(provider == nil || viewModel.agent.proposal != nil)
                 }
-                .frame(maxHeight: 360)
             }
+            .padding(2)
         }
-    }
-
-    private var emptyCardsState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "rectangle.stack")
-                .font(.system(size: 22))
-                .foregroundStyle(.secondary)
-            if viewModel.providerStore.providers.isEmpty {
-                Text("Add a provider in Settings → Providers, then create cards.")
-                    .font(.caption)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("Create cards in Settings → Cards to start refining and translating.")
-                    .font(.caption)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity)
-        .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 12))
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: - Helpers
@@ -464,17 +392,19 @@ struct InputView: View {
         .help(help)
     }
 
-    private func submit(expandedOnly: Bool = false) {
+    private func submit() {
         if viewModel.isRecording { viewModel.toggleDictation() }
         let text = viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        if viewModel.agentMode {
-            let session = viewModel.agent
-            guard !session.running, session.proposal == nil else { return }
-            if session.prepareLocal(text, invalid: String(localized: "Enter text, an HTTPS URL or a shortcut name after the command.")) {
-                if session.proposal != nil { viewModel.inputText = "" }
-                return
+        let session = viewModel.agent
+        guard !text.isEmpty, !session.running, session.proposal == nil else { return }
+        if session.prepareLocal(text, invalid: String(localized: "Enter text, an HTTPS URL or a shortcut name after the command.")) {
+            if session.proposal != nil {
+                viewModel.inputText = ""
+                viewModel.selected.removeAll()
             }
+        } else if !viewModel.selected.isEmpty {
+            viewModel.runSelected(text, in: modelContext)
+        } else {
             do {
                 let (client, provider) = try viewModel.providerStore.activeClient()
                 session.send(text, client: client, model: provider.defaultModel, provider: provider.id)
@@ -482,14 +412,6 @@ struct InputView: View {
             } catch {
                 session.error = error.localizedDescription
             }
-            return
-        }
-        let cards = viewModel.cardViewModels.values
-        let onlyExpanded = expandedOnly && cards.contains { $0.isExpanded }
-        for vm in cards where !onlyExpanded || vm.isExpanded {
-            vm.isExpanded = true
-            vm.run(input: text, targetOverride: viewModel.targetOverride,
-                   sourceOverride: viewModel.sourceOverride, modelContext: modelContext)
         }
     }
 }
@@ -545,7 +467,6 @@ final class InputWindowController {
         removeOutsideMonitor()
         viewModel?.speechRecognizer.stop()
         viewModel?.agent.clear()
-        viewModel?.cancelAll()
         isPinned = false
         panel?.orderOut(nil)
         panel = nil

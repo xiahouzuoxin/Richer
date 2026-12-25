@@ -1,8 +1,10 @@
 import SwiftUI
 import AppKit
+import SwiftData
 
 struct AgentView: View {
-    let session: AgentSession
+    @Environment(\.modelContext) private var modelContext
+    let session: AgentSession<CardViewModel>
     @Binding var draft: String
 
     var body: some View {
@@ -24,7 +26,22 @@ struct AgentView: View {
                 }
                 ForEach(session.turns) { turn in
                     prompt(turn.question)
-                    Text(verbatim: turn.answer)
+                    if turn.results.isEmpty {
+                        Text(verbatim: turn.answer)
+                    }
+                    ForEach(turn.results, id: \.card.id) { result in
+                        CardRow(viewModel: result, onTap: { result.isExpanded.toggle() }) {
+                            result.run(input: turn.question, targetOverride: result.target,
+                                       sourceOverride: result.source, modelContext: modelContext)
+                        }
+                        if result.isExpanded && !result.isStreaming && !result.result.isEmpty && result.errorMessage == nil {
+                            Button("Use result as input") {
+                                draft += (draft.isEmpty ? "" : "\n") + result.resultText
+                            }
+                            .font(.caption)
+                            .buttonStyle(.link)
+                        }
+                    }
                 }
                 if !session.question.isEmpty && session.proposal == nil { prompt(session.question) }
                 if let action = session.proposal {

@@ -8,7 +8,7 @@ Richer is a **macOS menu-bar agent**. Press **⌥A** anywhere to open a floating
 - Ask a follow-up, stop generation, or use the new chat button to start over. Richer keeps up to six turns in memory. Closing the panel or changing the active provider clears the conversation. Agent conversations stay out of writing history. Your model provider's data policy applies to submitted messages.
 - Ask to open an HTTPS link, copy text or run a named macOS shortcut. Review each proposed action before confirming. A shortcut can modify files or send data. Richer reports whether macOS accepted the request and cannot verify the shortcut's outcome.
 
-These commands also work without a model. The Agent tab handles slash-prefixed input locally and asks for confirmation. Command arguments stay out of subsequent model requests.
+These commands also work without a model. Richer handles slash-prefixed input locally and asks for confirmation. Command arguments stay out of subsequent model requests.
 
 | Command | Action |
 |---|---|
@@ -16,24 +16,24 @@ These commands also work without a model. The Agent tab handles slash-prefixed i
 | `/copy Meeting at 10` | Replace clipboard text |
 | `/shortcut Start Focus` | Launch an existing shortcut by name |
 
-Choose **Cards** to compare providers. The selection shortcuts for translation, refinement, replies and dictionaries still open their dedicated popups.
+Select one or more quick actions above the input to run them in the same conversation. The selection shortcuts for translation, refinement, replies and dictionaries still open their dedicated popups.
 
 ## Features
 
 - **Translate** — auto-detect source, configurable primary/secondary languages
-- **Refine** — Polish includes grammar, spelling, and punctuation fixes; combine Professional/Casual tone with Concise or Expand length. Popup and input cards share the same controls.
-- **Reply** — select a question or message and draft a ready-to-send answer, with optional reply notes. Available in the popup, input cards, OCR actions, and the `⌥⇧P` selection shortcut. Customize its concise, polite, accurate default prompt in **Settings → Writing → Reply**.
+- **Refine** — Polish includes grammar, spelling, and punctuation fixes; combine Professional/Casual tone with Concise or Expand length. Popup and quick actions share the same controls.
+- **Reply** — select a question or message and draft a ready-to-send answer, with optional reply notes. Available in the popup, quick actions, OCR actions, and the `⌥⇧P` selection shortcut. Customize its concise, polite, accurate default prompt in **Settings → Writing → Reply**.
 - **Dictionary** — Eudic + macOS dictionary, with one-click "add to wordbook"
 - **Read aloud (TTS)** — Apple's system voices on any input or result
 - **Dictate (STT)** — live on-device speech-to-text in the input window
 - **Live captions** — floating subtitle bar that transcribes mic audio in real-time, you can use anywhere
 - **Screen OCR** — capture any region, OCR with Vision, then route to refine/translate/dictionary
 
-### Card paradigm
+### Quick actions
 
-The input window pins one **provider** to one **action** per card (e.g. *Polish · Claude*, *Translate · GLM*). Run multiple cards in parallel and compare results.
+Press Return to chat, or select actions such as Translate and Polish before sending. The selected actions run in parallel on the same draft. Each uses its configured provider. The selection resets after sending, so you can immediately ask a follow-up.
 
-![Input window](image/input-window.png)
+Follow-ups use completed results from the active provider. Choose **Use result as input** to explicitly include another provider’s result in your draft. Local slash commands take priority over selected actions.
 
 ### Selection popup
 
@@ -59,7 +59,7 @@ All rebindable in *Settings → Hotkeys*.
 
 ### Use your ChatGPT subscription (no API key)
 
-In **Settings → Providers**, add a provider and choose **ChatGPT (subscription)**. Click **Continue with ChatGPT**, approve plan usage in your browser, select an available model, then **Save** and **Set Active**. Cards can also select this provider directly.
+In **Settings → Providers**, add a provider and choose **ChatGPT (subscription)**. Click **Continue with ChatGPT**, approve plan usage in your browser, select an available model, then **Save** and **Set Active**. Quick actions can also select this provider directly.
 
 This uses the official [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) flow and Responses API. Your account must be eligible for ChatGPT plan usage; plan and app limits apply. Credentials stay in macOS Keychain and refresh automatically. Each provider keeps its own account registration. **Sign out** clears local tokens and attempts to revoke the renewable session; you can also manage access in ChatGPT Settings. An existing OpenAI API provider still requires its own API key.
 
@@ -95,7 +95,7 @@ Richer supports API keys, local Ollama, and ChatGPT subscription sign-in. A few 
 
 1. Find the menu-bar icon (no Dock icon by default).
 2. **Settings → Providers** — add an LLM provider; key is stored in the macOS Keychain.
-3. Optional: **Settings → Cards** — click **Suggested** to seed three defaults, or add your own.
+3. Optional: **Settings → Quick actions** — click **Suggested** to seed three defaults, or add your own.
 4. **Grant permissions** when prompted:
    - **Accessibility** — for `⌥⇧A / ⌥⇧T / ⌥⇧R / ⌥⇧P / ⌥⇧D` to read the current selection.
    - **Screen Recording** — for `⌥⇧S` OCR. *Restart Richer after granting.*
@@ -153,7 +153,7 @@ Richer/
   Features/
     Popup/             # selection-hotkey panel
     Agent/             # conversation, local commands and action confirmation
-    InputWindow/       # floating panel, cards and dictation
+    InputWindow/       # floating panel, quick actions and dictation
     Caption/           # floating live-caption bar
     Cards/             # ActionCard model + view models
     Refine/ Translate/ Dictionary/

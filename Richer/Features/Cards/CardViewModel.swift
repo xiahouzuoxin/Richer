@@ -4,18 +4,23 @@ import SwiftData
 
 @Observable
 @MainActor
-final class CardViewModel {
+final class CardViewModel: ConversationResult {
     let card: ActionCard
     var refineOptions: RefineOptions = .polish
     var replyContext = ""
-    var isExpanded: Bool = false
+    var isExpanded = true
     var result: ActionResult = .empty
     var isStreaming: Bool = false
     var errorMessage: String?
     var providerLabel: String = ""
     var resolvedTargetLanguage: String?
-    /// Hash of the input that produced the current `result`. Used to detect staleness.
-    var lastRunInputHash: Int?
+    private(set) var source: String?
+    private(set) var target: String?
+
+    func context(for provider: UUID) -> String? {
+        guard provider == card.providerID, !isStreaming, errorMessage == nil, !result.isEmpty else { return nil }
+        return "\(refineLabel): \(resultText)"
+    }
 
     var resultText: String { result.asText }
 
@@ -66,26 +71,6 @@ final class CardViewModel {
         return client.canWriteWordbook
     }
 
-    /// Click handler. Only changes the visual expansion state; never cancels in-flight work.
-    /// When expanding, runs the action only if the result is empty/stale and not already streaming.
-    func toggle(input: String, targetOverride: String?, sourceOverride: String? = nil, modelContext: ModelContext) {
-        if isExpanded {
-            isExpanded = false
-            return
-        }
-        isExpanded = true
-        let trimmedHash = input.trimmingCharacters(in: .whitespacesAndNewlines).hashValue
-        let needsRun = !isStreaming && (result.isEmpty || lastRunInputHash != trimmedHash)
-        if needsRun {
-            run(input: input, targetOverride: targetOverride, sourceOverride: sourceOverride, modelContext: modelContext)
-        }
-    }
-
-    /// Visual collapse without affecting in-flight work or stored results.
-    func collapse() {
-        isExpanded = false
-    }
-
     func run(input: String, targetOverride: String?, sourceOverride: String? = nil, modelContext: ModelContext) {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -96,7 +81,8 @@ final class CardViewModel {
         result = .empty
         errorMessage = nil
         isStreaming = true
-        lastRunInputHash = trimmed.hashValue
+        source = sourceOverride
+        target = targetOverride
 
         let intent = card.action.historyKind
         let options = refineOptions
@@ -137,16 +123,9 @@ final class CardViewModel {
     }
 
     func cancel() {
+        if isStreaming { errorMessage = String(localized: "Action cancelled") }
         streamTask?.cancel()
         streamTask = nil
         isStreaming = false
-    }
-
-    func reset() {
-        cancel()
-        result = .empty
-        errorMessage = nil
-        resolvedTargetLanguage = nil
-        lastRunInputHash = nil
     }
 }

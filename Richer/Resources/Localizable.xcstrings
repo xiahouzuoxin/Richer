@@ -1,6 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Use result as input": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "用作输入"}}}},
     "Edit and retry": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "编辑后重试"}}}},
     "Enter text, an HTTPS URL or a shortcut name after the command.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请在命令后输入文本、HTTPS 网址或快捷指令名称。"}}}},
     "Open Richer": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "打开 Richer"}}}},
@@ -87,18 +88,18 @@
     }
   }
 },
-"These instructions apply to both selection popups and input cards. Reply drafts use the message's language unless your reply notes request another language.": {
+"These instructions apply to both selection popups and quick actions. Reply drafts use the message's language unless your reply notes request another language.": {
   "localizations": {
     "en": {
       "stringUnit": {
         "state": "translated",
-        "value": "These instructions apply to both selection popups and input cards. Reply drafts use the message's language unless your reply notes request another language."
+        "value": "These instructions apply to both selection popups and quick actions. Reply drafts use the message's language unless your reply notes request another language."
       }
     },
     "zh-Hans": {
       "stringUnit": {
         "state": "translated",
-        "value": "这些指令同时用于选中内容弹窗和输入卡片。回复默认使用对方消息的语言，也可在回复要点中指定其他语言。"
+        "value": "这些指令同时用于选中内容弹窗和快捷操作。回复默认使用对方消息的语言，也可在回复要点中指定其他语言。"
       }
     }
   }
@@ -722,18 +723,18 @@
         }
       }
     },
-    "Add a provider in Settings → Providers, then create cards." : {
+    "Add a provider in Settings → Providers, then create quick actions." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add a provider in Settings → Providers, then create cards."
+            "value" : "Add a provider in Settings → Providers, then create quick actions."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请先在设置 → 服务商中添加服务商,再创建卡片。"
+            "value" : "请先在设置 → 服务商中添加服务商,再创建快捷操作。"
           }
         }
       }
@@ -992,19 +993,19 @@
         }
       }
     },
-    "Cards" : {
+    "Quick actions" : {
       "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cards"
+            "value" : "Quick actions"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "卡片"
+            "value" : "快捷操作"
           }
         }
       }
@@ -1026,18 +1027,18 @@
         }
       }
     },
-    "Click + or Suggested to create cards." : {
+    "Click + or Suggested to create quick actions." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Click + or Suggested to create cards."
+            "value" : "Click + or Suggested to create quick actions."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "点击「+」或「建议」创建卡片。"
+            "value" : "点击「+」或「建议」创建快捷操作。"
           }
         }
       }
@@ -1161,18 +1162,18 @@
         }
       }
     },
-    "Create cards in Settings → Cards to start refining and translating." : {
+    "Create cards in Settings → Quick actions to start refining and translating." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Create cards in Settings → Cards to start refining and translating."
+            "value" : "Create cards in Settings → Quick actions to start refining and translating."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在设置 → 卡片中创建卡片即可开始润色和翻译。"
+            "value" : "在设置 → 快捷操作中创建快捷操作即可开始润色和翻译。"
           }
         }
       }
@@ -2156,19 +2157,19 @@
         }
       }
     },
-    "Provider missing — edit in Settings → Cards." : {
+    "Provider missing — edit in Settings → Quick actions." : {
       "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Provider missing — edit in Settings → Cards."
+            "value" : "Provider missing — edit in Settings → Quick actions."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "服务商缺失 — 请在设置 → 卡片中编辑。"
+            "value" : "服务商缺失 — 请在设置 → 快捷操作中编辑。"
           }
         }
       }
@@ -2270,7 +2271,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "重新运行已展开的卡片"
+            "value" : "重新运行已展开的快捷操作"
           }
         }
       }
@@ -2681,18 +2682,18 @@
         }
       }
     },
-    "Select a card to edit." : {
+    "Select an action to edit." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Select a card to edit."
+            "value" : "Select an action to edit."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "选择一张卡片进行编辑。"
+            "value" : "选择一个快捷操作进行编辑。"
           }
         }
       }

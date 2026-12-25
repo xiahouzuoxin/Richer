@@ -54,9 +54,12 @@ struct CardRow: View {
     @ViewBuilder
     private var expandedBody: some View {
         if viewModel.isProviderMissing {
-            errorLabel(String(localized: "Provider missing — edit in Settings → Cards."))
+            errorLabel(String(localized: "Provider missing — edit in Settings → Quick actions."))
         } else if let error = viewModel.errorMessage {
-            errorLabel(error)
+            HStack {
+                errorLabel(error)
+                Button("Re-run", action: onRerun)
+            }
         } else if case .dictionary(let entry) = viewModel.result {
             dictionaryBody(entry: entry)
         } else {
@@ -80,14 +83,10 @@ struct CardRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            ScrollView {
-                Text(viewModel.result.streamingText.isEmpty ? "…" : viewModel.result.streamingText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-                    .font(.system(size: 13))
-                    .transaction { $0.animation = nil }
-            }
-            .frame(minHeight: 40, maxHeight: 200)
+            Text(verbatim: viewModel.resultText.isEmpty ? "…" : viewModel.resultText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+                .transaction { $0.animation = nil }
 
             HStack(spacing: 12) {
                 Spacer()

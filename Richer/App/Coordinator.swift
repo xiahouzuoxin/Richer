@@ -28,9 +28,9 @@ final class Coordinator {
                     guard let self else { return }
                     do {
                         let text = try await self.selection.captureSelection()
-                        self.openInputWindow(prefilledText: text, agent: true)
+                        self.openInputWindow(prefilledText: text)
                     } catch {
-                        self.openInputWindow(agent: true)
+                        self.openInputWindow()
                         self.inputController.viewModel?.agent.error = error.localizedDescription
                     }
                 }
@@ -105,7 +105,7 @@ final class Coordinator {
                     case .dictionary:
                         self.openPopup(with: text, intent: .dictionary)
                     case .agent:
-                        self.openInputWindow(prefilledText: text, agent: true)
+                        self.openInputWindow(prefilledText: text)
                     case .copy:
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(text, forType: .string)
@@ -138,14 +138,13 @@ final class Coordinator {
         popupController.show(viewModel: viewModel, at: NSEvent.mouseLocation, modelContainer: modelContainer)
     }
 
-    func openInputWindow(prefilledText: String? = nil, agent: Bool = false) {
+    func openInputWindow(prefilledText: String? = nil) {
         guard let modelContainer else { return }
         let viewModel = inputController.viewModel ?? InputViewModel(
             providerStore: providerStore, refinePromptStore: refinePromptStore,
             translateSettings: translateSettings, replySettings: replySettings,
             actionCardStore: actionCardStore
         )
-        if agent { viewModel.agentMode = true }
         if let text = prefilledText, !text.isEmpty {
             viewModel.inputText += (viewModel.inputText.isEmpty ? "" : "\n") + text
         }

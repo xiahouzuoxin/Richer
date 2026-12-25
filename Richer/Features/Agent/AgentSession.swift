@@ -41,12 +41,19 @@ enum AgentAction: Equatable {
     }
 }
 
+@MainActor protocol ConversationResult: AnyObject {
+    var isStreaming: Bool { get }
+    func context(for provider: UUID) -> String?
+    func cancel()
+}
+
 @Observable @MainActor
-final class AgentSession {
+final class AgentSession<Result: ConversationResult> {
     struct Turn: Identifiable {
         let id = UUID()
         let question: String
         let answer: String
+        var results: [Result] = []
     }
 
     private(set) var turns: [Turn] = []
@@ -72,10 +79,23 @@ final class AgentSession {
     private var local = false
     private var task: Task<Void, Never>?
     private var providerID: UUID?
-    var running: Bool { task != nil }
+    var running: Bool {
+        task != nil || turns.contains { $0.results.contains { $0.isStreaming } }
+    }
+
+    func addResults(_ results: [Result], for text: String) {
+        guard !running, proposal == nil, !results.isEmpty else { return }
+        question = ""
+        notice = nil
+        error = nil
+        append(Turn(question: text, answer: "", results: results))
+    }
 
     func stop() {
         guard running else { return }
+        for turn in turns {
+            for result in turn.results where result.isStreaming { result.cancel() }
+        }
         task?.cancel()
         task = nil
         question = ""
@@ -93,8 +113,12 @@ final class AgentSession {
     }
 
     private func record(_ answer: String) {
-        if turns.count >= 6 { turns.removeFirst() }
-        turns.append(Turn(question: question, answer: answer))
+        append(Turn(question: question, answer: answer))
+    }
+
+    private func append(_ turn: Turn) {
+        if turns.count >= 6 { turns.removeFirst().results.forEach { $0.cancel() } }
+        turns.append(turn)
     }
 
     func resolve(_ status: String) {
@@ -111,7 +135,7 @@ final class AgentSession {
 
     func send(_ text: String, client: LLMClient, model: String, provider: UUID) {
         guard !running, proposal == nil, !text.isEmpty else { return }
-        if providerID != provider { clear() }
+        if let providerID, providerID != provider { clear() }
         providerID = provider
         error = nil
         notice = nil
@@ -125,8 +149,12 @@ final class AgentSession {
         Actions require confirmation. Never claim execution or access to other apps, files or the web.
         """)]
         for turn in turns.suffix(5) {
+            // Never forward another provider's input or output implicitly.
+            let answer = turn.results.isEmpty ? turn.answer :
+                turn.results.compactMap { $0.context(for: provider) }.joined(separator: "\n\n")
+            guard !answer.isEmpty else { continue }
             messages.append(ChatMessage(role: .user, content: turn.question))
-            messages.append(ChatMessage(role: .assistant, content: turn.answer))
+            messages.append(ChatMessage(role: .assistant, content: answer))
         }
         messages.append(ChatMessage(role: .user, content: text))
         let request = LLMRequest(model: model, messages: messages)

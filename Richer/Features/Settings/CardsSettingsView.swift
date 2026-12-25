@@ -64,10 +64,10 @@ struct CardsSettingsView: View {
                         Text("Add a provider in the Providers tab first.")
                             .foregroundStyle(.secondary)
                     } else if cardStore.cards.isEmpty {
-                        Text("Click + or Suggested to create cards.")
+                        Text("Click + or Suggested to create quick actions.")
                             .foregroundStyle(.secondary)
                     } else {
-                        Text("Select a card to edit.")
+                        Text("Select an action to edit.")
                             .foregroundStyle(.secondary)
                     }
                     Spacer()

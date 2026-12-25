@@ -49,7 +49,7 @@ struct ReplySettingsView: View {
             TextEditor(text: $instruction)
                 .frame(minHeight: 150)
                 .border(.separator)
-            Text("These instructions apply to both selection popups and input cards. Reply drafts use the message's language unless your reply notes request another language.")
+            Text("These instructions apply to both selection popups and quick actions. Reply drafts use the message's language unless your reply notes request another language.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button("Restore default") {

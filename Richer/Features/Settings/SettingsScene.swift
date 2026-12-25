@@ -12,7 +12,7 @@ struct SettingsScene: View {
                 .tabItem { Label("Providers", systemImage: "server.rack") }
 
             CardsSettingsView()
-                .tabItem { Label("Cards", systemImage: "rectangle.stack") }
+                .tabItem { Label("Quick actions", systemImage: "rectangle.stack") }
 
             WritingSettingsView()
                 .tabItem { Label("Writing", systemImage: "text.bubble") }

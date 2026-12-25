@@ -18,8 +18,8 @@ jobs:
       - run: tools/build-macos.command
       - uses: actions/upload-artifact@v4
         with:
-          name: Richer-Agent-0.4.0
-          path: Richer-Agent-0.4.0.dmg
+          name: Richer-Agent-0.4.1
+          path: Richer-Agent-0.4.1.dmg
           if-no-files-found: error
           compression-level: 0
       - run: tools/tests/run-agent-tests.sh
@@ -27,7 +27,7 @@ jobs:
         run: |
           volume="$RUNNER_TEMP/RicherImage"
           mkdir "$volume"
-          hdiutil attach -readonly -nobrowse -mountpoint "$volume" Richer-Agent-0.4.0.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$volume" Richer-Agent-0.4.1.dmg
           trap 'hdiutil detach "$volume"' EXIT
           ditto "$volume/Richer.app" "$RUNNER_TEMP/Richer.app"
           codesign --verify --deep --strict "$RUNNER_TEMP/Richer.app"

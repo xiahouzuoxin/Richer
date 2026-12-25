@@ -1,11 +1,21 @@
 import Foundation
 
+@MainActor private final class ExampleResult: ConversationResult {
+    let id: UUID
+    var isStreaming = false
+    init(_ id: UUID) { self.id = id }
+    func context(for provider: UUID) -> String? { id == provider ? "translation" : nil }
+    func cancel() { isStreaming = false }
+}
+
 private struct Mock: LLMClient {
     let response: String
     let expectedCount: Int
+    var previous: String? = nil
 
     func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
         precondition(request.messages.count == expectedCount)
+        if let previous { precondition(request.messages.dropLast().last?.content == previous) }
         return AsyncThrowingStream { continuation in
             continuation.yield(TextDelta(text: response))
             continuation.finish()
@@ -29,7 +39,7 @@ private struct Mock: LLMClient {
         precondition(parts.queryItems == [URLQueryItem(name: "name", value: name)])
         precondition(AgentAction(#"{"tool":"open","value":"https://example.org"}"#) == .open(URL(string: "https://example.org")!))
 
-        let agent = AgentSession()
+        let agent = AgentSession<ExampleResult>()
         precondition(agent.prepareLocal("/open http://example.com", invalid: "invalid"))
         precondition(agent.error == "invalid" && agent.proposal == nil)
         precondition(agent.prepareLocal("/copy private text", invalid: "invalid"))
@@ -37,6 +47,19 @@ private struct Mock: LLMClient {
         agent.resolve("OK")
         precondition(agent.turns.isEmpty && agent.notice == "OK")
         let id = UUID()
+        let translated = ExampleResult(id)
+        let other = ExampleResult(UUID())
+        agent.addResults([translated, other], for: "original")
+        agent.addResults([other], for: "private")
+        agent.send("Explain", client: Mock(response: "ok", expectedCount: 4, previous: "translation"),
+                   model: "test", provider: id)
+        while agent.running { await Task.yield() }
+        precondition(agent.turns.count == 3)
+        translated.isStreaming = true
+        precondition(agent.running)
+        agent.stop()
+        precondition(!translated.isStreaming)
+        agent.clear()
         for index in 0..<8 {
             agent.send("Query", client: Mock(response: "ok", expectedCount: 2 + 2 * min(5, index)), model: "test", provider: id)
             while agent.running { await Task.yield() }

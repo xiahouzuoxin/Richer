@@ -61,7 +61,7 @@ All rebindable in *Settings → Hotkeys*.
 
 In **Settings → Providers**, add a provider and choose **ChatGPT (subscription)**. Click **Continue with ChatGPT**, approve plan usage in your browser, select an available model, then **Save** and **Set Active**. Quick actions can also select this provider directly.
 
-This uses the official [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) flow and Responses API. Your account must be eligible for ChatGPT plan usage; plan and app limits apply. Credentials stay in macOS Keychain and refresh automatically. Each provider keeps its own account registration. **Sign out** clears local tokens and attempts to revoke the renewable session; you can also manage access in ChatGPT Settings. An existing OpenAI API provider still requires its own API key.
+This uses the official [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) flow and Responses API. Your account must be eligible for ChatGPT plan usage; plan and app limits apply. Credentials refresh automatically and use macOS Keychain by default. Each provider keeps its own account registration. **Sign out** clears local tokens and attempts to revoke the renewable session; you can also manage access in ChatGPT Settings. An existing OpenAI API provider still requires its own API key.
 
 ### Free LLM providers to get started
 
@@ -94,7 +94,7 @@ Richer supports API keys, local Ollama, and ChatGPT subscription sign-in. A few 
 ### First-run setup
 
 1. Find the menu-bar icon (no Dock icon by default).
-2. **Settings → Providers** — add an LLM provider; key is stored in the macOS Keychain.
+2. **Settings → Providers** — add an LLM provider; keys use macOS Keychain by default.
 3. Optional: **Settings → Quick actions** — click **Suggested** to seed three defaults, or add your own.
 4. **Grant permissions** when prompted:
    - **Accessibility** — for `⌥⇧A / ⌥⇧T / ⌥⇧R / ⌥⇧P / ⌥⇧D` to read the current selection.
@@ -104,7 +104,8 @@ Richer supports API keys, local Ollama, and ChatGPT subscription sign-in. A few 
 ### After replacing the app
 
 - Re-grant **Accessibility** and **Screen Recording** — a new signing identity counts as a new app to macOS.
-- Re-enter API keys — Keychain entries are bound to the signing identity.
+- If a new signing identity prevents access, select the provider and click **Authorize Keychain access** to request access explicitly.
+- If the login keychain is locked, choose **Use for this session only** in **Settings → Providers**. Enter an API key or sign in with ChatGPT, then save. Richer remembers this setting and keeps the temporary credentials in memory until you quit. Re-enter them on each launch. The original Keychain entry remains untouched. To return to Keychain storage, uncheck this option and save. Leaving the key field blank preserves the original key for the same endpoint.
 - If the icon looks stale: `killall Dock; killall Finder`
 
 > **Not on the Mac App Store** because the selection popup must synthesize `⌘C` against another app's process — that requires running outside the App Store sandbox.

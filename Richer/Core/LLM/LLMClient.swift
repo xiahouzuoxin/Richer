@@ -37,7 +37,7 @@ enum LLMError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .missingAPIKey: "API key is missing for this provider."
+        case .missingAPIKey: NSLocalizedString("API key unavailable. In Settings → Providers, authorize Keychain access or select Use for this session only and enter your key.", comment: "")
         case .invalidEndpoint: "Provider endpoint URL is invalid."
         case .http(let status, let body): "HTTP \(status): \(body)"
         case .decoding(let msg): "Decoding error: \(msg)"

@@ -76,6 +76,11 @@ struct ProviderConfig: Codable, Identifiable, Equatable, Sendable {
     var baseURL: String
     var defaultModel: String
     var keychainKeyId: String?
+    var sessionOnly: Bool?
+
+    var credentialAccount: String? {
+        sessionOnly == true ? KeychainStore.sessionAccount(keychainKeyId ?? id.uuidString) : keychainKeyId
+    }
 
     static func defaultBaseURL(for kind: ProviderKind) -> String {
         switch kind {
@@ -117,11 +122,18 @@ final class ProviderStore {
 
     func update(_ provider: ProviderConfig) {
         guard let idx = providers.firstIndex(where: { $0.id == provider.id }) else { return }
+        let previous = providers[idx]
+        if previous.sessionOnly == true && previous.credentialAccount != provider.credentialAccount {
+            KeychainStore.shared.clearSession(previous.keychainKeyId ?? previous.id.uuidString)
+        }
         providers[idx] = provider
         save()
     }
 
     func remove(_ id: UUID) {
+        if let provider = providers.first(where: { $0.id == id }) {
+            KeychainStore.shared.clearSession(provider.keychainKeyId ?? id.uuidString)
+        }
         providers.removeAll { $0.id == id }
         if activeProviderID == id { activeProviderID = providers.first?.id }
         save()
@@ -135,7 +147,7 @@ final class ProviderStore {
     func makeClient(for provider: ProviderConfig) throws -> LLMClient {
         switch provider.kind {
         case .chatgpt:
-            guard let account = provider.keychainKeyId else { throw ChatGPTAuthError.message("Sign in with ChatGPT in Settings → Providers first.") }
+            guard let account = provider.credentialAccount else { throw ChatGPTAuthError.message("Sign in with ChatGPT in Settings → Providers first.") }
             return ChatGPTProvider(account: account)
         case .claude:
             let key = try requireKey(for: provider)
@@ -160,7 +172,7 @@ final class ProviderStore {
         switch provider.kind {
         case .eudic:
             let token: String?
-            if let keyId = provider.keychainKeyId {
+            if let keyId = provider.credentialAccount {
                 token = KeychainStore.shared.read(account: keyId)
             } else {
                 token = nil
@@ -172,7 +184,7 @@ final class ProviderStore {
     }
 
     private func requireKey(for provider: ProviderConfig) throws -> String {
-        guard let keyId = provider.keychainKeyId,
+        guard let keyId = provider.credentialAccount,
               let key = KeychainStore.shared.read(account: keyId), !key.isEmpty
         else { throw LLMError.missingAPIKey }
         return key

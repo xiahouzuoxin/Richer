@@ -21,7 +21,7 @@ lipo "$app/Contents/MacOS/Richer" -verify_arch arm64 x86_64
 codesign --force --sign - --entitlements Richer/Resources/Richer.entitlements "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 ln -s /Applications "$work/image/Applications"
-dmg="$PWD/Richer-Agent-0.4.1.dmg"
+dmg="$PWD/Richer-Agent-0.4.2.dmg"
 hdiutil create -ov -volname "Richer Agent" -srcfolder "$work/image" -format UDZO "$dmg"
 hdiutil verify "$dmg"
 shasum -a 256 "$dmg"

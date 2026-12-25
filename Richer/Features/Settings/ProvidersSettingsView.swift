@@ -3,6 +3,7 @@ import SwiftUI
 struct ProvidersSettingsView: View {
     @Environment(Coordinator.self) private var coordinator
     @State private var selectedID: UUID?
+    @State private var saveError: String?
     @State private var draft: ProviderDraft = .new()
 
     var body: some View {
@@ -34,7 +35,7 @@ struct ProvidersSettingsView: View {
                         selectedID = nil
                     } label: { Image(systemName: "plus") }
                     Button {
-                        if let id = selectedID { providerStore.remove(id); selectedID = nil }
+                        if let id = selectedID { providerStore.remove(id); selectedID = nil; draft = .new() }
                     } label: { Image(systemName: "minus") }
                     .disabled(selectedID == nil)
                     Spacer()
@@ -54,8 +55,12 @@ struct ProvidersSettingsView: View {
                     if let id = selectedID { providerStore.setActive(id) }
                 }
             )
+            .id(draft.id)
             .frame(maxWidth: .infinity)
         }
+        .alert("Could not save provider", isPresented: Binding(
+            get: { saveError != nil }, set: { if !$0 { saveError = nil } }
+        )) { Button("OK") { saveError = nil } } message: { Text(saveError ?? "") }
         .onChange(of: selectedID) { _, newID in
             if let id = newID, let provider = providerStore.providers.first(where: { $0.id == id }) {
                 draft = ProviderDraft(from: provider)
@@ -64,10 +69,30 @@ struct ProvidersSettingsView: View {
     }
 
     private func saveDraft(_ d: ProviderDraft, providerStore: ProviderStore) {
-        let cfg = d.toConfig()
-        if let key = d.apiKey, !key.isEmpty, let keyId = cfg.keychainKeyId {
-            KeychainStore.shared.save(key, account: keyId)
+        var cfg = d.toConfig()
+        if cfg.keychainKeyId == nil { cfg.keychainKeyId = UUID().uuidString }
+        if let old = providerStore.providers.first(where: { $0.id == cfg.id }),
+           old.baseURL != cfg.baseURL && cfg.kind.requiresAPIKey {
+            // Do not carry a stored secret over to a different endpoint.
+            guard !(d.apiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                saveError = String(localized: "Enter an API key for the new endpoint.")
+                return
+            }
+            cfg.keychainKeyId = UUID().uuidString
         }
+        if let account = cfg.credentialAccount {
+            let key = d.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !key.isEmpty && (cfg.kind.requiresAPIKey || cfg.kind == .eudic) {
+                guard KeychainStore.shared.save(key, account: account) else {
+                    saveError = String(localized: "Keychain write failed. Select Use for this session only and save again.")
+                    return
+                }
+            } else if d.sessionOnly && cfg.kind.requiresAPIKey && KeychainStore.shared.read(account: account) == nil {
+                saveError = String(localized: "Enter your API key for this session.")
+                return
+            }
+        }
+        draft = ProviderDraft(from: cfg)
         if providerStore.providers.contains(where: { $0.id == cfg.id }) {
             providerStore.update(cfg)
         } else {
@@ -85,6 +110,7 @@ struct ProviderDraft {
     var defaultModel: String
     var apiKey: String?
     var keychainKeyId: String?
+    var sessionOnly = false
 
     static func new() -> ProviderDraft {
         ProviderDraft(
@@ -111,9 +137,8 @@ struct ProviderDraft {
         self.baseURL = cfg.baseURL
         self.defaultModel = cfg.defaultModel
         self.keychainKeyId = cfg.keychainKeyId
-        if let keyId = cfg.keychainKeyId {
-            self.apiKey = KeychainStore.shared.read(account: keyId)
-        }
+        self.sessionOnly = cfg.sessionOnly == true
+        self.apiKey = nil
     }
 
     func toConfig() -> ProviderConfig {
@@ -123,13 +148,14 @@ struct ProviderDraft {
             label: label,
             baseURL: baseURL,
             defaultModel: defaultModel,
-            keychainKeyId: keychainKeyId
+            keychainKeyId: keychainKeyId, sessionOnly: sessionOnly
         )
     }
 }
 
 private struct ProviderForm: View {
     @Binding var draft: ProviderDraft
+    @State private var authorizationStatus = ""
     let isEditing: Bool
     let onSave: (ProviderDraft) -> Void
     let onSetActive: () -> Void
@@ -145,6 +171,8 @@ private struct ProviderForm: View {
                 .disabled(chatGPTBusy)
                 .onChange(of: draft.kind) { _, newKind in
                     draft.apiKey = nil
+                    authorizationStatus = ""
+                    draft.keychainKeyId = UUID().uuidString
                     let isDefault = ProviderKind.allCases.contains { draft.baseURL == ProviderConfig.defaultBaseURL(for: $0) }
                     if draft.baseURL.isEmpty || isDefault {
                         draft.baseURL = ProviderConfig.defaultBaseURL(for: newKind)
@@ -180,6 +208,26 @@ private struct ProviderForm: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            if draft.kind != .ollama {
+                Section {
+                    Toggle("Use for this session only", isOn: $draft.sessionOnly)
+                        .disabled(chatGPTBusy)
+                        .onChange(of: draft.sessionOnly) { authorizationStatus = "" }
+                    if draft.sessionOnly {
+                        Text("Kept in memory until Richer quits. Enter your key or sign in again after restarting. Existing Keychain items stay untouched.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if isEditing, let id = draft.keychainKeyId {
+                        Button("Authorize Keychain access") {
+                            let account = draft.kind == .chatgpt ? "chatgpt." + id : id
+                            let ok = KeychainStore.shared.read(account: account, allowPrompt: true) != nil
+                            authorizationStatus = ok ? String(localized: "Keychain access granted.") :
+                                String(localized: "Access unavailable. Try Use for this session only.")
+                            if draft.kind == .chatgpt { loadChatGPTEmail() }
+                        }
+                        if !authorizationStatus.isEmpty { Text(authorizationStatus).font(.caption) }
+                    }
+                }
+            }
             if draft.kind == .chatgpt {
                 chatGPTAuthSection
             } else if draft.kind == .eudic {
@@ -190,8 +238,10 @@ private struct ProviderForm: View {
                         get: { draft.apiKey ?? "" },
                         set: { draft.apiKey = $0 }
                     ))
-                    Text("Stored in macOS Keychain.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if !draft.sessionOnly {
+                        Text("Leave blank to keep the saved key. Enter a new key to replace it in Keychain.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             HStack {
@@ -238,19 +288,23 @@ private struct ProviderForm: View {
             if !chatGPTStatus.isEmpty { Text(chatGPTStatus).font(.caption).textSelection(.enabled) }
             Link("Manage ChatGPT usage and access", destination: URL(string: "https://chatgpt.com/#settings")!)
         }
-        .task(id: draft.id) {
+        .task(id: draft.sessionOnly) {
             chatGPTTask?.cancel()
             chatGPTOperationID = UUID(); chatGPTBusy = false
             chatGPTStatus = ""; chatGPTModels = []
-            chatGPTEmail = draft.keychainKeyId.flatMap { ChatGPTAuth.shared.credentials($0) }
-                .flatMap { $0.accessToken == nil ? nil : $0.email } ?? ""
+            loadChatGPTEmail()
         }
         .onDisappear { chatGPTTask?.cancel() }
     }
 
+    private func loadChatGPTEmail() {
+        chatGPTEmail = draft.toConfig().credentialAccount.flatMap { ChatGPTAuth.shared.credentials($0) }
+            .flatMap { $0.accessToken == nil ? nil : $0.email } ?? ""
+    }
+
     private func runChatGPTAction(signIn: Bool) {
-        let account = draft.keychainKeyId ?? UUID().uuidString
-        draft.keychainKeyId = account
+        if draft.keychainKeyId == nil { draft.keychainKeyId = UUID().uuidString }
+        guard let account = draft.toConfig().credentialAccount else { return }
         let providerID = draft.id
         let operationID = UUID(); chatGPTOperationID = operationID
         chatGPTBusy = true; chatGPTStatus = ""
@@ -276,7 +330,7 @@ private struct ProviderForm: View {
     }
 
     private func signOutChatGPT() {
-        guard let account = draft.keychainKeyId else { return }
+        guard let account = draft.toConfig().credentialAccount else { return }
         let operationID = UUID(); chatGPTOperationID = operationID
         chatGPTBusy = true
         chatGPTTask = Task { @MainActor in

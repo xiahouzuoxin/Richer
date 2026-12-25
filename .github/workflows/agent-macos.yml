@@ -18,8 +18,8 @@ jobs:
       - run: tools/build-macos.command
       - uses: actions/upload-artifact@v4
         with:
-          name: Richer-Agent-0.4.1
-          path: Richer-Agent-0.4.1.dmg
+          name: Richer-Agent-0.4.2
+          path: Richer-Agent-0.4.2.dmg
           if-no-files-found: error
           compression-level: 0
       - run: tools/tests/run-agent-tests.sh
@@ -27,7 +27,7 @@ jobs:
         run: |
           volume="$RUNNER_TEMP/RicherImage"
           mkdir "$volume"
-          hdiutil attach -readonly -nobrowse -mountpoint "$volume" Richer-Agent-0.4.1.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$volume" Richer-Agent-0.4.2.dmg
           trap 'hdiutil detach "$volume"' EXIT
           ditto "$volume/Richer.app" "$RUNNER_TEMP/Richer.app"
           codesign --verify --deep --strict "$RUNNER_TEMP/Richer.app"
@@ -36,3 +36,7 @@ jobs:
           sleep 6
           kill -0 "$pid"
           kill "$pid"
+      - name: Check session isolation and Keychain preservation
+        run: |
+          swiftc Richer/Core/Keychain/KeychainStore.swift tools/tests/KeychainTests.swift -o "$RUNNER_TEMP/keychain-tests"
+          "$RUNNER_TEMP/keychain-tests"

@@ -1,0 +1,25 @@
+name: Richer Agent macOS
+on:
+  push:
+    branches: [codex/agent-macos-build]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: command -v xcodegen || brew install xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+      - run: tools/build-macos.command
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Richer-Agent-0.4.0
+          path: Richer-Agent-0.4.0.dmg
+          if-no-files-found: error
+          compression-level: 0
+      - run: tools/tests/run-agent-tests.sh

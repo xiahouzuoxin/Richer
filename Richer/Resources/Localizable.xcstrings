@@ -1,6 +1,28 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Edit and retry": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "编辑后重试"}}}},
+    "Enter text, an HTTPS URL or a shortcut name after the command.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请在命令后输入文本、HTTPS 网址或快捷指令名称。"}}}},
+    "Open Richer": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "打开 Richer"}}}},
+    "Agent": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "助手"}}}},
+    "Ask about selection": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "将选区发送到助手草稿"}}}},
+    "Ask anything or describe a task\u2026": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "提问或描述任务…"}}}},
+    "What can I help with?": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "想先做点什么？"}}}},
+    "Extract action items": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "提取待办事项"}}}},
+    "Explain this code": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "解释这段代码"}}}},
+    "Local commands · No model request": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "本地命令 · 无需请求模型"}}}},
+    "Add provider": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "添加服务商"}}}},
+    "New chat": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "新对话"}}}},
+    "Stop": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "停止"}}}},
+    "Replace clipboard": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "替换剪贴板内容"}}}},
+    "Open in browser": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在浏览器中打开"}}}},
+    "Run shortcut": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "运行快捷指令"}}}},
+    "Only run shortcuts you trust. They can change files or send data.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "仅运行你信任的快捷指令。它们可以更改文件或发送数据。"}}}},
+    "Confirm": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "确认"}}}},
+    "Cancel": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "取消"}}}},
+    "Action cancelled": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "操作已取消"}}}},
+    "Request accepted by macOS": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "macOS 已接受请求"}}}},
+    "Action failed": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "操作失败"}}}},
 "Writing": {
   "localizations": {
     "en": {

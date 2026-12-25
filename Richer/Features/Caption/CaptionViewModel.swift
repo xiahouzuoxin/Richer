@@ -12,7 +12,7 @@ final class CaptionViewModel {
     var errorMessage: String?
 
     /// User-tweakable just like the input window's dictation control.
-    var sttLocale: String = CaptionViewModel.defaultLocale()
+    var sttLocale: String = DictationLanguage.preferred
     var sttDeviceUID: String? = nil
 
     /// Concatenation of all *finalized* phrases seen so far. SFSpeech finalizes after
@@ -135,23 +135,6 @@ final class CaptionViewModel {
             displayText = stableText
         } else {
             displayText = stableText + " " + currentPartial
-        }
-    }
-
-    private static func defaultLocale() -> String {
-        let base = Locale.current.language.languageCode?.identifier ?? "en"
-        switch base {
-        case "zh":
-            return (Locale.current.language.script?.identifier == "Hant") ? "zh-TW" : "zh-CN"
-        case "ja": return "ja-JP"
-        case "ko": return "ko-KR"
-        case "es": return "es-ES"
-        case "fr": return "fr-FR"
-        case "de": return "de-DE"
-        case "it": return "it-IT"
-        case "ru": return "ru-RU"
-        case "pt": return "pt-BR"
-        default: return "en-US"
         }
     }
 }

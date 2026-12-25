@@ -12,13 +12,12 @@ enum AudioDeviceList {
 
     /// All audio input devices currently visible to the system. Order is whatever the OS
     /// returns (typically built-in first, then external in connection order).
+    private static let discovery = AVCaptureDevice.DiscoverySession(
+        deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified
+    )
+
     static func availableMicrophones() -> [Device] {
-        let session = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.microphone, .external],
-            mediaType: .audio,
-            position: .unspecified
-        )
-        return session.devices.map { Device(uniqueID: $0.uniqueID, name: $0.localizedName) }
+        discovery.devices.map { Device(uniqueID: $0.uniqueID, name: $0.localizedName) }
     }
 
     /// Convert an `AVCaptureDevice.uniqueID` to CoreAudio's `AudioDeviceID` so we can pin

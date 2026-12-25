@@ -5,6 +5,12 @@ final class InputPanel: NSPanel {
     // its full-screen Space. Keep it below the IME's candidate-window levels.
     static let presentationLevel: NSWindow.Level = .floating
 
+    var onHide: (() -> Void)?
+    var onClose: (() -> Void)?
+
+    override func cancelOperation(_ sender: Any?) { onHide?() }
+    override func performClose(_ sender: Any?) { onClose?() }
+
     init(contentRect: NSRect) {
         super.init(
             contentRect: contentRect,
@@ -12,7 +18,10 @@ final class InputPanel: NSPanel {
             backing: .buffered,
             defer: false
         )
-        self.titleVisibility = .visible
+        self.titleVisibility = .hidden
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            standardWindowButton(button)?.isHidden = true
+        }
         self.titlebarAppearsTransparent = true
         self.isMovableByWindowBackground = true
         self.isFloatingPanel = true

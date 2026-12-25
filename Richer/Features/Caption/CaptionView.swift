@@ -9,7 +9,8 @@ struct CaptionView: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             micControl
-            languageDeviceMenu
+            DictationMenu(locale: $viewModel.sttLocale, device: $viewModel.sttDeviceUID)
+                .disabled(viewModel.isRecording)
             Divider().frame(height: 18).opacity(0.4)
             captionText
             Divider().frame(height: 18).opacity(0.4)
@@ -47,59 +48,6 @@ struct CaptionView: View {
         }
         .buttonStyle(.plain)
         .help(viewModel.isRecording ? "Stop dictating" : "Dictate")
-    }
-
-    // MARK: - Language + microphone chooser (reuses STTLocaleOption from InputView)
-
-    private var languageDeviceMenu: some View {
-        Menu {
-            Section("Language") {
-                ForEach(STTLocaleOption.allCases) { option in
-                    Button {
-                        viewModel.sttLocale = option.code
-                    } label: {
-                        if viewModel.sttLocale == option.code {
-                            Label(option.label, systemImage: "checkmark")
-                        } else {
-                            Text(option.label)
-                        }
-                    }
-                }
-            }
-            Section("Microphone") {
-                Button {
-                    viewModel.sttDeviceUID = nil
-                } label: {
-                    if viewModel.sttDeviceUID == nil {
-                        Label("System default", systemImage: "checkmark")
-                    } else {
-                        Text("System default")
-                    }
-                }
-                ForEach(AudioDeviceList.availableMicrophones()) { device in
-                    Button {
-                        viewModel.sttDeviceUID = device.uniqueID
-                    } label: {
-                        if viewModel.sttDeviceUID == device.uniqueID {
-                            Label(device.name, systemImage: "checkmark")
-                        } else {
-                            Text(device.name)
-                        }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 12, height: 22)
-                .contentShape(.rect)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .disabled(viewModel.isRecording)
-        .help("Dictation language & microphone")
     }
 
     // MARK: - Caption text

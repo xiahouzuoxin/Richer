@@ -13,6 +13,7 @@ struct ClaudeProvider: LLMClient {
                     let urlReq = try buildRequest(from: request)
                     let lines = streaming.bytes(for: urlReq, format: .sse)
                     var currentEvent: String = ""
+                    let decoder = JSONDecoder()
                     for try await line in lines {
                         if Task.isCancelled { break }
                         switch line {
@@ -21,7 +22,7 @@ struct ClaudeProvider: LLMClient {
                         case .data(let payload):
                             if currentEvent == "content_block_delta" {
                                 if let data = payload.data(using: .utf8),
-                                   let evt = try? JSONDecoder().decode(ContentBlockDelta.self, from: data),
+                                   let evt = try? decoder.decode(ContentBlockDelta.self, from: data),
                                    let text = evt.delta.text, !text.isEmpty {
                                     continuation.yield(TextDelta(text: text))
                                 }

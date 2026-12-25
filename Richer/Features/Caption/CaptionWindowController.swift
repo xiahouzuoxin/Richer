@@ -26,7 +26,7 @@ final class CaptionWindowController {
             onSendToInput: { [weak coordinator, weak self] in
                 guard let text = self?.viewModel?.displayText, !text.isEmpty else { return }
                 self?.close()
-                coordinator?.openInputWindow(intent: .refine, prefilledText: text)
+                coordinator?.openInputWindow(prefilledText: text)
             },
             onClose: { [weak self] in
                 self?.close()

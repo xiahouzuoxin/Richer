@@ -20,9 +20,7 @@ final class CardViewModel {
     var resultText: String { result.asText }
 
     private let providerStore: ProviderStore
-    private let refinePromptStore: RefinePromptStore
-    private let translateSettings: TranslateSettings
-    private let replySettings: ReplySettings
+    private let runner: ActionRunner
     private var streamTask: Task<Void, Never>?
 
     init(
@@ -35,9 +33,8 @@ final class CardViewModel {
         self.card = card
         if case .refine(let options) = card.action { self.refineOptions = options }
         self.providerStore = providerStore
-        self.refinePromptStore = refinePromptStore
-        self.translateSettings = translateSettings
-        self.replySettings = replySettings
+        runner = ActionRunner(providers: providerStore, prompts: refinePromptStore,
+                              translation: translateSettings, replies: replySettings)
     }
 
     var headerLabel: String {
@@ -101,8 +98,10 @@ final class CardViewModel {
         isStreaming = true
         lastRunInputHash = trimmed.hashValue
 
-        let capturedOptions = refineOptions
-        let capturedReplyContext = replyContext
+        let intent = card.action.historyKind
+        let options = refineOptions
+        let context = replyContext
+        resolvedTargetLanguage = nil
         streamTask = Task { @MainActor [self] in
             guard !Task.isCancelled else { return }
             do {
@@ -110,63 +109,11 @@ final class CardViewModel {
                     throw LLMError.noActiveProvider
                 }
                 providerLabel = provider.label
-
-                switch card.action {
-                case .refine:
-                    result = .streamingText("")
-                    let service = RefineService(providerStore: providerStore, promptStore: refinePromptStore)
-                    let stream = try service.stream(text: trimmed, options: capturedOptions, provider: provider)
-                    for try await delta in stream {
-                        if Task.isCancelled { return }
-                        result = .streamingText(result.streamingText + delta.text)
-                    }
-                    if !Task.isCancelled {
-                        HistoryWriter.record(
-                            in: modelContext, kind: .refine,
-                            original: trimmed, result: result.streamingText,
-                            modeOrTargetLang: "polish", provider: provider, refineOptions: capturedOptions
-                        )
-                    }
-                case .translate:
-                    result = .streamingText("")
-                    let service = TranslateService(providerStore: providerStore, settings: translateSettings)
-                    let (stream, target) = try service.stream(text: trimmed, provider: provider, targetOverride: targetOverride, sourceOverride: sourceOverride)
-                    resolvedTargetLanguage = target
-                    for try await delta in stream {
-                        if Task.isCancelled { return }
-                        result = .streamingText(result.streamingText + delta.text)
-                    }
-                    if !Task.isCancelled {
-                        HistoryWriter.record(
-                            in: modelContext, kind: .translate,
-                            original: trimmed, result: result.streamingText,
-                            modeOrTargetLang: target, provider: provider
-                        )
-                    }
-                case .reply:
-                    result = .streamingText("")
-                    let stream = try ReplyService(providerStore: providerStore, settings: replySettings).stream(
-                        message: trimmed, context: capturedReplyContext, provider: provider)
-                    for try await delta in stream {
-                        if Task.isCancelled { return }
-                        result = .streamingText(result.streamingText + delta.text)
-                    }
-                    if !Task.isCancelled {
-                        HistoryWriter.record(in: modelContext, kind: .reply, original: trimmed,
-                            result: result.streamingText, modeOrTargetLang: "reply", provider: provider,
-                            replyContext: capturedReplyContext)
-                    }
-                case .dictionary:
-                    let service = DictionaryService(providerStore: providerStore)
-                    let entry = try await service.lookup(text: trimmed, provider: provider)
-                    if !Task.isCancelled {
-                        result = .dictionary(entry)
-                        HistoryWriter.record(
-                            in: modelContext, kind: .dictionary,
-                            original: entry.word, result: entry.plainTextSummary,
-                            modeOrTargetLang: entry.sourceLabel, provider: provider
-                        )
-                    }
+                try await runner.run(intent, text: trimmed, provider: provider,
+                                     options: options, context: context, source: sourceOverride,
+                                     target: targetOverride, history: modelContext) { value, language in
+                    self.result = value
+                    self.resolvedTargetLanguage = language
                 }
             } catch {
                 if !Task.isCancelled {

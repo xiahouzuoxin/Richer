@@ -11,12 +11,13 @@ struct OpenAICompatibleProvider: LLMClient {
                 do {
                     let urlReq = try buildRequest(from: request)
                     let lines = streaming.bytes(for: urlReq, format: .sse)
+                    let decoder = JSONDecoder()
                     for try await line in lines {
                         if Task.isCancelled { break }
                         guard case .data(let payload) = line else { continue }
                         if payload == "[DONE]" { break }
                         guard let data = payload.data(using: .utf8) else { continue }
-                        if let chunk = try? JSONDecoder().decode(ChatStreamChunk.self, from: data),
+                        if let chunk = try? decoder.decode(ChatStreamChunk.self, from: data),
                            let delta = chunk.choices.first?.delta.content,
                            !delta.isEmpty {
                             continuation.yield(TextDelta(text: delta))

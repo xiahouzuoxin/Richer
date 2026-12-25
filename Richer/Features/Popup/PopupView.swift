@@ -30,7 +30,7 @@ struct PopupView: View {
             Divider()
             content
         }
-        .background(.regularMaterial)
+        .background(Color(nsColor: .windowBackgroundColor))
         .clipShape(.rect(cornerRadius: 12))
         .frame(minWidth: 620, maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
@@ -101,7 +101,12 @@ struct PopupView: View {
             .layoutPriority(1)
 
             if viewModel.intent == .translate {
-                translateLanguagePickers
+                LanguagePickers(
+                    source: Binding(get: { viewModel.sourceOverride },
+                                    set: { viewModel.selectSource($0, modelContext: modelContext) }),
+                    target: Binding(get: { viewModel.targetOverride },
+                                    set: { viewModel.selectTarget($0, modelContext: modelContext) })
+                )
             }
 
             Spacer()
@@ -112,40 +117,6 @@ struct PopupView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-    }
-
-    private var translateLanguagePickers: some View {
-        HStack(spacing: 6) {
-            Picker("", selection: Binding(
-                get: { viewModel.sourceOverride ?? "auto" },
-                set: { viewModel.selectSource($0 == "auto" ? nil : $0, modelContext: modelContext) }
-            )) {
-                Text("Auto-detect").tag("auto")
-                ForEach(LanguageOptions.codes, id: \.self) { code in
-                    Text(LanguageDetector.displayName(for: code)).tag(code)
-                }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .frame(minWidth: 90, maxWidth: .infinity)
-
-            Image(systemName: "arrow.right")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-
-            Picker("", selection: Binding(
-                get: { viewModel.targetOverride ?? "auto" },
-                set: { viewModel.selectTarget($0 == "auto" ? nil : $0, modelContext: modelContext) }
-            )) {
-                Text("Auto").tag("auto")
-                ForEach(LanguageOptions.codes, id: \.self) { code in
-                    Text(LanguageDetector.displayName(for: code)).tag(code)
-                }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .frame(minWidth: 90, maxWidth: .infinity)
-        }
     }
 
     private var content: some View {

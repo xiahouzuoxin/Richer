@@ -10,11 +10,12 @@ struct OllamaProvider: LLMClient {
                 do {
                     let urlReq = try buildRequest(from: request)
                     let lines = streaming.bytes(for: urlReq, format: .ndjson)
+                    let decoder = JSONDecoder()
                     for try await line in lines {
                         if Task.isCancelled { break }
                         guard case .raw(let json) = line else { continue }
                         guard let data = json.data(using: .utf8) else { continue }
-                        if let chunk = try? JSONDecoder().decode(OllamaChatChunk.self, from: data) {
+                        if let chunk = try? decoder.decode(OllamaChatChunk.self, from: data) {
                             if let text = chunk.message?.content, !text.isEmpty {
                                 continuation.yield(TextDelta(text: text))
                             }

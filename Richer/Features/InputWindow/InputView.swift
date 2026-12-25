@@ -8,10 +8,12 @@ import AVFoundation
 @MainActor
 final class InputViewModel {
     var inputText: String = ""
+    let agent = AgentSession()
+    var agentMode = true
     var pinned: Bool = false
     var sourceOverride: String? = nil    // nil = auto-detect
     var targetOverride: String? = nil    // nil = auto-select (use primary/secondary fallback)
-    var sttLocale: String = InputViewModel.defaultSTTLocale()
+    var sttLocale: String = DictationLanguage.preferred
     /// `nil` means follow the OS default input; a non-nil value pins AVAudioEngine to
     /// a specific microphone via its `AVCaptureDevice.uniqueID`.
     var sttDeviceUID: String? = nil
@@ -47,7 +49,6 @@ final class InputViewModel {
         self.translateSettings = translateSettings
         self.replySettings = replySettings
         self.actionCardStore = actionCardStore
-        rebuildViewModels()
     }
 
     var isRecording: Bool { speechRecognizer.isRecording }
@@ -151,23 +152,6 @@ final class InputViewModel {
         return prefix + (needsSpace ? " " : "") + suffix
     }
 
-    private static func defaultSTTLocale() -> String {
-        let base = Locale.current.language.languageCode?.identifier ?? "en"
-        switch base {
-        case "zh":
-            return (Locale.current.language.script?.identifier == "Hant") ? "zh-TW" : "zh-CN"
-        case "ja": return "ja-JP"
-        case "ko": return "ko-KR"
-        case "es": return "es-ES"
-        case "fr": return "fr-FR"
-        case "de": return "de-DE"
-        case "it": return "it-IT"
-        case "ru": return "ru-RU"
-        case "pt": return "pt-BR"
-        default: return "en-US"
-        }
-    }
-
     func rebuildViewModels() {
         var next: [UUID: CardViewModel] = [:]
         for card in enabledCards {
@@ -186,6 +170,7 @@ final class InputViewModel {
                 )
             }
         }
+        for (id, vm) in cardViewModels where next[id] !== vm { vm.cancel() }
         cardViewModels = next
     }
 
@@ -197,18 +182,8 @@ final class InputViewModel {
         for vm in cardViewModels.values { vm.cancel() }
     }
 
-    func resetForFreshInput() {
-        speechRecognizer.stop()
-        sttErrorMessage = nil
-        sttBasePrefix = ""
-        sttCommittedSuffix = ""
-        cancelAll()
-        inputText = ""
-        resetAllResults()
-    }
-
     func resetAllResults() {
-        for vm in cardViewModels.values {
+        for vm in cardViewModels.values where vm.isExpanded || vm.isStreaming || vm.lastRunInputHash != nil {
             vm.collapse()
             vm.reset()
         }
@@ -217,36 +192,6 @@ final class InputViewModel {
     var hasTranslateCard: Bool {
         enabledCards.contains { card in
             if case .translate = card.action { return true } else { return false }
-        }
-    }
-}
-
-enum STTLocaleOption: CaseIterable, Identifiable {
-    case enUS, zhCN, zhTW, jaJP, koKR, esES, frFR, deDE
-
-    var id: String { code }
-    var code: String {
-        switch self {
-        case .enUS: "en-US"
-        case .zhCN: "zh-CN"
-        case .zhTW: "zh-TW"
-        case .jaJP: "ja-JP"
-        case .koKR: "ko-KR"
-        case .esES: "es-ES"
-        case .frFR: "fr-FR"
-        case .deDE: "de-DE"
-        }
-    }
-    var label: String {
-        switch self {
-        case .enUS: "English"
-        case .zhCN: "简体中文"
-        case .zhTW: "繁體中文"
-        case .jaJP: "日本語"
-        case .koKR: "한국어"
-        case .esES: "Español"
-        case .frFR: "Français"
-        case .deDE: "Deutsch"
         }
     }
 }
@@ -260,44 +205,54 @@ struct InputView: View {
     var onOpenHistory: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: 10) {
             topToolbar
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-                .padding(.bottom, 6)
-
-            inputBlock
-                .padding(.horizontal, 12)
-                .padding(.bottom, 10)
-
-            if viewModel.hasTranslateCard {
-                languageRow
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+            if viewModel.agentMode {
+                Divider()
+                AgentView(session: viewModel.agent, draft: $viewModel.inputText)
+                inputBlock
+            } else {
+                inputBlock
+                if viewModel.hasTranslateCard {
+                    LanguagePickers(source: $viewModel.sourceOverride, target: $viewModel.targetOverride)
+                }
+                cardsList
             }
-
-            cardsList
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
         }
-        .frame(minWidth: 420, idealWidth: 480)
-        .frame(minHeight: 320)
-        .background(.regularMaterial)
+        .padding(14)
+        .frame(minWidth: 440, minHeight: 350)
+        .background(Color(nsColor: .windowBackgroundColor))
         .onChange(of: viewModel.inputText) { _, _ in
-            viewModel.resetAllResults()
+            if !viewModel.agentMode { viewModel.resetAllResults() }
         }
         .onChange(of: viewModel.actionCardStore.cards) { _, _ in
-            viewModel.rebuildViewModels()
+            if !viewModel.agentMode { viewModel.rebuildViewModels() }
         }
-        .onDisappear {
-            viewModel.cancelAll()
+        .onChange(of: viewModel.agentMode) { _, agent in
+            if agent { viewModel.resetAllResults() }
+            else { viewModel.rebuildViewModels() }
+        }
+        .onChange(of: viewModel.providerStore.activeProvider) { _, _ in
+            viewModel.agent.clear()
         }
     }
 
-    // MARK: - Top toolbar
-
     private var topToolbar: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 4) {
+            Picker("Mode", selection: $viewModel.agentMode) {
+                Text("Agent").tag(true)
+                Text("Cards").tag(false)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            if viewModel.agentMode {
+                Button { openSettings() } label: {
+                    Text(viewModel.providerStore.activeProvider?.label ?? String(localized: "Add provider"))
+                        .font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                }.buttonStyle(.plain)
+            }
+            Spacer()
             iconButton(
                 systemName: viewModel.pinned ? "pin.fill" : "pin",
                 help: "Keep window on top"
@@ -307,10 +262,16 @@ struct InputView: View {
             }
             .foregroundStyle(viewModel.pinned ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
 
-            Spacer()
-
-            iconButton(systemName: "arrow.clockwise", help: "Re-run expanded cards") {
-                runExpandedOrAll()
+            if viewModel.agentMode {
+                iconButton(systemName: "square.and.pencil", help: "New chat") {
+                    viewModel.speechRecognizer.stop()
+                    viewModel.agent.clear()
+                    viewModel.inputText = ""
+                }
+            } else {
+                iconButton(systemName: "arrow.clockwise", help: "Re-run expanded cards") {
+                    submit(expandedOnly: true)
+                }
             }
             iconButton(systemName: "clock.arrow.circlepath", help: "History") {
                 onOpenHistory()
@@ -349,54 +310,8 @@ struct InputView: View {
             }
             .foregroundStyle(viewModel.isRecording ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
 
-            Menu {
-                Section("Language") {
-                    ForEach(STTLocaleOption.allCases) { option in
-                        Button {
-                            viewModel.sttLocale = option.code
-                        } label: {
-                            if viewModel.sttLocale == option.code {
-                                Label(option.label, systemImage: "checkmark")
-                            } else {
-                                Text(option.label)
-                            }
-                        }
-                    }
-                }
-                Section("Microphone") {
-                    Button {
-                        viewModel.sttDeviceUID = nil
-                    } label: {
-                        if viewModel.sttDeviceUID == nil {
-                            Label("System default", systemImage: "checkmark")
-                        } else {
-                            Text("System default")
-                        }
-                    }
-                    ForEach(AudioDeviceList.availableMicrophones()) { device in
-                        Button {
-                            viewModel.sttDeviceUID = device.uniqueID
-                        } label: {
-                            if viewModel.sttDeviceUID == device.uniqueID {
-                                Label(device.name, systemImage: "checkmark")
-                            } else {
-                                Text(device.name)
-                            }
-                        }
-                    }
-                }
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 12, height: 26)
-                    .contentShape(.rect)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .disabled(viewModel.isRecording)
-            .help("Dictation language & microphone")
+            DictationMenu(locale: $viewModel.sttLocale, device: $viewModel.sttDeviceUID)
+                .disabled(viewModel.isRecording)
         }
     }
 
@@ -407,11 +322,10 @@ struct InputView: View {
             ZStack(alignment: .topLeading) {
                 RicherTextEditor(
                     text: $viewModel.inputText,
-                    placeholder: "Type or paste text here…",
-                    onSubmit: { runAllCards() }
+                    onSubmit: { submit() }
                 )
                 .frame(minHeight: 50, maxHeight: 100)
-                PlaceholderOverlay(text: "Type or paste text here…", isVisible: viewModel.inputText.isEmpty)
+                PlaceholderOverlay(text: viewModel.agentMode ? "Ask anything or describe a task…" : "Type or paste text here…", isVisible: viewModel.inputText.isEmpty)
             }
             HStack(spacing: 8) {
                 dictationControl
@@ -445,64 +359,32 @@ struct InputView: View {
                         .foregroundStyle(.red)
                         .lineLimit(1)
                         .help(activeMicName)
+                }
+                if viewModel.agentMode && viewModel.agent.running {
+                    Button("Stop") {
+                        if viewModel.inputText.isEmpty { viewModel.inputText = viewModel.agent.question }
+                        viewModel.agent.stop()
+                    }
                 } else {
-                    Text("Enter to run · Shift↵ for newline")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                    if !viewModel.isRecording && viewModel.sttErrorMessage == nil {
+                        Text("⇧↵").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button { submit() } label: {
+                        Image(systemName: "arrow.up").fontWeight(.semibold)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.circle)
+                    .help("Enter to run · Shift↵ for newline")
+                    .disabled(viewModel.inputText.isEmpty || (viewModel.agentMode && viewModel.agent.proposal != nil))
                 }
             }
         }
         .padding(10)
-        .background(.thinMaterial, in: .rect(cornerRadius: 10))
+        .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 12))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
         )
-    }
-
-    // MARK: - Language row
-
-    private var languageRow: some View {
-        @Bindable var translateSettings = viewModel.translateSettings
-        return HStack(spacing: 10) {
-            sourcePicker
-            Image(systemName: "arrow.left.arrow.right")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-            targetPicker
-        }
-        .padding(8)
-        .background(.thinMaterial, in: .rect(cornerRadius: 8))
-    }
-
-    private var sourcePicker: some View {
-        Picker("", selection: Binding(
-            get: { viewModel.sourceOverride ?? "auto" },
-            set: { viewModel.sourceOverride = $0 == "auto" ? nil : $0 }
-        )) {
-            Text("Auto-detect").tag("auto")
-            ForEach(LanguageOptions.codes, id: \.self) { code in
-                Text(LanguageDetector.displayName(for: code)).tag(code)
-            }
-        }
-        .pickerStyle(.menu)
-        .labelsHidden()
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var targetPicker: some View {
-        Picker("", selection: Binding(
-            get: { viewModel.targetOverride ?? "auto" },
-            set: { viewModel.targetOverride = $0 == "auto" ? nil : $0 }
-        )) {
-            Text("Auto (en ↔ zh)").tag("auto")
-            ForEach(LanguageOptions.codes, id: \.self) { code in
-                Text(LanguageDetector.displayName(for: code)).tag(code)
-            }
-        }
-        .pickerStyle(.menu)
-        .labelsHidden()
-        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     // MARK: - Cards list
@@ -565,7 +447,7 @@ struct InputView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity)
-        .background(.thinMaterial, in: .rect(cornerRadius: 10))
+        .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 12))
     }
 
     // MARK: - Helpers
@@ -582,56 +464,34 @@ struct InputView: View {
         .help(help)
     }
 
-    private func runExpandedOrAll() {
-        // Pressing the refresh / Enter implicitly ends dictation: the user is signaling
-        // "I'm done speaking, act on this text now."
-        if viewModel.isRecording {
-            viewModel.toggleDictation()
-        }
-        let cards = viewModel.enabledCards
-        let toRun = cards.filter { viewModel.cardViewModels[$0.id]?.isExpanded == true }
-        let runList = toRun.isEmpty ? cards : toRun
-        for card in runList {
-            guard let cardVM = viewModel.cardViewModels[card.id] else { continue }
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                cardVM.isExpanded = true
+    private func submit(expandedOnly: Bool = false) {
+        if viewModel.isRecording { viewModel.toggleDictation() }
+        let text = viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        if viewModel.agentMode {
+            let session = viewModel.agent
+            guard !session.running, session.proposal == nil else { return }
+            if session.prepareLocal(text, invalid: String(localized: "Enter text, an HTTPS URL or a shortcut name after the command.")) {
+                if session.proposal != nil { viewModel.inputText = "" }
+                return
             }
-            cardVM.run(
-                input: viewModel.inputText,
-                targetOverride: viewModel.targetOverride,
-                sourceOverride: viewModel.sourceOverride,
-                modelContext: modelContext
-            )
+            do {
+                let (client, provider) = try viewModel.providerStore.activeClient()
+                session.send(text, client: client, model: provider.defaultModel, provider: provider.id)
+                viewModel.inputText = ""
+            } catch {
+                session.error = error.localizedDescription
+            }
+            return
+        }
+        let cards = viewModel.cardViewModels.values
+        let onlyExpanded = expandedOnly && cards.contains { $0.isExpanded }
+        for vm in cards where !onlyExpanded || vm.isExpanded {
+            vm.isExpanded = true
+            vm.run(input: text, targetOverride: viewModel.targetOverride,
+                   sourceOverride: viewModel.sourceOverride, modelContext: modelContext)
         }
     }
-
-    /// Triggered by Enter on the input area. Expands all enabled cards and runs them in parallel.
-    /// Also force-stops dictation if active — Enter means "input is done."
-    private func runAllCards() {
-        if viewModel.isRecording {
-            viewModel.toggleDictation()
-        }
-        let trimmed = viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        for card in viewModel.enabledCards {
-            guard let cardVM = viewModel.cardViewModels[card.id] else { continue }
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                cardVM.isExpanded = true
-            }
-            cardVM.run(
-                input: viewModel.inputText,
-                targetOverride: viewModel.targetOverride,
-                sourceOverride: viewModel.sourceOverride,
-                modelContext: modelContext
-            )
-        }
-    }
-}
-
-enum LanguageOptions {
-    static let codes: [String] = [
-        "en", "zh", "ja", "ko", "es", "fr", "de", "pt", "ru", "it"
-    ]
 }
 
 @MainActor
@@ -641,28 +501,13 @@ final class InputWindowController {
     private var globalMonitor: Any?
     private var isPinned: Bool = false
 
-    /// True when a panel + viewModel exist (window may be minimized or visible).
-    /// Lets callers like the caption bar's "Send to input" know whether to reuse
-    /// the existing input session or open a fresh one.
-    var hasActiveSession: Bool { panel != nil && viewModel != nil }
-
-    /// Append text to the active input window's text field, with a separator if the
-    /// existing content is non-empty. No-op if no session is active.
-    func appendToInput(_ text: String) {
-        guard let viewModel else { return }
-        let separator = viewModel.inputText.isEmpty ? "" : "\n"
-        viewModel.inputText += separator + text
-    }
-
     func show(viewModel: InputViewModel, modelContainer: ModelContainer, onOpenHistory: @escaping @MainActor () -> Void) {
-        NSLog("[Richer] InputWindowController.show entered")
         // A regular app (including one with the Dock icon enabled) cannot host
         // this overlay's text-input UI reliably in another app's full-screen Space.
         // Temporarily act as a utility; restore the Dock preference on dismissal.
         NSApp.setActivationPolicy(.accessory)
 
         if let existing = panel {
-            NSLog("[Richer] reusing existing input panel")
             existing.setFrameOrigin(originNearMouse(for: existing.frame.size))
             existing.presentForTextInput()
             installOutsideMonitorIfNeeded()
@@ -684,20 +529,24 @@ final class InputWindowController {
         .modelContainer(modelContainer)
 
         let hosting = NSHostingView(rootView: view)
-        let panel = InputPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 380))
-        panel.title = "Richer"
+        let panel = InputPanel(contentRect: NSRect(x: 0, y: 0, width: 540, height: 460))
+        panel.onHide = { [weak self] in self?.minimize() }
+        panel.onClose = { [weak self] in self?.close() }
         panel.contentView = hosting
         panel.setFrameOrigin(originNearMouse(for: panel.frame.size))
         self.panel = panel
         self.viewModel = viewModel
         panel.presentForTextInput()
         installOutsideMonitorIfNeeded()
-        NSLog("[Richer] input panel shown at \(panel.frame)")
     }
 
     /// Full close: tear the panel down and let next show() create a fresh one.
     func close() {
         removeOutsideMonitor()
+        viewModel?.speechRecognizer.stop()
+        viewModel?.agent.clear()
+        viewModel?.cancelAll()
+        isPinned = false
         panel?.orderOut(nil)
         panel = nil
         viewModel = nil
@@ -709,6 +558,7 @@ final class InputWindowController {
     func minimize() {
         guard let panel else { return }
         removeOutsideMonitor()
+        viewModel?.speechRecognizer.stop()
         panel.orderOut(nil)
         restoreActivationPolicy()
     }

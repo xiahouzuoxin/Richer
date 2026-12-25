@@ -2,12 +2,7 @@ import AppKit
 import Observation
 import SwiftData
 
-enum WriteIntent: Sendable, Equatable {
-    case refine
-    case translate
-    case reply
-    case dictionary
-}
+typealias WriteIntent = HistoryKind
 
 @Observable
 @MainActor
@@ -28,13 +23,25 @@ final class Coordinator {
 
     func start() {
         hotkeys.register(
+            onSelectionAgent: { [weak self] in
+                Task { @MainActor in
+                    guard let self else { return }
+                    do {
+                        let text = try await self.selection.captureSelection()
+                        self.openInputWindow(prefilledText: text, agent: true)
+                    } catch {
+                        self.openInputWindow(agent: true)
+                        self.inputController.viewModel?.agent.error = error.localizedDescription
+                    }
+                }
+            },
             onSelectionRefine: { [weak self] in self?.handleSelectionHotkey(intent: .refine) },
             onSelectionTranslate: { [weak self] in self?.handleSelectionHotkey(intent: .translate) },
             onSelectionReply: { [weak self] in self?.handleSelectionHotkey(intent: .reply) },
             onSelectionDictionary: { [weak self] in self?.handleSelectionHotkey(intent: .dictionary) },
             onScreenshotOCR: { [weak self] in self?.handleScreenshotOCR() },
             onCaptionBar: { [weak self] in self?.openCaptionBar() },
-            onInputWindow: { [weak self] in self?.openInputWindow(intent: .refine) }
+            onInputWindow: { [weak self] in self?.openInputWindow() }
         )
     }
 
@@ -97,6 +104,8 @@ final class Coordinator {
                         self.openPopup(with: text, intent: .reply)
                     case .dictionary:
                         self.openPopup(with: text, intent: .dictionary)
+                    case .agent:
+                        self.openInputWindow(prefilledText: text, agent: true)
                     case .copy:
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(text, forType: .string)
@@ -129,49 +138,19 @@ final class Coordinator {
         popupController.show(viewModel: viewModel, at: NSEvent.mouseLocation, modelContainer: modelContainer)
     }
 
-    func openInputWindow(intent: WriteIntent, prefilledText: String? = nil) {
-        NSLog("[Richer] openInputWindow intent=\(intent)")
-        guard let modelContainer else {
-            NSLog("[Richer] openInputWindow aborted: modelContainer not set")
-            return
-        }
-        if inputController.hasActiveSession {
-            if let prefilledText, !prefilledText.isEmpty {
-                inputController.appendToInput(prefilledText)
-            } else {
-                inputController.viewModel?.resetForFreshInput()
-            }
-            // The existing controller will reuse its panel + viewModel when we call show();
-            // the parameter is ignored in the reuse path. Still, satisfy the API.
-            let viewModel = inputController.viewModel ?? InputViewModel(
-                providerStore: providerStore,
-                refinePromptStore: refinePromptStore,
-                translateSettings: translateSettings,
-                replySettings: replySettings,
-                actionCardStore: actionCardStore
-            )
-            inputController.show(
-                viewModel: viewModel,
-                modelContainer: modelContainer,
-                onOpenHistory: { [weak self] in self?.openHistoryWindow() }
-            )
-            return
-        }
-        let viewModel = InputViewModel(
-            providerStore: providerStore,
-            refinePromptStore: refinePromptStore,
-            translateSettings: translateSettings,
-            replySettings: replySettings,
+    func openInputWindow(prefilledText: String? = nil, agent: Bool = false) {
+        guard let modelContainer else { return }
+        let viewModel = inputController.viewModel ?? InputViewModel(
+            providerStore: providerStore, refinePromptStore: refinePromptStore,
+            translateSettings: translateSettings, replySettings: replySettings,
             actionCardStore: actionCardStore
         )
-        if let prefilledText, !prefilledText.isEmpty {
-            viewModel.inputText = prefilledText
+        if agent { viewModel.agentMode = true }
+        if let text = prefilledText, !text.isEmpty {
+            viewModel.inputText += (viewModel.inputText.isEmpty ? "" : "\n") + text
         }
-        inputController.show(
-            viewModel: viewModel,
-            modelContainer: modelContainer,
-            onOpenHistory: { [weak self] in self?.openHistoryWindow() }
-        )
+        inputController.show(viewModel: viewModel, modelContainer: modelContainer,
+                             onOpenHistory: { [weak self] in self?.openHistoryWindow() })
     }
 
     func openCaptionBar() {

@@ -2,6 +2,7 @@ import AppKit
 import KeyboardShortcuts
 
 extension KeyboardShortcuts.Name {
+    static let selectionAgent = Self("selectionAgent", default: .init(.a, modifiers: [.option, .shift]))
     static let selectionRefine = Self("selectionRefine", default: .init(.r, modifiers: [.option, .shift]))
     static let selectionTranslate = Self("selectionTranslate", default: .init(.t, modifiers: [.option, .shift]))
     static let selectionReply = Self("selectionReply", default: .init(.p, modifiers: [.option, .shift]))
@@ -14,6 +15,7 @@ extension KeyboardShortcuts.Name {
 @MainActor
 final class HotkeyManager {
     func register(
+        onSelectionAgent: @escaping @MainActor () -> Void,
         onSelectionRefine: @escaping @MainActor () -> Void,
         onSelectionTranslate: @escaping @MainActor () -> Void,
         onSelectionReply: @escaping @MainActor () -> Void,
@@ -22,6 +24,7 @@ final class HotkeyManager {
         onCaptionBar: @escaping @MainActor () -> Void,
         onInputWindow: @escaping @MainActor () -> Void
     ) {
+        KeyboardShortcuts.onKeyDown(for: .selectionAgent) { onSelectionAgent() }
         KeyboardShortcuts.onKeyDown(for: .selectionRefine) { onSelectionRefine() }
         KeyboardShortcuts.onKeyDown(for: .selectionTranslate) { onSelectionTranslate() }
         KeyboardShortcuts.onKeyDown(for: .selectionReply) { onSelectionReply() }

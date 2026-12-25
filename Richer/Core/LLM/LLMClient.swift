@@ -45,3 +45,29 @@ enum LLMError: LocalizedError {
         }
     }
 }
+
+/// Accumulate off the main actor. Publish the first token immediately, then
+/// coalesce bursts without a timer or an extra task per token.
+func collectText(
+    _ stream: AsyncThrowingStream<TextDelta, Error>,
+    update: @MainActor (String) -> Void
+) async throws -> String {
+    var text = ""
+    var next = ContinuousClock.now
+    var pending = false
+    for try await delta in stream {
+        try Task.checkCancellation()
+        text.append(delta.text)
+        pending = true
+        let now = ContinuousClock.now
+        if now >= next {
+            await update(text)
+            next = now + .milliseconds(40)
+            pending = false
+        }
+    }
+    try Task.checkCancellation()
+    if pending { await update(text) }
+    try Task.checkCancellation()
+    return text
+}

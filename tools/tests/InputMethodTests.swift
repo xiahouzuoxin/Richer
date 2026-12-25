@@ -14,7 +14,7 @@ import SwiftUI
         precondition(panel.collectionBehavior.contains(.fullScreenAuxiliary))
 
         var submitted = 0
-        let editor = RicherTextEditor(text: .constant(""), placeholder: "", onSubmit: { submitted += 1 })
+        let editor = RicherTextEditor(text: .constant(""), onSubmit: { submitted += 1 })
         let delegate = RicherTextEditor.Coordinator(editor)
         let scrollView = RicherInputTextView.scrollableTextView()
         guard let textView = scrollView.documentView as? RicherInputTextView else {

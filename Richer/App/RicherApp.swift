@@ -31,9 +31,9 @@ struct MenuBarContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             menuRow(
-                title: "Open Input Window",
+                title: "Open Richer",
                 shortcut: KeyboardShortcuts.getShortcut(for: .inputWindow),
-                action: { coordinator.openInputWindow(intent: .refine) }
+                action: { coordinator.openInputWindow() }
             )
 
             menuRow(

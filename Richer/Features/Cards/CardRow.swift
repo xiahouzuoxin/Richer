@@ -12,9 +12,8 @@ struct CardRow: View {
                 HStack(spacing: 10) {
                     Image(systemName: viewModel.actionSymbol)
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
-                        .background(Color.accentColor.opacity(0.12), in: .rect(cornerRadius: 5))
 
                     Text(viewModel.headerLabel)
                         .font(.system(size: 13, weight: .medium))
@@ -45,7 +44,7 @@ struct CardRow: View {
                     .padding(.vertical, 10)
             }
         }
-        .background(.regularMaterial, in: .rect(cornerRadius: 10))
+        .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 10))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)

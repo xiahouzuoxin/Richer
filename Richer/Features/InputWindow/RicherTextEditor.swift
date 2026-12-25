@@ -7,7 +7,6 @@ import AppKit
 /// - Treats Shift+Enter as a newline insertion.
 struct RicherTextEditor: NSViewRepresentable {
     @Binding var text: String
-    var placeholder: String
     var onSubmit: () -> Void
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -34,7 +33,7 @@ struct RicherTextEditor: NSViewRepresentable {
 
         context.coordinator.textView = textView
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+        DispatchQueue.main.async {
             textView.window?.makeFirstResponder(textView)
         }
 
@@ -67,6 +66,11 @@ struct RicherTextEditor: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)), !textView.hasMarkedText(),
+               let panel = textView.window as? InputPanel {
+                panel.cancelOperation(nil)
+                return true
+            }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 // Return confirms an IME candidate before it can submit a card.
                 if textView.hasMarkedText() { return false }
@@ -95,7 +99,7 @@ final class RicherInputTextView: NSTextView {
 
 /// Placeholder overlay for `RicherTextEditor`, since NSTextView has no built-in placeholder.
 struct PlaceholderOverlay: View {
-    let text: String
+    let text: LocalizedStringKey
     let isVisible: Bool
 
     var body: some View {

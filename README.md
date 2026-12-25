@@ -1,6 +1,22 @@
 # Richer
 
-A free, Bob-style **macOS translation & writing assistant** that lives in the menu bar. Refine, translate, look up, **read aloud**, **dictate**, or **caption** any text — through the LLM provider and dictionary of your choice.
+Richer is a **macOS menu-bar agent**. Press **⌥A** anywhere to open a floating conversation near the pointer, including over full-screen apps. Use **Esc** or click outside to hide it. Press **⌥A** again to resume your draft and conversation.
+
+## Agent
+
+- Press **⌥⇧A** to bring selected text into the draft, or choose **Agent** after a screen capture. Add instructions, then press Return to send to the active model. Shift-Return inserts a new line.
+- Ask a follow-up, stop generation, or use the new chat button to start over. Richer keeps up to six turns in memory. Closing the panel or changing the active provider clears the conversation. Agent conversations stay out of writing history. Your model provider's data policy applies to submitted messages.
+- Ask to open an HTTPS link, copy text or run a named macOS shortcut. Review each proposed action before confirming. A shortcut can modify files or send data. Richer reports whether macOS accepted the request and cannot verify the shortcut's outcome.
+
+These commands also work without a model. The Agent tab handles slash-prefixed input locally and asks for confirmation. Command arguments stay out of subsequent model requests.
+
+| Command | Action |
+|---|---|
+| `/open https://developer.apple.com` | Open an HTTPS page |
+| `/copy Meeting at 10` | Replace clipboard text |
+| `/shortcut Start Focus` | Launch an existing shortcut by name |
+
+Choose **Cards** to compare providers. The selection shortcuts for translation, refinement, replies and dictionaries still open their dedicated popups.
 
 ## Features
 
@@ -36,7 +52,8 @@ Highlight text in any app, hit a hotkey, and a popup appears next to the selecti
 | `⌥⇧D` | Look up selection (popup) |
 | `⌥⇧S` | Capture a screen region, OCR, then pick an action |
 | `⌥⇧C` | Toggle live captions |
-| `⌥A` | Open the input window |
+| `⌥A` | Open or resume Richer |
+| `⌥⇧A` | Add selection to the Agent draft |
 
 All rebindable in *Settings → Hotkeys*.
 
@@ -78,9 +95,9 @@ Richer supports API keys, local Ollama, and ChatGPT subscription sign-in. A few 
 
 1. Find the menu-bar icon (no Dock icon by default).
 2. **Settings → Providers** — add an LLM provider; key is stored in the macOS Keychain.
-3. **Settings → Cards** — click **Suggested** to seed three defaults, or add your own.
+3. Optional: **Settings → Cards** — click **Suggested** to seed three defaults, or add your own.
 4. **Grant permissions** when prompted:
-   - **Accessibility** — for `⌥⇧T / ⌥⇧R / ⌥⇧P / ⌥⇧D` to read the current selection.
+   - **Accessibility** — for `⌥⇧A / ⌥⇧T / ⌥⇧R / ⌥⇧P / ⌥⇧D` to read the current selection.
    - **Screen Recording** — for `⌥⇧S` OCR. *Restart Richer after granting.*
    - **Microphone + Speech Recognition** — for dictation and live captions.
 
@@ -109,9 +126,10 @@ xcodebuild -project Richer.xcodeproj -scheme Richer \
 cp -R build/Build/Products/Release/Richer.app /Applications/
 ```
 
-ChatGPT sign-in security and streaming regression tests (offline):
+Offline Agent, streaming and ChatGPT sign-in tests
 
 ```sh
+tools/tests/run-agent-tests.sh
 tools/tests/run-chatgpt-tests.sh
 ```
 
@@ -134,7 +152,8 @@ Richer/
     Permissions/       # Accessibility / Screen Recording / Mic / Speech
   Features/
     Popup/             # selection-hotkey panel
-    InputWindow/       # input window with cards + dictation
+    Agent/             # conversation, local commands and action confirmation
+    InputWindow/       # floating panel, cards and dictation
     Caption/           # floating live-caption bar
     Cards/             # ActionCard model + view models
     Refine/ Translate/ Dictionary/

@@ -18,9 +18,7 @@ final class PopupViewModel {
     var sourceOverride: String?    // nil = auto-detect
 
     private let providerStore: ProviderStore
-    private let refinePromptStore: RefinePromptStore
-    private let translateSettings: TranslateSettings
-    private let replySettings: ReplySettings
+    private let runner: ActionRunner
     private var streamTask: Task<Void, Never>?
 
     init(
@@ -34,9 +32,8 @@ final class PopupViewModel {
         self.originalText = originalText
         self.intent = intent
         self.providerStore = providerStore
-        self.refinePromptStore = refinePromptStore
-        self.translateSettings = translateSettings
-        self.replySettings = replySettings
+        runner = ActionRunner(providers: providerStore, prompts: refinePromptStore,
+                              translation: translateSettings, replies: replySettings)
     }
 
     var resultText: String { result.asText }
@@ -65,92 +62,23 @@ final class PopupViewModel {
         errorMessage = nil
         isStreaming = true
 
-        let captured = (originalText, intent, refineOptions)
-        let capturedReplyContext = replyContext
-        streamTask = Task { @MainActor in
+        let intent = self.intent
+        let options = refineOptions
+        let context = replyContext
+        resolvedTargetLanguage = nil
+        streamTask = Task { @MainActor [self] in
             guard !Task.isCancelled else { return }
             do {
-                switch captured.1 {
-                case .refine:
-                    guard let provider = providerStore.activeProvider, provider.kind.isLLMKind else {
-                        throw LLMError.noActiveProvider
-                    }
-                    self.providerLabelInUse = provider.label
-                    self.result = .streamingText("")
-                    let service = RefineService(providerStore: providerStore, promptStore: refinePromptStore)
-                    let stream = try service.stream(text: captured.0, options: captured.2, provider: provider)
-                    for try await delta in stream {
-                        if Task.isCancelled { return }
-                        self.result = .streamingText(self.result.streamingText + delta.text)
-                    }
-                    if !Task.isCancelled {
-                        HistoryWriter.record(
-                            in: modelContext,
-                            kind: .refine,
-                            original: captured.0,
-                            result: self.result.streamingText,
-                            modeOrTargetLang: "polish",
-                            provider: provider, refineOptions: captured.2
-                        )
-                    }
-                case .translate:
-                    guard let provider = providerStore.activeProvider, provider.kind.isLLMKind else {
-                        throw LLMError.noActiveProvider
-                    }
-                    self.providerLabelInUse = provider.label
-                    self.result = .streamingText("")
-                    let service = TranslateService(providerStore: providerStore, settings: translateSettings)
-                    let (stream, target) = try service.stream(text: captured.0, provider: provider, targetOverride: self.targetOverride, sourceOverride: self.sourceOverride)
-                    self.resolvedTargetLanguage = target
-                    for try await delta in stream {
-                        if Task.isCancelled { return }
-                        self.result = .streamingText(self.result.streamingText + delta.text)
-                    }
-                    if !Task.isCancelled {
-                        HistoryWriter.record(
-                            in: modelContext,
-                            kind: .translate,
-                            original: captured.0,
-                            result: self.result.streamingText,
-                            modeOrTargetLang: target,
-                            provider: provider
-                        )
-                    }
-                case .reply:
-                    guard let provider = providerStore.activeProvider, provider.kind.isLLMKind else {
-                        throw LLMError.noActiveProvider
-                    }
-                    self.providerLabelInUse = provider.label
-                    self.result = .streamingText("")
-                    let stream = try ReplyService(providerStore: providerStore, settings: replySettings).stream(
-                        message: captured.0, context: capturedReplyContext, provider: provider)
-                    for try await delta in stream {
-                        if Task.isCancelled { return }
-                        self.result = .streamingText(self.result.streamingText + delta.text)
-                    }
-                    if !Task.isCancelled {
-                        HistoryWriter.record(in: modelContext, kind: .reply, original: captured.0,
-                            result: self.result.streamingText, modeOrTargetLang: "reply", provider: provider,
-                            replyContext: capturedReplyContext)
-                    }
-                case .dictionary:
-                    guard let provider = activeDictionaryProvider else {
-                        throw LLMError.noActiveProvider
-                    }
-                    self.providerLabelInUse = provider.label
-                    let service = DictionaryService(providerStore: providerStore)
-                    let entry = try await service.lookup(text: captured.0, provider: provider)
-                    if !Task.isCancelled {
-                        self.result = .dictionary(entry)
-                        HistoryWriter.record(
-                            in: modelContext,
-                            kind: .dictionary,
-                            original: entry.word,
-                            result: entry.plainTextSummary,
-                            modeOrTargetLang: entry.sourceLabel,
-                            provider: provider
-                        )
-                    }
+                let selected = intent == .dictionary ? activeDictionaryProvider : providerStore.activeProvider
+                guard let provider = selected, provider.kind.isDictionaryKind == (intent == .dictionary) else {
+                    throw LLMError.noActiveProvider
+                }
+                providerLabelInUse = provider.label
+                try await runner.run(intent, text: originalText, provider: provider,
+                                     options: options, context: context, source: sourceOverride,
+                                     target: targetOverride, history: modelContext) { value, language in
+                    self.result = value
+                    self.resolvedTargetLanguage = language
                 }
             } catch {
                 if !Task.isCancelled {

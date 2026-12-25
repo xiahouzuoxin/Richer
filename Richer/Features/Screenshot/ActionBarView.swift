@@ -5,7 +5,7 @@ struct ActionBarView: View {
     var onAction: (Action) -> Void
 
     enum Action {
-        case refine, translate, reply, dictionary, copy
+        case refine, translate, reply, dictionary, copy, agent
     }
 
     var body: some View {
@@ -13,6 +13,7 @@ struct ActionBarView: View {
             previewLine
             Divider().opacity(0.6)
             HStack(spacing: 8) {
+                actionButton(.agent, label: "Agent", systemImage: "sparkles")
                 actionButton(.translate, label: "Translate", systemImage: "globe")
                 actionButton(.refine, label: "Refine", systemImage: "wand.and.stars")
                 actionButton(.reply, label: "Reply", systemImage: "arrowshape.turn.up.left")

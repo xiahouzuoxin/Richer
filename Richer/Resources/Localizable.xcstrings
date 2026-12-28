@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Sign in with browser…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在浏览器中登录…"}}}},
+    "For browser sign-in, save and choose Tools → Connect. Tokens are stored in Keychain.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "网页登录请先保存，然后点按「工具 → 连接」。令牌存储在钥匙串中。"}}}},
+    "For pre-registered public clients, allow http://127.0.0.1:{port}/auth/callback with a dynamic port.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "预注册的公共客户端需允许动态端口回调 http://127.0.0.1:{port}/auth/callback。"}}}},
+    "Client ID (optional)": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "客户端 ID（可选）"}}}},
+    "Authorization was cancelled or rejected.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "授权已取消或被拒绝。"}}}},
+    "This server needs a registered public client ID. Enter it in Edit.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "此服务需要预先注册的公共客户端 ID，请在「编辑」中填写。"}}}},
+    "OAuth issuer mismatch or missing PKCE support.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "OAuth 签发方不匹配或不支持 PKCE。"}}}},
+    "OAuth metadata unavailable. Check the URL or use a Bearer token.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "无法获取 OAuth 信息。请检查地址或使用 Bearer 令牌。"}}}},
+    "Unexpected OAuth endpoint.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "OAuth 地址与预期不符。"}}}},
+    "Sign in from MCP Tools → Connect.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请在 MCP 工具中点按「连接」并登录。"}}}},
     "The CLI uses its own permissions and may keep a separate history. Attach only trusted workspaces.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "命令行工具使用自身的权限设置，可能单独保存历史。请仅添加受信任的工作目录。"}}}},
     " · / commands · @ files": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": " · / 命令 · @ 文件"}}}},
     "Choose one workspace.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择一个工作目录。"}}}},

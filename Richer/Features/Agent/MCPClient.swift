@@ -7,7 +7,9 @@ struct MCPServer: Identifiable, Codable, Equatable {
     var local = false
     var arguments = ""
     var hasToken = false
-    var account: String { "mcp." + id.uuidString }
+    var oauth:Bool?
+    var oauthClientID:String?
+    var account: String { "mcp." + id.uuidString + (oauth == true ? ".oauth" : "") }
     static let key = "richer.mcp.servers.v1"
 
     func validate() throws {
@@ -44,7 +46,11 @@ final class MCPClient {
     private var token: String?
     private var sequence = 0
     private(set) var tools: [MCPTool] = []
-    init(_ server: MCPServer) { self.server = server }
+    private let tokens:MCPTokenStore
+    init(_ server:MCPServer, tokens:MCPTokenStore = .shared) {
+        self.server = server
+        self.tokens = tokens
+    }
     deinit { session.invalidateAndCancel() }
 
     static func json(_ value: Any) throws -> String {
@@ -62,7 +68,9 @@ final class MCPClient {
     func connect() async throws -> [MCPTool] {
         try server.validate()
         if server.local { process = try MCPProcess(server) }
-        if server.hasToken {
+        if server.oauth == true {
+            token = try await tokens.access(server)
+        } else if server.hasToken {
             guard let value = KeychainStore.shared.read(account: server.account), !value.isEmpty else {
                 throw TaskIssue(String(localized: "Could not read the MCP token from Keychain."))
             }
@@ -123,7 +131,14 @@ final class MCPClient {
             if notify { return [:] }
             response = try await process.receive(id: sequence)
         } else {
-            response = try await post(data, notify: notify)
+            do { response = try await post(data,notify:notify) }
+            catch let challenge as MCPLoginRequired {
+                guard method == "initialize", server.oauth == true else { throw challenge }
+                do { token = try await tokens.access(server,rejected:token) }
+                catch { throw challenge }
+                try Task.checkCancellation()
+                response = try await post(data,notify:notify)
+            }
             if notify { return [:] }
         }
         guard response["jsonrpc"] as? String == "2.0", response["id"] as? Int == sequence else {
@@ -147,10 +162,13 @@ final class MCPClient {
         if let sessionID { request.setValue(sessionID, forHTTPHeaderField: "MCP-Session-Id") }
         if let version { request.setValue(version, forHTTPHeaderField: "MCP-Protocol-Version") }
         let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
+        if let http = response as? HTTPURLResponse, http.statusCode == 401 {
+            throw MCPLoginRequired(challenge:http.value(forHTTPHeaderField:"WWW-Authenticate") ?? "")
+        }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw TaskIssue("MCP HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
         }
-        defer { bytes.task.cancel() }
         if notify { return [:] }
         if version == nil { sessionID = http.value(forHTTPHeaderField: "MCP-Session-Id") }
         let sse = http.mimeType == "text/event-stream"

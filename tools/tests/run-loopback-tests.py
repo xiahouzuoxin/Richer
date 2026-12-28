@@ -1,5 +1,8 @@
 """Exercise the real URLSession Ollama transport using synthetic localhost fixtures."""
 import json
+import base64
+import hashlib
+from urllib.parse import parse_qs
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -34,9 +37,53 @@ def mcp(data):
 
 
 class Endpoint(BaseHTTPRequestHandler):
+    @property
+    def root(self):
+        return "http://127.0.0.1:" + str(self.server.server_port)
+
+    def fixture(self, status, data, challenge=None):
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        if challenge:
+            self.send_header("WWW-Authenticate", challenge)
+        self.end_headers()
+        self.wfile.write(json.dumps(data).encode())
+
+    def do_GET(self):
+        assert "Authorization" not in self.headers
+        if self.path == "/.well-known/oauth-protected-resource/secure":
+            self.fixture(200,dict(resource=self.root+"/secure",authorization_servers=[self.root+"/tenant"]))
+        elif self.path == "/.well-known/oauth-authorization-server/tenant":
+            self.fixture(200,dict(issuer=self.root+"/tenant",registration_endpoint=self.root+"/register",
+                authorization_endpoint=self.root+"/authorize",token_endpoint=self.root+"/token",
+                code_challenge_methods_supported=["S256"]))
+        else:
+            self.fixture(404,{})
+
     def do_POST(self):
-        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if self.path == "/mcp":
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/token":
+            form = parse_qs(raw.decode())
+            assert form["client_id"] == ["public"] and form["resource"] == [self.root+"/secure"]
+            assert "Authorization" not in self.headers
+            if form["grant_type"] == ["authorization_code"]:
+                digest = hashlib.sha256(form["code_verifier"][0].encode()).digest()
+                assert form["code"] == [base64.urlsafe_b64encode(digest).decode().rstrip("=")]
+                self.fixture(200,dict(access_token="expired",refresh_token="rotate",token_type="Bearer",expires_in=3600))
+            else:
+                assert form["refresh_token"] == ["rotate"]
+                self.fixture(200,dict(access_token="fresh",refresh_token="next",token_type="bearer",expires_in=3600))
+            return
+        data = json.loads(raw)
+        if self.path == "/register":
+            assert data["redirect_uris"][0].startswith("http://127.0.0.1:")
+            assert data["token_endpoint_auth_method"] == "none"
+            self.fixture(201,dict(client_id="public"))
+            return
+        if self.path in ("/secure", "/mcp"):
+            if self.path == "/secure" and (self.headers.get("Authorization") != "Bearer fresh" or data["method"] == "tools/call"):
+                self.fixture(401,{},'Bearer resource_metadata="'+self.root+'/.well-known/oauth-protected-resource/secure", scope="read"')
+                return
             if data["method"] != "initialize":
                 assert self.headers["MCP-Session-Id"] == "fixture"
                 assert self.headers["MCP-Protocol-Version"] == "2025-06-18"

@@ -53,7 +53,7 @@ final class ChatGPTAuth {
         let state = try Self.random()
         let nonce = try Self.random()
         let verifier = try Self.random()
-        let callback = try ChatGPTCallback(state: state)
+        let callback = try OAuthLoopback(state: state)
         defer { callback.stop() }
         let redirect = try await callback.start()
         let hostKey = "richer.chatgpt.hostID"
@@ -210,7 +210,7 @@ final class ChatGPTAuth {
         return object
     }
 
-    private static func random() throws -> String {
+    static func random() throws -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
             throw ChatGPTAuthError.message("Could not generate secure sign-in parameters.")
@@ -225,7 +225,7 @@ final class ChatGPTAuth {
 
 /// A short-lived listener bound only to IPv4 loopback, with state verification.
 @MainActor
-private final class ChatGPTCallback {
+final class OAuthLoopback {
     private let listener: NWListener
     private let state: String
     private let stream: AsyncThrowingStream<[String: String], Error>
@@ -272,7 +272,7 @@ private final class ChatGPTCallback {
             listener.start(queue: .main)
             timeout = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(180)) } catch { return }
-                self?.continuation.finish(throwing: ChatGPTAuthError.message("ChatGPT sign-in timed out. Please try again."))
+                self?.continuation.finish(throwing: ChatGPTAuthError.message("Sign-in timed out. Please try again."))
             }
         }
     }
@@ -288,7 +288,7 @@ private final class ChatGPTCallback {
                     return
                 }
                 let parts = text.components(separatedBy: "\r\n")[0].split(separator: " ")
-                guard parts.count == 3, parts[0] == "GET",
+                guard parts.count == 3, parts[0] == "GET", parts[1].hasPrefix("/auth/callback?"),
                       let url = URLComponents(string: "http://127.0.0.1" + String(parts[1])),
                       url.path == "/auth/callback" else { connection.cancel(); return }
                 var fields: [String: String] = [:]
@@ -297,7 +297,7 @@ private final class ChatGPTCallback {
                     fields[item.name] = item.value ?? ""
                 }
                 guard fields["state"] == self.state else { connection.cancel(); return }
-                let body = "ChatGPT sign-in received. You can return to Richer."
+                let body = "Authorization response received. You can return to Richer."
                 let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n" + body
                 connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
                 self.continuation.yield(fields); self.continuation.finish()
@@ -311,6 +311,7 @@ private final class ChatGPTCallback {
     }
 
     func stop() {
+        ready?.resume(throwing:CancellationError()); ready = nil
         timeout?.cancel(); listener.cancel(); connections.forEach { $0.cancel() }
         continuation.finish()
     }

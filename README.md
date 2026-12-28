@@ -71,10 +71,12 @@ Richer reads the [Agent Skills](https://agentskills.io/specification) YAML name,
 
 Use **Settings → MCP → Add MCP server** to register a trusted [MCP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) tools server.
 
-- Streamable HTTP supports HTTPS or loopback HTTP with JSON and SSE responses. Use the dedicated Keychain-backed bearer token field. URLs with query strings and redirects are rejected.
+- Streamable HTTP supports HTTPS or loopback HTTP with JSON and SSE responses. Use the Keychain-backed bearer token field or leave it blank and choose **Tools → Connect**. If the server responds with an OAuth challenge, verify the issuer and scopes, then choose **Sign in with browser**. Return to Richer after approval. The tool list reconnects automatically. HTTP transport redirects and MCP URLs with query strings are rejected.
+- Browser authorization uses [MCP OAuth](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) with S256 PKCE. Richer supports discovery and dynamic public client registration. If the server requires pre-registration, enter a public client ID under **Edit → OAuth**. Allow the loopback redirect `http://127.0.0.1:{port}/auth/callback` with a dynamic port. The authorization server may have its own origin. Resource metadata must share the MCP origin, and authorization, registration and token endpoints must share the issuer origin. Client secrets and custom callback schemes are not supported.
+- Access and refresh tokens stay in Keychain. A refresh may retry initialization once, never a tool call. Use **Edit → Remove saved token** to disconnect locally. Local agent CLIs manage their own MCP logins independently.
 - For stdio, enter the absolute executable path and one argument per line, without shell quoting. Connecting starts the program with your local account. Arguments are stored as plain text. Keep secrets out of them.
 - In the input window choose **… → MCP Tools → Connect**. Pick a tool, enter JSON or ask the selected model to draft it from the current input and tool schema. Check the arguments before **Run tool**. A tool can change external state immediately. **Attach result** adds text or JSON to your task. Send the task separately to share it with the current provider.
-- MCP supports tool discovery and calls. OAuth login, resources and prompts are not implemented. Existing context and attachment limits apply.
+- MCP supports tool discovery and calls. MCP resources and prompts are not implemented. Existing context and attachment limits apply.
 
 ## Features
 

@@ -27,6 +27,7 @@ struct MCPSettings: View {
                             Text(verbatim: server.endpoint).foregroundStyle(.secondary).font(.caption).lineLimit(1)
                         }
                         Spacer()
+                        if server.oauth == true { Image(systemName:"person.crop.circle.badge.checkmark").foregroundStyle(.green).help("OAuth") }
                         Button("Tools…") { testing = server }
                         Button("Edit") { editing = server }
                         Button(role: .destructive) { deleting = server } label: { Image(systemName: "trash") }
@@ -89,14 +90,22 @@ struct MCPServerEditor: View {
                     }
                 } else {
                     TextField("URL", text: $server.endpoint, prompt: Text("https://example.org/mcp"))
-                    SecureField("Bearer token", text: $secret).disabled(forget)
+                    if server.oauth != true {
+                        SecureField("Bearer token", text: $secret).disabled(forget)
+                    }
+                    DisclosureGroup("OAuth") {
+                        TextField("Client ID (optional)",text:Binding(get:{ server.oauthClientID ?? "" },
+                            set:{ server.oauthClientID = $0.isEmpty ? nil : $0 }))
+                        Text("For pre-registered public clients, allow http://127.0.0.1:{port}/auth/callback with a dynamic port.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    }
                     if server.hasToken { Toggle("Remove saved token", isOn: $forget) }
                 }
             }
             if server.local {
                 Text("Connecting runs this program with your macOS account. Only use trusted executables. Arguments are stored as plain text.")
             } else {
-                Text("Optional token stored in Keychain. Leave blank to keep it for the same URL.")
+                Text("For browser sign-in, save and choose Tools → Connect. Tokens are stored in Keychain.")
                     .foregroundStyle(.secondary)
             }
             if !error.isEmpty { Text(verbatim: error).foregroundStyle(.red) }
@@ -120,10 +129,13 @@ struct MCPServerEditor: View {
             }
             let old = existing.first { $0.id == value.id }
             let token = value.local || forget ? "" : secret.trimmingCharacters(in: .whitespacesAndNewlines)
-            let changed = old.map { $0.endpoint != value.endpoint || $0.local != value.local || $0.arguments != value.arguments } ?? false
+            if value.local { value.oauthClientID = nil }
+            value.oauthClientID = value.oauthClientID?.trimmingCharacters(in:.whitespacesAndNewlines)
+            let changed = old.map { $0.endpoint != value.endpoint || $0.local != value.local || $0.arguments != value.arguments || $0.oauthClientID != value.oauthClientID } ?? false
             // Bind grants and credentials to this precise endpoint.
             if changed { value.id = UUID() }
             value.hasToken = !value.local && !forget && (!token.isEmpty || (!changed && old?.hasToken == true))
+            if changed || !value.hasToken || !token.isEmpty { value.oauth = nil }
             try value.validate()
             if !token.isEmpty {
                 guard KeychainStore.shared.save(token, account: value.account) else { throw TaskIssue("Keychain save failed.") }
@@ -161,7 +173,11 @@ struct MCPTools: View {
     @State private var error = ""
     @State private var job: Task<Void, Never>?
     @Environment(\.openSettings) private var openSettings
-    private var servers: [MCPServer] { server.map { [$0] } ?? registry.servers }
+    @State private var login:MCPOAuth?
+    private var servers: [MCPServer] {
+        if let server { return registry.servers.filter { $0.id == server.id }.first.map { [$0] } ?? [server] }
+        return registry.servers
+    }
     private var current: MCPServer? { servers.first { $0.id == selected } ?? servers.first }
     private var tool: MCPTool? { tools.first { $0.name == name } }
     private var provider: ProviderConfig? {
@@ -185,6 +201,17 @@ struct MCPTools: View {
                     }
                     Button(client == nil ? "Connect" : "Reconnect") { connect(current) }
                 }.disabled(job != nil)
+                if let login {
+                    HStack {
+                        Button("Sign in with browser…") { signIn(current,login) }
+                            .buttonStyle(.borderedProminent).disabled(job != nil)
+                        Text(verbatim:login.issuer.host ?? "").lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(.secondary).help(login.issuer.absoluteString)
+                    }
+                    if let scope = login.scope, !scope.isEmpty {
+                        Text(verbatim:scope).font(.caption).lineLimit(2).help(scope)
+                    }
+                }
                 Text(verbatim: current.endpoint).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
                 if current.local {
                     Text("Connect starts a local program. Check its path and arguments.")
@@ -258,7 +285,7 @@ struct MCPTools: View {
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }.padding(20).frame(width: 540).richerSurface()
-        .onChange(of: current) { reset() }
+        .onChange(of: current?.id) { reset() }
         .onChange(of: name) { args = "{}"; result = ""; error = "" }
         .onDisappear { reset() }
     }
@@ -266,17 +293,52 @@ struct MCPTools: View {
     private func reset() {
         job?.cancel()
         job = nil
-        tools = []; name = ""; result = ""; error = ""; client = nil
+        tools = []; name = ""; result = ""; error = ""; client = nil; login = nil
     }
     private func connect(_ server: MCPServer) {
         reset()
         perform {
-            let connection = MCPClient(server)
-            let catalog = try await connection.connect()
+            do { try await load(server) }
+            catch let challenge as MCPLoginRequired {
+                let flow = try await MCPOAuth.discover(server,challenge:challenge)
+                try Task.checkCancellation()
+                login = flow
+            }
+        }
+    }
+
+    private func load(_ server:MCPServer) async throws {
+        let connection = MCPClient(server)
+        let catalog = try await connection.connect()
+        try Task.checkCancellation()
+        client = connection
+        tools = catalog
+        name = catalog.first?.name ?? ""
+    }
+
+    private func signIn(_ server:MCPServer,_ flow:MCPOAuth) {
+        perform {
+            let credentials = try await flow.login()
             try Task.checkCancellation()
-            client = connection
-            tools = catalog
-            name = catalog.first?.name ?? ""
+            guard registry.servers.contains(server) else { throw CancellationError() }
+            var saved = server
+            saved.hasToken = true
+            saved.oauth = true
+            try await MCPTokenStore.shared.save(credentials,server:saved)
+            var list = registry.servers
+            guard let index = list.firstIndex(of:server) else {
+                if server.oauth != true { KeychainStore.shared.delete(account:saved.account) }
+                throw CancellationError()
+            }
+            if server.hasToken && server.oauth != true && !KeychainStore.shared.delete(account:server.account) {
+                KeychainStore.shared.delete(account:saved.account)
+                throw TaskIssue(String(localized:"Could not remove the token from Keychain."))
+            }
+            list[index] = saved
+            registry.servers = list
+            login = nil
+            try Task.checkCancellation()
+            try await load(saved)
         }
     }
     private func perform(_ operation: @escaping @MainActor () async throws -> Void) {

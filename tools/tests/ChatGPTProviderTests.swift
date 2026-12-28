@@ -6,6 +6,10 @@ enum ChatGPTAuthError: Error { case message(String) }
     static let shared = ChatGPTAuth()
     func accessToken(account: String) async throws -> String { "test-oauth-token" }
 }
+// This isolated transport suite is text-only. AgentTests exercises the AppKit raster decoder.
+enum OutputPicture {
+    static func decode(_ value:String) -> Data? { preconditionFailure("Unexpected image in text fixture") }
+}
 enum StreamLine { case data(String) }
 enum StreamFormat { case sse }
 struct StreamingClient {

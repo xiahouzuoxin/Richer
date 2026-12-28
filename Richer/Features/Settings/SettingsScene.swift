@@ -28,7 +28,7 @@ struct SettingsScene: View {
             switch self {
             case .general: "gearshape"
             case .appearance: "circle.lefthalf.filled"
-            case .agents: "terminal"
+            case .agents: "cpu"
             case .skills: "sparkles"
             case .providers: "server.rack"
             case .mcp: "wrench.and.screwdriver"

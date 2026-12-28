@@ -114,6 +114,34 @@ enum LocalAgent: String, CaseIterable, Identifiable {
     }
 }
 
+/// Native symbols keep the menu small and distinguish CLI runtimes without loading vendor apps.
+struct AgentIcon: View {
+    let engine:AgentEngine
+    var size:CGFloat = 32
+    private var glyph:(String, Color) {
+        switch engine {
+        case .richer: ("sparkles",.purple)
+        case .codex: ("chevron.left.forwardslash.chevron.right",.blue)
+        case .claudeCode: ("sun.max.fill",Color(red:0.85,green:0.38,blue:0.22))
+        case .openCode: ("terminal.fill",.indigo)
+        }
+    }
+    var body: some View {
+        Group {
+            if engine == .richer {
+                Image(nsImage:NSApp.applicationIconImage).resizable()
+            } else {
+                RoundedRectangle(cornerRadius:size * 0.24,style:.continuous)
+                    .fill(glyph.1.gradient)
+                    .overlay {
+                        Image(systemName:glyph.0).font(.system(size:size * 0.52,weight:.semibold))
+                            .foregroundStyle(.white)
+                    }
+            }
+        }.frame(width:size,height:size).accessibilityHidden(true)
+    }
+}
+
 struct AgentsSettingsView: View {
     @Bindable var store: ProviderStore
     @State private var detected: [LocalAgent:URL] = [:]
@@ -127,11 +155,7 @@ struct AgentsSettingsView: View {
                     let available = engine == .richer || (url != nil && url?.pathExtension != "app")
                     Button { store.defaultAgent = engine } label: {
                         HStack(spacing:12) {
-                            if engine == .richer {
-                                Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:34,height:34)
-                            } else {
-                                Image(systemName:"terminal.fill").font(.system(size:26)).frame(width:34,height:34)
-                            }
+                            AgentIcon(engine:engine)
                             VStack(alignment:.leading,spacing:3) {
                                 Text(verbatim:engine.title).font(.headline).foregroundStyle(.primary)
                                 if engine == .richer { Text("Built in") }

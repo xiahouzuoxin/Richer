@@ -158,7 +158,8 @@ struct ConnectionMenu: View {
                 }
             } label: {
                 HStack(spacing:8) {
-                    Image(systemName:active ? "checkmark" : "terminal").foregroundStyle(.tint).frame(width:18)
+                    if active { Image(systemName:"checkmark").foregroundStyle(.tint).frame(width:18) }
+                    else if let engine = config.kind.engine { AgentIcon(engine:engine,size:18) }
                     Text(verbatim:config.label).fontWeight(.medium)
                     Spacer()
                     if active {

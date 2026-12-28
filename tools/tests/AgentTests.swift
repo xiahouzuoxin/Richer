@@ -405,6 +405,7 @@ import SwiftUI
         print("PASS: lossless multilingual summary batching with final reduction")
         if let port = ProcessInfo.processInfo.environment["RICHER_TEST_PORT"].flatMap(UInt16.init) {
             let fixtureEnv = ProcessInfo.processInfo.environment
+            try await oauthTest(port)
             var servers = [MCPServer(name: "HTTP", endpoint: "http://127.0.0.1:\(port)/mcp")]
             if let python = fixtureEnv["MCP_PYTHON"], let script = fixtureEnv["MCP_FIXTURE"] {
                 servers.append(MCPServer(name: "stdio", endpoint: python, local: true, arguments: script + "\n--stdio"))
@@ -1227,6 +1228,43 @@ extension AgentTests {
 }
 
 extension AgentTests {
+    @MainActor static func oauthTest(_ port:UInt16) async throws {
+        var server = MCPServer(name:"Test",endpoint:"http://127.0.0.1:\(port)/secure")
+        do {
+            _ = try await MCPClient(server).connect()
+            fatalError("Expected challenge")
+        } catch let challenge as MCPLoginRequired {
+            let flow = try await MCPOAuth.discover(server,challenge:challenge)
+            let credentials = try await flow.login { url in
+                let params = Dictionary(uniqueKeysWithValues:URLComponents(url:url,resolvingAgainstBaseURL:false)!.queryItems!.map { ($0.name,$0.value!) })
+                precondition(params["scope"] == "read" && params["code_challenge_method"] == "S256")
+                let callback = URL(string:params["redirect_uri"]! + "?state=" + params["state"]! + "&code=" + params["code_challenge"]!)!
+                let (_, response) = try await URLSession.shared.data(from:callback)
+                precondition((response as? HTTPURLResponse)?.statusCode == 200)
+            }
+            var vault = [String:String]()
+            let tokens = MCPTokenStore(read:{ vault[$0] },write:{ vault[$1] = $0; return true })
+            server.hasToken = true
+            server.oauth = true
+            try await tokens.save(credentials,server:server)
+            let client = MCPClient(server,tokens:tokens)
+            let tools = try await client.connect()
+            precondition(tools.first?.name == "echo")
+            let refreshed = try await tokens.access(server)
+            precondition(refreshed == "fresh")
+            do {
+                _ = try await client.call("echo",arguments:"{}")
+                fatalError("Expected rejected call")
+            } catch is MCPLoginRequired {}
+            let encoded = try JSONEncoder().encode(server)
+            precondition(!String(decoding:encoded,as:UTF8.self).contains("fresh"))
+            let unsafe = MCPLoginRequired(challenge:"Bearer resource_metadata=\"https://example.invalid/metadata\"")
+            let foreign = try? await MCPOAuth.discover(server,challenge:unsafe)
+            precondition(foreign == nil)
+            print("PASS: MCP OAuth discovery, registration, PKCE loopback callback, 401 refresh, reconnect and endpoint isolation")
+        }
+    }
+
     @MainActor static func agentCLITests(_ store:ProviderStore) async throws {
         let fixture = URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
             .appendingPathComponent("tools/tests/fixtures/agent-cli.py")

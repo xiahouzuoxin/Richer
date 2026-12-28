@@ -247,6 +247,7 @@
     "Delete skill?": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "删除技能？"}}}},
     "Choosing tools…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在选择工具…"}}}},
     "Checking results…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在核对结果…"}}}},
+    "Show more rows": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "显示更多行"}}}},
     "Drawing chart…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在绘图…"}}}},
     "Chart unavailable. View source for details.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "图表无法显示，请查看原文。"}}}},
     "Writing answer…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在生成回答…"}}}},

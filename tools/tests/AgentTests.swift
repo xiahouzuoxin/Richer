@@ -618,6 +618,19 @@ import SwiftUI
                 print("Snapshot", name, host.bounds)
                 panel.contentView = nil
             }
+            let tableSample = """
+            **最近一周 · 每日转化率**
+
+            | 日期 | 新增用户 | 转化率 | 说明 |
+            | :--- | ---: | ---: | --- |
+            | 12/21 | 1,238 | 12.45% | 常规投放 |
+            | 12/22 | 952 | **8.32%** | 节假日，样本量较小 |
+            | 12/23 | 1,042 | 10.50% | 恢复至正常区间 |
+
+            以上为测试数据。
+            """
+            try await snapshot("table", AnswerView(source: tableSample).padding(), 610, 300)
+            try await snapshot("tableNarrow", AnswerView(source: tableSample, streaming:true).padding(), 340, 300, dark:true)
             let cliTask = TaskSession()
             cliTask.override = .codex("test-model")
             let cliCatalog = CodexCatalog(models:["test-model","another"], skills:[
@@ -1074,7 +1087,14 @@ extension AgentTests {
         precondition(NSApp.appearance == nil && AppAppearance.transparency(0.7, reduced: true) == 0)
         print("PASS: application-wide dark / light / system switching and reduced transparency")
         let table = "| 项目 | 状态 |\n| --- | --- |\n| 剪贴板 | 完成 |"
-        guard case .table(let rows) = await AnswerFormat.detect(table), rows.count == 2 else { fatalError("Table") }
+        guard case .table(let parsed) = AnswerTable.blocks(table)?.first, parsed.rows.count == 1 else { fatalError("Table") }
+        let mixedTable = "前文\n\n项目|人数|转化率\n:---|---|---:\nA\\|B|1,000|**10%**\n`x|y`||—\n\n说明\n\n" + table
+        guard let blocks = AnswerTable.blocks(mixedTable), blocks.count == 4,
+              case .table(let t) = blocks[1] else { fatalError("Mixed table") }
+        precondition(t.rows[0][0] == "A|B" && t.rows[1] == ["`x|y`","","—"] && t.alignment(1) == .trailing)
+        precondition(AnswerTable.blocks("```md\n" + table + "\n```") == nil)
+        precondition(AnswerTable.blocks("A | B\n---|---|---\n1|2") == nil)
+        print("PASS: mixed prose, multiple tables, numeric alignment, escaped pipes, blank cells and code fences")
         guard case .code = await AnswerFormat.detect("{\"items\": [123]}") else { fatalError("JSON") }
         guard case .plain = await AnswerFormat.detect("First line.\nSecond line.") else { fatalError("Prose") }
         guard case .code = await AnswerFormat.detect("<html>example</html>") else { fatalError("HTML") }

@@ -8,7 +8,7 @@ enum ChatText {
 }
 
 enum AnswerFormat {
-    case plain, rich(AttributedString), code(String), table([[String]])
+    case plain, rich(AttributedString), code(String)
 
     static func detect(_ source: String, size: Int = ChatText.defaultSize) async -> AnswerFormat {
         let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -25,21 +25,6 @@ enum AnswerFormat {
         }
         if ["import ", "func ", "def ", "class ", "const ", "function ", "SELECT ", "#!","<?xml", "<!DOCTYPE", "<html"].contains(where: text.hasPrefix)
             || (text.hasPrefix("<") && text.hasSuffix(">")) { return .code(source) }
-        if text.contains("|"), !text.contains("\\|") {
-            let lines = text.components(separatedBy: .newlines)
-            if (3...101).contains(lines.count) {
-                var rows = lines.map { line in
-                    line.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "|"))
-                        .split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
-                }
-                if (2...8).contains(rows[0].count), rows.allSatisfy({ $0.count == rows[0].count }),
-                    rows[1].allSatisfy({ $0.range(of: "^:?-{3,}:?$", options: .regularExpression) != nil })
-                {
-                    rows.remove(at: 1)
-                    return .table(rows)
-                }
-            }
-        }
         // Do not fetch embedded resources or hide HTML / links in a Markdown preview.
         if text.contains("![") || text.contains("://") && !text.contains("](") && !text.contains("\n") { return .plain }
         guard text.rangeOfCharacter(from: CharacterSet(charactersIn: "*_~#[]>`|-+")) != nil
@@ -50,6 +35,31 @@ enum AnswerFormat {
 }
 
 struct AnswerView: View {
+    let source: String
+    var streaming = false
+    @AppStorage("richer.markdown") private var automatic = true
+    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
+
+    var body: some View {
+        if automatic, let blocks = AnswerTable.blocks(source, streaming: streaming) {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(blocks.indices, id: \.self) { i in
+                    switch blocks[i] {
+                    case .prose(let text):
+                        AnswerParagraph(source: text, streaming: streaming && i == blocks.count - 1)
+                    case .table(let table):
+                        TableCard(table: table, size: size).equatable()
+                    }
+                }
+            }
+            .environment(\.openURL, OpenURLAction { url in
+                ["http", "https"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
+            })
+        } else { AnswerParagraph(source: source, streaming: streaming) }
+    }
+}
+
+private struct AnswerParagraph: View {
     let source: String
     var streaming: Bool = false
     @AppStorage("richer.markdown") private var automatic = true
@@ -93,18 +103,6 @@ private struct AnswerBody: View {
             Text(verbatim: code).monospaced().padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.primary.opacity(0.055), in: .rect(cornerRadius: 9))
-        case .table(let rows):
-            Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 6) {
-                ForEach(rows.indices, id: \.self) { i in
-                    GridRow {
-                        ForEach(rows[i].indices, id: \.self) { j in
-                            Text(verbatim: rows[i][j]).fontWeight(i == 0 ? .semibold : .regular)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    if i == 0 { Divider().gridCellUnsizedAxes(.horizontal) }
-                }
-            }.padding(10).background(Color.primary.opacity(0.045), in: .rect(cornerRadius: 9))
         }
     }
 }

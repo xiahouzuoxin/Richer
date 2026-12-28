@@ -9,7 +9,7 @@ struct SettingsScene: View {
     init(initial: Pane = .general) { _pane = State(initialValue: initial) }
 
     enum Pane: String, CaseIterable, Identifiable {
-        case general, appearance, agents, skills, providers, mcp, hotkeys, privacy
+        case general, appearance, agents, skills, providers, mcp, hotkeys, privacy, about
         var id: Self { self }
         var title: LocalizedStringKey {
             switch self {
@@ -21,6 +21,7 @@ struct SettingsScene: View {
             case .mcp: "MCP"
             case .hotkeys: "Hotkeys"
             case .privacy: "Privacy"
+            case .about: "About App"
             }
         }
         var symbol: String {
@@ -33,6 +34,7 @@ struct SettingsScene: View {
             case .mcp: "wrench.and.screwdriver"
             case .hotkeys: "keyboard"
             case .privacy: "hand.raised"
+            case .about: "info.circle"
             }
         }
     }
@@ -61,6 +63,7 @@ struct SettingsScene: View {
         case .mcp: MCPSettings(addServer:route?.addServer == true).id(route?.id)
         case .hotkeys: HotkeysSettingsView()
         case .privacy: PrivacySettingsView()
+        case .about: AboutSettingsView()
         }
     }
 
@@ -72,10 +75,6 @@ struct SettingsScene: View {
                         .settingsSelection(pane == item).tag(item)
                         .listRowSeparator(.hidden)
                 }
-                Button { coordinator.openHistoryWindow() } label: {
-                    Label("History", systemImage:"clock.arrow.circlepath")
-                        .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-                }.buttonStyle(.plain).settingsSelection(false).listRowSeparator(.hidden)
             }
             .listStyle(.inset)
             .frame(width: 173)

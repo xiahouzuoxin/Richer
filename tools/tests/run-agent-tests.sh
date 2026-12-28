@@ -10,6 +10,13 @@ swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xl
   tools/tests/AgentTests.swift -o "$temp/agent-tests"
 if [ -n "${RICHER_SNAPSHOT:-}" ]; then
   mkdir -p "$temp/Test.app/Contents/MacOS"
+  # Supply only version metadata. Keep the fixture independent of the app identity.
+  info="$temp/Test.app/Contents/Info.plist"
+  plutil -create xml1 "$info"
+  for key in CFBundleShortVersionString CFBundleVersion; do
+    value=$(plutil -extract "$key" raw "$products/Richer.app/Contents/Info.plist")
+    plutil -insert "$key" -string "$value" "$info"
+  done
   cp -R "$products/Richer.app/Contents/Resources" "$temp/Test.app/Contents/"
   cp "$lib/RicherOCR" "$temp/Test.app/Contents/MacOS/"
   mv "$temp/agent-tests" "$temp/Test.app/Contents/MacOS/agent-tests"

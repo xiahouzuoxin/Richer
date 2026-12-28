@@ -1087,6 +1087,14 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await snapshot("privacy", PrivacySettingsView())
             try await snapshot("general", GeneralSettingsView())
             try await snapshot("settings", SettingsScene(), 930, 640)
+            precondition(SettingsScene.Pane.allCases.last == .about)
+            for key in ["CFBundleShortVersionString", "CFBundleVersion"] {
+                guard let value = Bundle.main.object(forInfoDictionaryKey:key) as? String,
+                      !value.isEmpty, !value.contains("$(") else { fatalError("Missing version metadata") }
+            }
+            try await snapshot("about", SettingsScene(initial:.about), 830, 460)
+            try await snapshot("darkAbout", SettingsScene(initial:.about), 930, 640, dark:true)
+            print("PASS: About pane, bundle version and build in both appearances")
             let demoServer = MCPServer(name: "Demo", endpoint: "https://example.org/mcp")
             uiDefaults.set(try JSONEncoder().encode([demoServer]), forKey: MCPServer.key)
             if let port = ProcessInfo.processInfo.environment["RICHER_TEST_PORT"] {

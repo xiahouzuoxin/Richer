@@ -34,7 +34,7 @@
     "Fill empty tasks from clipboard": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "空白任务自动填入剪贴板内容"}}}},
     "Answer display": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "回答显示方式"}}}},
     "Input & output": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "输入与输出"}}}},
-    "Answer text size · %lld pt": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "回答字号 · %lld 磅"}}}},
+    "Input and output text size · %lld pt": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "输入和输出字号 · %lld 磅"}}}},
     "Reduce Transparency is enabled in macOS.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "macOS 已启用「降低透明度」。"}}}},
     "Background transparency": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "背景透明度"}}}},
     "Dark": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "深色"}}}},

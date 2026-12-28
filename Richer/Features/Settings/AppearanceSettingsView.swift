@@ -3,7 +3,7 @@ import SwiftUI
 struct AppearanceSettingsView: View {
     @AppStorage("richer.theme") private var theme = "system"
     @AppStorage("richer.transparency") private var transparency = 0.8
-    @AppStorage("richer.answerSize") private var size = 16
+    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     @Environment(\.accessibilityReduceTransparency) private var reduced
     private var caption = CaptionStyle()
 
@@ -31,7 +31,7 @@ struct AppearanceSettingsView: View {
                         .monospacedDigit().frame(width: 48, alignment: .trailing)
                 }
                 if reduced { Text("Reduce Transparency is enabled in macOS.").font(.caption).foregroundStyle(.secondary) }
-                Stepper("Answer text size · \(size) pt", value: $size, in: 13...22)
+                Stepper("Input and output text size · \(size) pt", value: $size, in: 13...22)
             }
             Section("Captions") {
                 Toggle("Follow global appearance", isOn: caption.$follows)

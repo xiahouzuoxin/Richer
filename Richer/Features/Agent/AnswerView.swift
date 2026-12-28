@@ -1,10 +1,16 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum ChatText {
+    // Preserve the existing answer preference when upgrading.
+    static let sizeKey = "richer.answerSize"
+    static let defaultSize = 16
+}
+
 enum AnswerFormat {
     case plain, rich(AttributedString), code(String), table([[String]])
 
-    static func detect(_ source: String) async -> AnswerFormat {
+    static func detect(_ source: String, size: Int = ChatText.defaultSize) async -> AnswerFormat {
         let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= 256_000 else { return .plain }
         if text.first == "{" || text.first == "[" {
@@ -38,7 +44,7 @@ enum AnswerFormat {
         if text.contains("![") || text.contains("://") && !text.contains("](") && !text.contains("\n") { return .plain }
         guard text.rangeOfCharacter(from: CharacterSet(charactersIn: "*_~#[]>`|-+")) != nil
             || text.range(of: #"(?m)^\s*\d+\.\s"#, options: .regularExpression) != nil else { return .plain }
-        if let styled = await MarkdownAnswer.render(source) { return .rich(styled) }
+        if let styled = await MarkdownAnswer.render(source, size: size) { return .rich(styled) }
         return .plain
     }
 }
@@ -47,7 +53,11 @@ struct AnswerView: View {
     let source: String
     var streaming: Bool = false
     @AppStorage("richer.markdown") private var automatic = true
-    @AppStorage("richer.answerSize") private var size = 16
+    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
+    private struct RenderKey: Equatable {
+        let source: String
+        let size: Int
+    }
     @State private var format: AnswerFormat = .plain
 
     var body: some View {
@@ -56,8 +66,8 @@ struct AnswerView: View {
                 Text(verbatim: source)
             } else {
                 AnswerBody(source: source, format: format)
-                    .task(id: source) {
-                        let next = await AnswerFormat.detect(source)
+                    .task(id: RenderKey(source: source, size: size)) {
+                        let next = await AnswerFormat.detect(source, size: size)
                         if !Task.isCancelled { format = next }
                     }
             }

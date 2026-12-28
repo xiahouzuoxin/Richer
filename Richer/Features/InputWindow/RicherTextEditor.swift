@@ -8,7 +8,7 @@ import os
 /// - Treats Shift+Enter as a newline insertion.
 struct RicherTextEditor: NSViewRepresentable {
     @Binding var text: String
-    var placeholder: String
+    var fontSize: CGFloat
     var onSubmit: () -> Void
     var onPaste: ((NSPasteboard) -> Bool)? = nil
     var onEscape: (() -> Void)? = nil
@@ -27,7 +27,7 @@ struct RicherTextEditor: NSViewRepresentable {
         }
         (textView as? RicherInputTextView)?.accept = onPaste
         textView.delegate = context.coordinator
-        textView.font = NSFont.systemFont(ofSize: 20)
+        textView.font = NSFont.systemFont(ofSize: fontSize)
         textView.isRichText = false
         textView.allowsUndo = true
         textView.drawsBackground = false
@@ -49,6 +49,9 @@ struct RicherTextEditor: NSViewRepresentable {
         // dismisses its candidate window while the user is still composing.
         if textView.string != text && !textView.hasMarkedText() {
             textView.string = text
+        }
+        if !textView.hasMarkedText(), textView.font?.pointSize != fontSize {
+            textView.font = .systemFont(ofSize: fontSize)
         }
         context.coordinator.parent = self
     }
@@ -130,11 +133,12 @@ final class RicherInputTextView: NSTextView {
 struct PlaceholderOverlay: View {
     let text: String
     let isVisible: Bool
+    let fontSize: CGFloat
 
     var body: some View {
         if isVisible {
             Text(text)
-                .font(.system(size: 20)).lineLimit(1)
+                .font(.system(size: fontSize)).lineLimit(1)
                 .foregroundStyle(.secondary)
                 .padding(5)
                 .allowsHitTesting(false)

@@ -603,9 +603,32 @@ import SwiftUI
             chatVM.session.restore(example, turns: try example.conversation(), vm: chatVM)
             try await snapshot("markdown", InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
             let uiDefaults = UserDefaults(suiteName: suite + ".ui")!
+            chatVM.inputText = "请再精简一版。"
+            uiDefaults.set(13, forKey: ChatText.sizeKey)
+            let livePanel = InputPanel(contentRect: NSRect(x: 0, y: 0, width: 660, height: 520))
+            let liveHost = NSHostingView(rootView:
+                InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {})
+                    .modelContainer(container).defaultAppStorage(uiDefaults))
+            liveHost.sizingOptions = []
+            livePanel.contentView = liveHost
+            try await Task.sleep(for: .milliseconds(180))
+            guard let field = livePanel.initialFirstResponder as? RicherInputTextView else { fatalError("No follow-up editor") }
+            precondition(field.font?.pointSize == 13 && field.string == chatVM.inputText)
+            let selection = NSRange(location: 1, length: 2)
+            field.setSelectedRange(selection)
+            uiDefaults.set(22, forKey: ChatText.sizeKey)
+            try await Task.sleep(for: .milliseconds(180))
+            precondition(field.font?.pointSize == 22 && field.string == chatVM.inputText)
+            precondition(field.selectedRange() == selection && livePanel.initialFirstResponder === field)
+            livePanel.contentView = nil
+            try await snapshot("large", InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {})
+                .defaultAppStorage(uiDefaults), 660, 520)
+            print("PASS: live follow-up size 13 to 22 preserves editor, draft and selection")
+            uiDefaults.set(13, forKey: ChatText.sizeKey)
             uiDefaults.set(false, forKey: "richer.markdown")
             try await snapshot("source", InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {})
                 .defaultAppStorage(uiDefaults), 660, 520)
+            uiDefaults.removeObject(forKey: ChatText.sizeKey)
             precondition(chatVM.session.output == markdown)
             print("PASS: native Markdown heading, list, emphasis, legacy restore and lossless source")
             chatVM.resetForFreshInput()

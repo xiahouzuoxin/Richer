@@ -13,6 +13,7 @@ struct InputView: View {
     var onPinChanged: (Bool) -> Void
     var onOpenHistory: () -> Void
 
+    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     @AppStorage("richer.markdown") private var markdown = true
     @State private var initialSkill: Skill?
     @State private var showSkills = false
@@ -495,7 +496,7 @@ struct InputView: View {
             ZStack(alignment: .topLeading) {
                 RicherTextEditor(
                     text: $viewModel.inputText,
-                    placeholder: String(localized: "Ask Richer or type / for skills"),
+                    fontSize: CGFloat(size),
                     onSubmit: submit,
                     onPaste: { board in
                         let items = Material.pasteboard(board)
@@ -525,7 +526,7 @@ struct InputView: View {
                 PlaceholderOverlay(
                     text: !session.chat.turns.isEmpty
                         ? String(localized: "Ask a follow-up") : String(localized: "Ask Richer or type / for skills"),
-                    isVisible: viewModel.inputText.isEmpty)
+                    isVisible: viewModel.inputText.isEmpty, fontSize: CGFloat(size))
             }.layoutPriority(1)
             HStack(spacing: 12) {
                 attachButton

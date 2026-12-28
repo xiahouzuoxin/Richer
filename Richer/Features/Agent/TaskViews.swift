@@ -107,6 +107,7 @@ struct MaterialPreview: View {
 /// Scroll to a new turn once. During streaming, follow the end only while the
 /// reader is there, so scrolling back to a previous response stays possible.
 private struct ChatTranscript: View {
+    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     let session: TaskSession
     @State private var nearEnd = true
     @Namespace private var viewport
@@ -123,7 +124,7 @@ private struct ChatTranscript: View {
                         if let pending = session.chat.pending {
                             ChatExchange(turn: pending, answer: session.output, streaming: true, liveImages: session.pictures)
                         } else if session.chat.turns.isEmpty {
-                            Text(verbatim: session.output).font(.system(size: 16)).lineSpacing(4)
+                            Text(verbatim: session.output).font(.system(size: CGFloat(size))).lineSpacing(4)
                                 .textSelection(.enabled)
                         }
                         Color.clear.frame(height: 1).id(end)
@@ -168,6 +169,7 @@ private struct TranscriptBottom: PreferenceKey {
 }
 
 private struct ChatExchange: View {
+    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     let turn: ChatSession.Turn
     let answer: String
     var streaming = false
@@ -187,7 +189,7 @@ private struct ChatExchange: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 if !turn.question.isEmpty {
-                    Text(verbatim: turn.question).font(.system(size: 15)).textSelection(.enabled)
+                    Text(verbatim: turn.question).font(.system(size: CGFloat(size))).textSelection(.enabled)
                 }
             }
             .padding(.horizontal, 13).padding(.vertical, 9)

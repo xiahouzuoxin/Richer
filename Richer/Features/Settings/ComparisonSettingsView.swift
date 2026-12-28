@@ -8,17 +8,19 @@ struct ComparisonSettingsView: View {
     @State private var removing = false
     private var providers: [ProviderConfig] { providerStore.providers }
 
+    var back: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(spacing: 0) {
             HStack {
+                if let back { Button(action:back) { Label("Skills",systemImage:"chevron.left") }.buttonStyle(.plain) }
                 Label("Compare", systemImage: "rectangle.split.2x1").font(.headline)
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                if back == nil { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
             }.padding(12)
             Divider()
             editor
-        }.frame(width: 710, height: 508).richerSurface()
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
 
     private var editor: some View {

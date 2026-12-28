@@ -15,8 +15,6 @@ struct InputView: View {
 
     @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     @AppStorage("richer.markdown") private var markdown = true
-    @State private var initialSkill: Skill?
-    @State private var showComparison = false
     @State private var showMCP = false
     @State private var showCodex = false
     @State private var composer = CodexComposer()
@@ -24,7 +22,6 @@ struct InputView: View {
     private var workspace: Material? { session.materials.items.first { $0.directory != nil } }
     private var completing: Bool { nativeCodex && composer.token != nil }
     private var nativeCodex: Bool { !parallel && session.skill.id != "dictionary" && session.override?.kind == .codex }
-    @State private var showSkills = false
     @State private var dropping = false
     @State private var batch: ComparisonBatch?
     @State private var pendingDrops = 0
@@ -123,19 +120,7 @@ struct InputView: View {
             refreshCompletion()
         }
         .onChange(of:workspace?.id) { _, _ in refreshCompletion() }
-        .sheet(isPresented: $showComparison) {
-            ComparisonSettingsView(store: viewModel.comparisonStore, library: viewModel.library, providerStore: viewModel.providerStore)
-        }
         .sheet(isPresented: $showMCP) { MCPTools(vm: viewModel) }
-        .sheet(isPresented: $showSkills) {
-            VStack {
-                SkillsView(library: viewModel.library, store: viewModel.providerStore, comparisons: viewModel.comparisonStore, initial: initialSkill) {
-                    pick($0)
-                    showSkills = false
-                }
-                Button("Done") { showSkills = false }.keyboardShortcut(.cancelAction)
-            }.padding().frame(width: 720, height: 525).richerSurface()
-        }
         .sheet(item: $batch) { group in
             VStack(alignment: .leading, spacing: 12) {
                 Text("Review recipients").font(.headline)
@@ -458,11 +443,11 @@ struct InputView: View {
             }
             Divider()
             Button { pick(.parallel) } label: { Label(Skill.parallel.displayName, systemImage: Skill.parallel.symbol) }
-            Button("Configure comparison…") { showComparison = true }
+            Button("Configure comparison…") { SettingsNavigator.shared.show(.init(pane:.skills,compare:true),using:openSettings) }
             Divider()
             Button("Edit skills…") {
-                initialSkill = viewModel.library.list.first { $0.id == session.skill.id }
-                showSkills = true
+                let initial = viewModel.library.list.first { $0.id == session.skill.id }
+                SettingsNavigator.shared.show(.init(pane:.skills,skill:initial),using:openSettings)
             }
         } label: {
             AccentMenuLabel(title: nativeCodex ? session.codexOptions.skill?.name ?? session.skill.displayName : session.routing.automatic ? Skill.automatic.displayName : session.skill.displayName, limit: 138)
@@ -482,13 +467,14 @@ struct InputView: View {
                 session.override = choice
             }
             .disabled(session.running)
+            .popover(isPresented:$showCodex) { CodexSettings(session:session) }
         }
     }
 
     private func saveSkill() {
-        initialSkill = Skill(
+        let initial = Skill(
             name: "", instruction: (session.lastSkill ?? session.skill).instruction, providerID: nativeCodex ? nil : session.override?.id)
-        showSkills = true
+        SettingsNavigator.shared.show(.init(pane:.skills,skill:initial),using:openSettings)
     }
 
     private var topToolbar: some View {
@@ -503,11 +489,7 @@ struct InputView: View {
                 Text("New task").foregroundStyle(.secondary)
             }
             Spacer()
-            if nativeCodex {
-                iconButton(systemName: session.codexOptions.writableFolder == nil ? "terminal" : "pencil.circle.fill",
-                           help: "Codex settings", active:true, enabled: !session.running) { showCodex = true }
-                    .popover(isPresented:$showCodex) { CodexSettings(session:session) }
-            } else if !session.routing.servers.isEmpty {
+            if !nativeCodex && !session.routing.servers.isEmpty {
                 iconButton(systemName: "wrench.and.screwdriver.fill", help: "MCP Tools", active: true, enabled: !session.running) { showMCP = true }
             }
             if hasResult && !session.running && !session.chat.turns.isEmpty {
@@ -526,8 +508,7 @@ struct InputView: View {
                             }
                             Button("Edit prompt…") {
                                 writingOptions = false
-                                initialSkill = session.skill
-                                showSkills = true
+                                SettingsNavigator.shared.show(.init(pane:.skills,skill:session.skill),using:openSettings)
                             }.buttonStyle(.link)
                         }.padding().frame(width: 390)
                     }.disabled(session.running)
@@ -554,7 +535,6 @@ struct InputView: View {
                 Button(action: onOpenHistory) { Label("History", systemImage: "clock.arrow.circlepath") }
                 if nativeCodex {
                     Button("Codex CLI") { openCLI("") }.disabled(session.running)
-                    Button("Codex settings") { showCodex = true }.disabled(session.running)
                 } else {
                     Button("MCP Tools") { showMCP = true }.disabled(session.running || parallel || session.skill.id == "dictionary")
                 }
@@ -569,7 +549,7 @@ struct InputView: View {
                     }
                 }
                 Divider()
-                Button("Settings…") { openSettings() }
+                Button("Settings…") { SettingsNavigator.shared.show(nil,using:openSettings) }
                 Button("Close", action: onClose)
             } label: {
                 Image(systemName: "ellipsis.circle")
@@ -871,7 +851,7 @@ struct InputView: View {
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
             } else {
-                Button("Configure comparison…") { showComparison = true }
+                Button("Configure comparison…") { SettingsNavigator.shared.show(.init(pane:.skills,compare:true),using:openSettings) }
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)

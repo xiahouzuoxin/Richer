@@ -25,6 +25,20 @@ import SwiftUI
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        let bins = folder.appendingPathComponent("versions/node/v22/bin")
+        try FileManager.default.createDirectory(at:bins,withIntermediateDirectories:true)
+        for agent in LocalAgent.allCases {
+            let file = bins.appendingPathComponent(agent.commands[0])
+            try Data("fixture".utf8).write(to:file)
+            try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)
+            precondition(agent.find(in:[bins.path],apps:[]) == nil)
+            try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:file.path)
+            precondition(agent.find(in:[bins.path],apps:[])?.path == file.path)
+        }
+        let paths = LocalAgent.searchPaths(home:folder.path,path:"./bin:/tmp/demo:/tmp/demo")
+        precondition(!paths.contains("./bin") && paths.filter { $0 == "/tmp/demo" }.count == 1)
+        try FileManager.default.removeItem(at:folder.appendingPathComponent("versions"))
+        print("PASS: six local agent families, non-executable rejection and absolute path deduplication")
         let skillFile = folder.appendingPathComponent("SKILL.md")
         let doc = """
         ---

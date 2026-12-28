@@ -4,12 +4,10 @@ typealias CodexObject = [String: Any]
 
 /// One sequential consumer per subprocess. JSONL framing and pipe I/O run off the UI actor.
 final class CodexServer {
-    static let executable: URL? = {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return ["\(home)/.local/bin/codex", "/opt/homebrew/bin/codex", "/usr/local/bin/codex",
-                "/Applications/Codex.app/Contents/Resources/codex"]
-            .first(where: FileManager.default.isExecutableFile(atPath:)).map { URL(fileURLWithPath: $0) }
-    }()
+    static var executable: URL? {
+        LocalAgent.codex.find(in:binaryPaths,apps:[])
+    }
+    private static let binaryPaths = LocalAgent.searchPaths()
     static let workspace = URL.applicationSupportDirectory.appendingPathComponent("com.zuoxin.Richer/Codex", isDirectory: true)
     private let process = Process()
     private let input = Pipe(), output = Pipe()

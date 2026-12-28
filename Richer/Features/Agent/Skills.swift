@@ -168,17 +168,24 @@ struct SkillsView: View {
     @State private var deleting = false
     var trySkill: ((Skill) -> Void)?
     init(
-        library: SkillLibrary, store: ProviderStore, comparisons: ComparisonStore? = nil, initial: Skill? = nil,
+        library: SkillLibrary, store: ProviderStore, comparisons: ComparisonStore? = nil, initial: Skill? = nil, compare: Bool = false,
         trySkill: ((Skill) -> Void)? = nil
     ) {
         self.library = library
         self.store = store
         self.comparisons = comparisons
         self.trySkill = trySkill
+        _configuring = State(initialValue:compare)
         _item = State(initialValue: initial ?? library.list.first ?? Skill(name: ""))
     }
 
     var body: some View {
+        if configuring, let comparisons {
+            ComparisonSettingsView(store:comparisons, library:library, providerStore:store, back:{ configuring = false })
+        } else { editor }
+    }
+
+    private var editor: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 List(selection: Binding<String?>(
@@ -195,12 +202,10 @@ struct SkillsView: View {
                             .tag(skill.id)
                     }.onMove(perform: library.move)
                 }.listStyle(.inset).scrollContentBackground(.hidden)
-                if let comparisons {
+                if comparisons != nil {
                     Button { configuring = true } label: {
                         Label("Configure comparison…", systemImage: "rectangle.split.2x1").frame(maxWidth: .infinity)
-                    }.padding(.horizontal, 10).sheet(isPresented: $configuring) {
-                        ComparisonSettingsView(store: comparisons, library: library, providerStore: store)
-                    }
+                    }.padding(.horizontal, 10)
                 }
                 Button { installing = true } label: {
                     Label("Install skill", systemImage: "square.and.arrow.down")

@@ -3,6 +3,8 @@ import SwiftUI
 struct SettingsScene: View {
     @Environment(Coordinator.self) private var coordinator
     @State private var pane: Pane?
+    @State private var route: SettingsNavigator.Request?
+    private let navigator = SettingsNavigator.shared
 
     init(initial: Pane = .general) { _pane = State(initialValue: initial) }
 
@@ -37,6 +39,35 @@ struct SettingsScene: View {
         }
     }
 
+    private func trySkill(_ skill: Skill) {
+        if let vm = coordinator.inputController.viewModel, !vm.session.running {
+            vm.select(skill)
+            vm.session.codexOptions.skill = nil
+            coordinator.openInputWindow(returning:true)
+        } else { coordinator.openInputWindow(skill:skill) }
+    }
+
+    private var skillEditor: SkillsView {
+        SkillsView(library: coordinator.skills, store: coordinator.providerStore,
+                   comparisons: coordinator.comparisonStore, initial: route?.skill,
+                   compare:route?.compare == true, trySkill:trySkill)
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch pane ?? .general {
+        case .general: GeneralSettingsView()
+        case .appearance: AppearanceSettingsView()
+        case .agents: AgentsSettingsView(store:coordinator.providerStore)
+        case .skills:
+            skillEditor.id(route?.id)
+        case .providers: ProvidersSettingsView(initial:route?.provider, saved:route?.saved).id(route?.id)
+        case .mcp: MCPSettings(addServer:route?.addServer == true).id(route?.id)
+        case .hotkeys: HotkeysSettingsView()
+        case .privacy: PrivacySettingsView()
+        case .history: HistoryView()
+        }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             List(Pane.allCases, selection: $pane) { item in
@@ -48,25 +79,27 @@ struct SettingsScene: View {
             .frame(width: 173)
             .padding(.vertical, 8)
             Divider()
-            Group {
-                switch pane ?? .general {
-                case .general: GeneralSettingsView()
-                case .appearance: AppearanceSettingsView()
-                case .agents: AgentsSettingsView(store:coordinator.providerStore)
-                case .skills: SkillsView(library: coordinator.skills, store: coordinator.providerStore, comparisons: coordinator.comparisonStore)
-                case .providers: ProvidersSettingsView()
-                case .mcp: MCPSettings()
-                case .hotkeys: HotkeysSettingsView()
-                case .privacy: PrivacySettingsView()
-                case .history: HistoryView()
-                }
-            }.navigationTitle((pane ?? .general).title)
+            detail.navigationTitle((pane ?? .general).title)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(minWidth: 830, idealWidth: 960, maxWidth: .infinity, minHeight: 460, idealHeight: 660, maxHeight: .infinity)
         .tint(.blue)
         .richerSurface()
         .background(SettingsChrome())
+        .onChange(of:navigator.pending?.id, initial:true) { _, id in
+            guard id != nil, let request = navigator.consume() else { return }
+            route = request
+            pane = request.pane
+        }
+        .onChange(of:pane) { _, value in
+            if route?.pane != value { route = nil }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.willCloseNotification)) { notice in
+            if let window = notice.object as? NSWindow, window === navigator.window {
+                navigator.restoreInput()
+                route = nil
+            }
+        }
     }
 }
 
@@ -85,7 +118,7 @@ struct SettingsChrome: NSViewRepresentable {
     final class Anchor: NSView {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let window { SettingsChrome.configure(window) }
+            if let window { SettingsChrome.configure(window); SettingsNavigator.shared.window = window }
         }
     }
 

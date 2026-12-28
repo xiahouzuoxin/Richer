@@ -8,10 +8,7 @@ struct ConnectionMenu: View {
     var canSetCodexDefault = false
     var select: (ProviderConfig) -> Void
     @State private var codexDetails = false
-    @State private var draft = ProviderDraft.new()
-    @State private var editing = false
-    @State private var showing = false
-    @State private var failure = ""
+    @Environment(\.openSettings) private var openSettings
     @State private var removing: ProviderConfig?
 
     private var title: String {
@@ -47,18 +44,6 @@ struct ConnectionMenu: View {
                 ), presenting: removing
             ) { config in
                 Button("Remove", role: .destructive) { store.remove(config.id) }
-            }
-            .sheet(isPresented: $showing) {
-                VStack {
-                    ProviderForm(
-                        draft: $draft, isEditing: editing, onSave: save,
-                        onSetActive: { store.setActive(draft.id) }, store: store).id(draft.id)
-                    HStack {
-                        Text(failure).foregroundStyle(.red)
-                        Spacer()
-                        Button("Cancel") { showing = false }.keyboardShortcut(.cancelAction)
-                    }.padding()
-                }.frame(width: 530, height: 490).richerSurface()
             }
     }
 
@@ -166,7 +151,7 @@ struct ConnectionMenu: View {
             if needsSearch || !query.isEmpty {
                 TextField("Search models or accounts", text: $query).textFieldStyle(.roundedBorder)
             }
-            if let codexSession, !dictionary, CodexServer.executable != nil,
+            if codexSession != nil, !dictionary, CodexServer.executable != nil,
                query.isEmpty || "Codex".localizedCaseInsensitiveContains(query) {
                 let active = selected?.kind == .codex
                 HStack {
@@ -181,16 +166,10 @@ struct ConnectionMenu: View {
                             if active, let selected {
                                 Text(verbatim: selected.defaultModel.isEmpty ? String(localized:"CLI default") : selected.defaultModel)
                                     .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
                             } else { Text("Local CLI").foregroundStyle(.secondary) }
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                    Button {
-                        if !active { select(.codex(store.codexDefaultModel)) }
-                        choosing = false
-                        codexDetails = true
-                    } label: { Image(systemName:"slider.horizontal.3") }
-                        .buttonStyle(.plain).help("Codex settings").accessibilityLabel("Codex settings")
-                        .disabled(codexSession.running)
                 }.padding(8).background(Color.accentColor.opacity(active ? 0.1 : 0), in: .rect(cornerRadius:8))
                 Divider()
             }
@@ -271,14 +250,12 @@ struct ConnectionMenu: View {
 
     private func create(_ kind: ProviderKind) {
         choosing = false
-        draft = .new()
+        var draft = ProviderDraft.new()
         draft.kind = kind
         draft.label = kind.displayName
         draft.baseURL = ProviderConfig.defaultBaseURL(for: kind)
         draft.defaultModel = kind.defaultModels.first ?? ""
-        editing = false
-        showing = true
-        failure = ""
+        configure(draft)
     }
 
     private func refresh(_ config: ProviderConfig) {
@@ -306,19 +283,18 @@ struct ConnectionMenu: View {
 
     private func edit(_ config: ProviderConfig) {
         choosing = false
-        failure = ""
-        draft = ProviderDraft(from: config)
-        editing = true
-        showing = true
+        configure(ProviderDraft(from:config))
     }
 
-    private func save(_ d: ProviderDraft) {
-        do {
-            let config = try d.persist(in: store)
-            draft = ProviderDraft(from: config)
-            if dictionary == d.kind.isDictionaryKind { select(config) }
-            showing = false
-        } catch { failure = error.localizedDescription }
+    private func configure(_ draft: ProviderDraft) {
+        let task = codexSession?.chat.id
+        let callback = select
+        let isDictionary = dictionary
+        SettingsNavigator.shared.show(.init(pane:.providers,provider:draft,saved:{ [weak codexSession] config in
+            guard task == codexSession?.chat.id, codexSession?.running != true,
+                  isDictionary == config.kind.isDictionaryKind else { return }
+            callback(config)
+        }),using:openSettings)
     }
 }
 

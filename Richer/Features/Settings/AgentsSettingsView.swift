@@ -1,57 +1,141 @@
 import SwiftUI
 
-/// Each supported runtime has one entry. Agent selection is independent of model selection.
 enum AgentEngine: String, CaseIterable, Identifiable {
     case richer, codex
     var id: String { rawValue }
-    var title: String {
+    var title: String { self == .richer ? "Richer" : "Codex" }
+}
+
+/// Recognition is passive. A file name is not permission to execute a new runtime.
+enum LocalAgent: String, CaseIterable, Identifiable {
+    case codex = "Codex", claude = "Claude Code", opencode = "OpenCode"
+    case deepseek = "DeepSeek", qwen = "Qwen Code", zhipu = "ZCode"
+    var id: Self { self }
+    var commands: [String] {
         switch self {
-        case .richer: "Richer"
-        case .codex: "Codex"
+        case .codex: ["codex"]
+        case .claude: ["claude"]
+        case .opencode: ["opencode"]
+        case .deepseek: ["deepseek","deepseek-cli","deepseek-code","deepseek-agent","deepseek-tui"]
+        case .qwen: ["qwen","qwen-code"]
+        case .zhipu: ["zcode","zhipu","zhipu-code","glm-code","glm-cli","zai-cli"]
         }
     }
-    var available: Bool {
+    var apps: [String] {
         switch self {
-        case .richer: true
-        case .codex: CodexServer.executable != nil
+        case .codex: ["Codex"]
+        case .claude: ["Claude Code"]
+        case .opencode: ["OpenCode"]
+        case .deepseek: ["DeepSeek Code","DeepSeek Agent","DeepSeek"]
+        case .qwen: ["Qwen Code"]
+        case .zhipu: ["ZCode","Zhipu Code"]
         }
+    }
+
+    static func searchPaths(home: String = NSHomeDirectory(),
+                            path: String = ProcessInfo.processInfo.environment["PATH"] ?? "") -> [String] {
+        var dirs = [home + "/.local/bin","/opt/homebrew/bin","/usr/local/bin",
+                    "/Applications/Codex.app/Contents/Resources"]
+        dirs += [".opencode/bin",".claude/bin",".npm-global/bin",".bun/bin",".volta/bin",
+                 ".local/share/pnpm","Library/pnpm",".qwen/bin",".zcode/bin",".deepseek/bin",
+                 ".asdf/shims",".local/share/mise/shims","bin"].map { home + "/" + $0 }
+        dirs += path.split(separator:":").filter { $0.hasPrefix("/") }.map(String.init)
+        let root = home + "/.nvm/versions/node"
+        let versions = (try? FileManager.default.contentsOfDirectory(atPath:root)) ?? []
+        dirs += versions.filter { $0.hasPrefix("v") }.sorted { $0.localizedStandardCompare($1) == .orderedDescending }
+            .map { root + "/" + $0 + "/bin" }
+        var seen = Set<String>()
+        return dirs.filter { seen.insert($0).inserted }
+    }
+
+    func find(in bins:[String], apps roots:[String]) -> URL? {
+        let fm = FileManager.default
+        for bin in bins {
+            for command in commands {
+                let path = bin + "/" + command
+                var directory: ObjCBool = false
+                if fm.fileExists(atPath:path,isDirectory:&directory), !directory.boolValue,
+                   fm.isExecutableFile(atPath:path) { return URL(fileURLWithPath:path) }
+            }
+        }
+        for root in roots {
+            for name in apps {
+                let url = URL(fileURLWithPath:root).appendingPathComponent(name + ".app")
+                if let exe = Bundle(url:url)?.executableURL, fm.isExecutableFile(atPath:exe.path) { return url }
+            }
+        }
+        return nil
+    }
+
+    static func scan() async -> [LocalAgent:URL] {
+        let bins = searchPaths()
+        let roots = ["/Applications", NSHomeDirectory() + "/Applications"]
+        var result = [LocalAgent:URL]()
+        for agent in allCases {
+            if Task.isCancelled { return [:] }
+            result[agent] = agent.find(in:bins,apps:roots)
+        }
+        return result
     }
 }
 
 struct AgentsSettingsView: View {
     @Bindable var store: ProviderStore
+    @State private var detected: [LocalAgent:URL] = [:]
+    @State private var revision = 0
+
     var body: some View {
         Form {
             Section {
                 ForEach(AgentEngine.allCases) { engine in
-                    Button {
-                        store.defaultAgent = engine
-                    } label: {
+                    let url = detected[.codex]
+                    let available = engine == .richer || (url != nil && CodexServer.executable != nil)
+                    Button { store.defaultAgent = engine } label: {
                         HStack(spacing:12) {
                             if engine == .richer {
-                                Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:36,height:36)
+                                Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:34,height:34)
                             } else {
-                                Image(systemName:"terminal.fill").font(.system(size:28))
-                                    .foregroundStyle(.primary).frame(width:36,height:36)
+                                Image(systemName:"terminal.fill").font(.system(size:26)).frame(width:34,height:34)
                             }
                             VStack(alignment:.leading,spacing:3) {
-                                Text(verbatim:engine.title).font(.headline)
-                                if !engine.available { Text("Not installed").foregroundStyle(.secondary) }
-                                else if engine == .richer { Text("Built in").foregroundStyle(.secondary) }
-                                else { Text("Local CLI").foregroundStyle(.secondary) }
-                            }.font(.callout)
+                                Text(verbatim:engine.title).font(.headline).foregroundStyle(.primary)
+                                if engine == .richer { Text("Built in") }
+                                else if let url {
+                                    Text("Automatically detected").help(url.path)
+                                    if !available { Text("CLI unavailable") }
+                                } else { Text("Not installed") }
+                            }.font(.callout).foregroundStyle(.secondary)
                             Spacer()
                             if engine == store.defaultAgent {
                                 Image(systemName:"checkmark.circle.fill").foregroundStyle(.tint).font(.title3)
                             } else { Image(systemName:"circle").foregroundStyle(.tertiary).font(.title3) }
-                        }.padding(.vertical,4).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).disabled(!engine.available)
-                    .accessibilityAddTraits(engine == store.defaultAgent ? .isSelected : [])
+                        }.padding(.vertical,3).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(!available)
+                        .accessibilityAddTraits(engine == store.defaultAgent ? .isSelected : [])
                 }
             } header: { Text("Default agent") } footer: {
                 Text("Applies to new tasks. Switch agents or models in the input window.")
             }
+            let others = LocalAgent.allCases.filter { $0 != .codex && detected[$0] != nil }
+            if !others.isEmpty {
+                Section {
+                    ForEach(others) { agent in
+                        HStack(spacing:12) {
+                            Image(systemName:"terminal").foregroundStyle(.secondary).frame(width:34)
+                            Text(verbatim:String(localized:String.LocalizationValue(agent.rawValue))).fontWeight(.medium)
+                            Spacer()
+                            Text("Automatically detected").foregroundStyle(.secondary)
+                        }.help(detected[agent]?.path ?? "")
+                    }
+                } header: { Text("Other local agents") } footer: {
+                    Text("These agents are installed but cannot run tasks in Richer yet.")
+                }
+            }
         }.formStyle(.grouped).tint(.blue)
+            .task(id:revision) {
+                let found = await LocalAgent.scan()
+                if !Task.isCancelled { detected = found }
+            }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in revision += 1 }
     }
 }

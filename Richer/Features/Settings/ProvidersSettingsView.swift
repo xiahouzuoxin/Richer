@@ -5,6 +5,8 @@ struct ProvidersSettingsView: View {
     @State private var selectedID: UUID?
     @State private var failure = ""
     @State private var draft: ProviderDraft = .new()
+    var initial: ProviderDraft? = nil
+    var saved: ((ProviderConfig) -> Void)? = nil
 
     var body: some View {
         @Bindable var providerStore = coordinator.providerStore
@@ -75,7 +77,10 @@ struct ProvidersSettingsView: View {
             .id(draft.id).frame(maxWidth: .infinity)
         }
         .onAppear {
-            if selectedID == nil, let active = providerStore.activeProvider {
+            if let initial {
+                draft = initial
+                selectedID = providerStore.providers.first { $0.id == initial.id }?.id
+            } else if selectedID == nil, let active = providerStore.activeProvider {
                 selectedID = active.id
                 draft = ProviderDraft(from: active)
             }
@@ -95,6 +100,7 @@ struct ProvidersSettingsView: View {
             let cfg = try d.persist(in: providerStore)
             selectedID = cfg.id
             draft = ProviderDraft(from: cfg)
+            if initial?.id == cfg.id { saved?(cfg) }
         } catch { failure = error.localizedDescription }
     }
 }

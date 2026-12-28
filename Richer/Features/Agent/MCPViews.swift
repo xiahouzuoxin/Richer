@@ -9,6 +9,8 @@ private struct MCPRegistry: DynamicProperty {
 }
 
 struct MCPSettings: View {
+    let addServer: Bool
+    init(addServer:Bool = false) { self.addServer = addServer }
     private var registry = MCPRegistry()
     @State private var editing: MCPServer?
     @State private var testing: MCPServer?
@@ -37,6 +39,7 @@ struct MCPSettings: View {
                 Text("Open MCP Tools from the input window’s More menu. Connecting lists tools. Run a tool to preview its result before attaching it.")
             }
         }.formStyle(.grouped)
+        .onAppear { if addServer { editing = MCPServer() } }
         .sheet(item: $editing) { server in
             MCPServerEditor(server: server, existing: registry.servers) { saved in
                 var list = registry.servers
@@ -157,7 +160,7 @@ struct MCPTools: View {
     @State private var result = ""
     @State private var error = ""
     @State private var job: Task<Void, Never>?
-    @State private var adding = false
+    @Environment(\.openSettings) private var openSettings
     private var servers: [MCPServer] { server.map { [$0] } ?? registry.servers }
     private var current: MCPServer? { servers.first { $0.id == selected } ?? servers.first }
     private var tool: MCPTool? { tools.first { $0.name == name } }
@@ -243,7 +246,10 @@ struct MCPTools: View {
                     }.disabled(job != nil)
                 } else if client != nil { Text("No tools available.") }
             } else {
-                Button("Add MCP server…") { adding = true }
+                Button("Add MCP server…") {
+                    dismiss()
+                    SettingsNavigator.shared.show(.init(pane:.mcp,addServer:true),using:openSettings)
+                }
             }
             if !error.isEmpty { Text(verbatim: error).foregroundStyle(.red).lineLimit(3).textSelection(.enabled) }
             HStack {
@@ -252,9 +258,6 @@ struct MCPTools: View {
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }.padding(20).frame(width: 540).richerSurface()
-        .sheet(isPresented: $adding) {
-            MCPServerEditor(server: MCPServer(), existing: registry.servers) { registry.servers.append($0) }
-        }
         .onChange(of: current) { reset() }
         .onChange(of: name) { args = "{}"; result = ""; error = "" }
         .onDisappear { reset() }

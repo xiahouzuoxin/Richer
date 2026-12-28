@@ -32,6 +32,7 @@ final class Coordinator {
     private var forward: [TaskSlot] = []
     private var loadedHistory = false
     private var presentation = UUID()
+    @ObservationIgnored private var restoreRequest = UUID()
     private var cleanup: Task<Void, Never>?
     private var retentionObserver: NSObjectProtocol?
     let providerStore: ProviderStore
@@ -462,6 +463,8 @@ final class Coordinator {
     }
 
     func selectSession(_ id: UUID, context: ModelContext) async throws {
+        try Task.checkCancellation()
+        restoreRequest = UUID()
         if inputController.viewModel?.session.chat.id == id { return }
         if let vm = liveSessions.first(where: { $0.session.chat.id == id }) {
             select(vm)
@@ -496,14 +499,22 @@ final class Coordinator {
     }
 
     func resume(_ entry: HistoryEntry) async throws {
+        try Task.checkCancellation()
+        // A later selection wins even when the first decode finishes first.
+        let request = UUID()
+        restoreRequest = request
         let token = presentation
         let turns: [ChatSession.Turn]
         if let data = entry.transcript {
-            turns = try await Self.decodeTranscript(data)
+            do { turns = try await Self.decodeTranscript(data) }
+            catch {
+                guard !Task.isCancelled, request == restoreRequest, token == presentation else { return }
+                throw error
+            }
         } else {
             turns = try entry.conversation()
         }
-        guard !Task.isCancelled, token == presentation, !entry.isDeleted else { return }
+        guard !Task.isCancelled, request == restoreRequest, token == presentation, !entry.isDeleted else { return }
         let vm = makeInput()
         vm.session.restore(entry, turns:turns,vm:vm)
         select(vm)

@@ -68,7 +68,7 @@ private struct AnswerParagraph: View {
         let source: String
         let size: Int
     }
-    @State private var format: AnswerFormat = .plain
+    @State private var rendered: (key: RenderKey, format: AnswerFormat)?
 
     var body: some View {
         Group {
@@ -77,11 +77,16 @@ private struct AnswerParagraph: View {
             } else if streaming || !automatic {
                 Text(verbatim: source)
             } else {
-                AnswerBody(source: source, format: format)
-                    .task(id: RenderKey(source: source, size: size)) {
-                        let next = await AnswerFormat.detect(source, size: size)
-                        if !Task.isCancelled { format = next }
-                    }
+                let key = RenderKey(source: source, size: size)
+                if let rendered, rendered.key == key {
+                    AnswerBody(source: source, format: rendered.format)
+                } else {
+                    AnswerBody(source: source, format: .plain)
+                        .task(id: key) {
+                            let next = await AnswerFormat.detect(source, size: size)
+                            if !Task.isCancelled { rendered = (key, next) }
+                        }
+                }
             }
         }
         .font(.system(size: CGFloat(size)))

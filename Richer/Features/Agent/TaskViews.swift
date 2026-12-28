@@ -155,16 +155,11 @@ struct MaterialPreview: View {
 private struct ChatTranscript: View {
     let session: TaskSession
     let store: ProviderStore
-    @State private var nearEnd = true
-    @Namespace private var viewport
-    @State private var end = UUID()
-    @State private var position: UUID?
-
     @State private var layoutWidth: CGFloat?
 
     var body: some View {
         GeometryReader { bounds in
-            content
+            TranscriptScroll(session: session, store: store).equatable()
                 .frame(width: layoutWidth ?? bounds.size.width, height: bounds.size.height)
                 .task(id:bounds.size.width) {
                     let width = bounds.size.width
@@ -178,8 +173,22 @@ private struct ChatTranscript: View {
                 }
         }.clipped()
     }
+}
 
-    private var content: some View {
+// Geometry changes resize the viewport without rebuilding the message tree.
+private struct TranscriptScroll: View, Equatable {
+    let session: TaskSession
+    let store: ProviderStore
+    @State private var nearEnd = true
+    @Namespace private var viewport
+    @State private var end = UUID()
+    @State private var position: UUID?
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.session === rhs.session && lhs.store === rhs.store
+    }
+
+    var body: some View {
         ScrollViewReader { scroll in
             let transcript = ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {

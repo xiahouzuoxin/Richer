@@ -219,11 +219,12 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         var frame = split.bounds
         if sidebar.superview === split {
             let width = min(maximumSidebar(split), max(190, sidebarWidth))
-            sidebar.frame = NSRect(x:0,y:0,width:width,height:frame.height)
+            let listFrame = NSRect(x:0,y:0,width:width,height:frame.height)
+            if sidebar.frame != listFrame { sidebar.frame = listFrame }
             frame.origin.x = width + split.dividerThickness
             frame.size.width = max(0, frame.width - frame.origin.x)
         }
-        host.frame = frame
+        if host.frame != frame { host.frame = frame }
     }
 
     func splitViewDidResizeSubviews(_ notification: Notification) {

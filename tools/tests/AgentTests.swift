@@ -796,12 +796,22 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let record = try container.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first { $0.id == chatVM.session.chat.id }!
             coordinator.modelContainer = container
             try await coordinator.resume(record)
-            try await Task.sleep(for: .milliseconds(180))
+            // The nonactivating panel can receive keystrokes from another app.
+            // Verify the handoff synchronously, before yielding to AppKit.
+            coordinator.inputController.panel?.orderOut(nil)
             guard let warm = coordinator.inputController.viewModel else { fatalError("No panel") }
             precondition(warm.session.chat.turns.count == 2, "Restored turn count")
             precondition(warm.inputText.isEmpty, "Restored editor must be empty")
             precondition(!warm.session.running, "History restore ran a request")
             precondition(warm.session.chat.provider == nil)
+            guard let restoredEditor = coordinator.inputController.panel?.initialFirstResponder as? NSTextView
+            else { fatalError("Missing restored editor") }
+            precondition(restoredEditor.string.isEmpty)
+            restoredEditor.insertText("follow-up", replacementRange: NSRange(location:0,length:0))
+            try await Task.sleep(for:.milliseconds(180))
+            precondition(warm.inputText == "follow-up" && restoredEditor.string == warm.inputText)
+            warm.inputText = ""
+            print("PASS: restored editor starts empty and preserves input during deferred layout")
             warm.hide()
             coordinator.openInputWindow()
             precondition(coordinator.inputController.viewModel === warm && warm.session.chat.turns.isEmpty)
@@ -977,6 +987,16 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             coordinator.inputController.viewModel?.previousTask?()
             precondition(coordinator.inputController.viewModel === pendingVM && pendingVM.inputText == "preserved from standard")
             print("PASS: floating action opens a fresh temporary task and preserves the previous standard draft")
+            let older = HistoryEntry(kind:.agent,originalText:"old",resultText:"old",
+                                     modeOrTargetLang:"free",providerLabel:preview.label,modelID:preview.defaultModel)
+            older.transcript = record.transcript
+            container.mainContext.insert(older)
+            // Queue the newer selection on this actor before the first decode yields.
+            let latest = Task { @MainActor in try await coordinator.resume(record) }
+            try await coordinator.resume(older)
+            try await latest.value
+            precondition(coordinator.inputController.viewModel?.session.chat.id == record.id)
+            print("PASS: latest history selection wins overlapping decodes")
             coordinator.stop()
             print("PASS: single panel, previous and next saved session, multiple editable drafts, new and forward boundary")
             print("PASS: resume without sending, fresh default on reopen, no stale messages, separate draft")

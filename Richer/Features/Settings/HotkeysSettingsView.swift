@@ -23,16 +23,6 @@ struct HotkeysSettingsView: View {
                     }
                 }
             }
-            let items = coordinator.comparisonStore.available(coordinator.skills.list)
-            if !items.isEmpty {
-                Section("Compare") {
-                    ForEach(items) { item in
-                        let choice = item.choice(coordinator.skills.list)
-                        ShortcutRecorder(name: choice.shortcut, label: LocalizedStringKey(choice.name),
-                                         library: coordinator.skills, items: coordinator.comparisonStore)
-                    }
-                }
-            }
             Section("Screen") {
                 ShortcutRecorder(name: .screenshotOCR, label: "Capture & lookup region", library: coordinator.skills)
             }

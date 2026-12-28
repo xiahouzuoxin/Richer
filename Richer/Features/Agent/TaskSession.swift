@@ -70,7 +70,6 @@ final class TaskSession {
     var codexServer: () throws -> CodexServer = { try CodexServer() }
     private(set) var activeRevision: UUID?
     var routing = TaskRouting()
-    var modelID = ""
     var grant: ToolGrant?
     var steps: [String] = []
     private(set) var privateTools = false
@@ -117,14 +116,60 @@ final class TaskSession {
     var retry: TaskPlan?
     var sourceIDs: Set<UUID> = []
     var lastInput = ""
-    var retainsConversation = true
+    @ObservationIgnored weak var parent: TaskSession?
+    @ObservationIgnored var laneKey: String?
+    @ObservationIgnored var sharedText: SharedMaterialText?
+    @ObservationIgnored var finished: (() -> Void)?
+
+    func fork(from source: TaskSession, key: String, provider: ProviderConfig, skill choice: Skill) {
+        parent = source
+        laneKey = key
+        chat = source.chat.fork(key, provider: provider)
+        privateTools = source.privateTools
+        sourceIDs = source.sourceIDs
+        displayedIDs = source.displayedIDs
+        override = provider
+        skill = choice
+        options = source.options
+        notes = source.notes
+        codexOptions = source.codexOptions
+        if choice.id != Skill.automatic.id && (source.usesLatestAnswer || source.chat.turns.last?.lane == nil) {
+            selectContextForSkill()
+        }
+    }
+
+    func focus(_ lane: TaskSession) {
+        guard let turn = lane.chat.turns.last, let provider = lane.lastProvider else { return }
+        chat = ChatSession(id: chat.id, turns: chat.turns.filter { $0.id != turn.id } + [turn], provider: provider)
+        lastInput = turn.question
+        lastSkill = lane.skill
+        lastProvider = provider
+        output = turn.answer
+        pictures = turn.pictures ?? []
+        textParts = turn.textParts
+        status = provider.destination
+        contextSelection = nil
+    }
+
+    private func merge(_ answer: ChatSession.Turn, provider: ProviderConfig) {
+        chat.append(answer, provider: provider)
+        lastSkill = nil
+        lastInput = answer.question
+        lastProvider = provider
+        output = answer.answer
+        pictures = answer.pictures ?? []
+        textParts = answer.textParts
+        sourceIDs = Set(materials.items.map(\.id))
+        displayedIDs = sourceIDs
+    }
+
     // Only an explicit skill change can reuse a completed response.
     private var contextSelection: (turn: UUID, skill: String, revision: UUID)?
 
     func selectContextForSkill() {
         contextSelection = nil
-        guard retainsConversation, let last = chat.turns.last, last.skillID != skill.id,
-              ![Skill.parallel.id, "dictionary"].contains(skill.id), !routing.automatic,
+        guard let last = chat.turns.last, last.skillID != skill.id,
+              skill.id != "dictionary", !routing.automatic,
               Set(materials.items.map(\.id)) == sourceIDs else { return }
         contextSelection = (last.id, skill.id, materials.revision)
     }
@@ -155,9 +200,7 @@ final class TaskSession {
             return current
         }
         if let id = skill.providerID {
-            guard var provider = store.providers.first(where: { $0.id == id && $0.kind.isLLMKind }) else { return nil }
-            if !modelID.isEmpty { provider.defaultModel = modelID }
-            return provider
+            return store.providers.first { $0.id == id && $0.kind.isLLMKind }
         }
         return store.activeProvider.flatMap { $0.kind.isLLMKind ? $0 : nil }
             ?? store.providers.first { $0.kind.isLLMKind }
@@ -197,7 +240,6 @@ final class TaskSession {
         lastProvider = connection
         override = connection
         routing = TaskRouting()
-        modelID = ""
         let restored = vm.library.list.first { $0.id == last.skillID && $0.enabled } ?? .free
         lastSkill = restored
         skill = restored.writing ? restored : .free
@@ -216,8 +258,10 @@ final class TaskSession {
         consent = nil
         grant = nil
         task = nil
-        if running { status = "Stopped" }
+        let interrupted = running
+        if interrupted { status = "Stopped" }
         running = false
+        if interrupted { finished?() }
     }
 
     func expandDocumentIfNeeded(_ vm:InputViewModel, proceed:@escaping @MainActor () -> Void) -> Bool {
@@ -244,16 +288,17 @@ final class TaskSession {
         return false
     }
 
-    func prepare(_ vm: InputViewModel, context: ModelContext, preview: Bool = false) {
+    func prepare(_ vm: InputViewModel, context: ModelContext, preview: Bool = false, clearDraft: Bool = false) {
         error = nil
         guard !running else { return }
-        if expandDocumentIfNeeded(vm,proceed:{ self.prepare(vm,context:context,preview:preview) }) { return }
+        if expandDocumentIfNeeded(vm,proceed:{ self.prepare(vm,context:context,preview:preview,clearDraft:clearDraft) }) { return }
         do {
             let plan = try makePlan(vm)
             if preview || requiresReview(plan) {
                 pending = plan
             } else {
                 run(plan, store: vm.providerStore, context: context)
+                if clearDraft && running { vm.consumeDraft(plan) }
             }
         } catch { self.error = error.localizedDescription }
     }
@@ -263,7 +308,7 @@ final class TaskSession {
     // multiple requests needs an additional decision.
     func requiresReview(_ plan: TaskPlan) -> Bool {
         if plan.batches > 0 { return true }
-        guard retainsConversation, plan.skill.id != "dictionary", !chat.turns.isEmpty else {
+        guard plan.skill.id != "dictionary", !chat.turns.isEmpty else {
             return false
         }
         guard let lastProvider = chat.provider else { return true }
@@ -272,14 +317,14 @@ final class TaskSession {
             || lastProvider.keychainKeyId != plan.provider.keychainKeyId
     }
 
-    func makePlan(_ vm: InputViewModel, resolved: Skill? = nil) throws -> TaskPlan {
+    func makePlan(_ vm: InputViewModel, resolved: Skill? = nil, submitted: String? = nil) throws -> TaskPlan {
         let skill = resolved ?? self.skill
         if let issue = materials.issue { throw TaskIssue(issue) }
-        let draft = vm.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draft = submitted ?? vm.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         let useAnswer = draft.isEmpty && usesLatestAnswer
         let items = useAnswer ? [] : materials.items
         let input = useAnswer ? String(localized: "Use the latest answer") : draft
-        let followup = retainsConversation && !chat.turns.isEmpty && skill.id != "dictionary"
+        let followup = !chat.turns.isEmpty && skill.id != "dictionary"
         guard !input.isEmpty || (!items.isEmpty && (skill.id != "free" || routing.automatic)) else {
             throw TaskIssue(String(localized: "Enter a request or choose a skill."))
         }
@@ -296,7 +341,7 @@ final class TaskSession {
             throw TaskIssue(String(localized: "Choose a connection first."))
         }
         let native = provider.kind.engine != nil
-        let ephemeral = !materials.items.isEmpty || privateTools || (native && !retainsConversation)
+        let ephemeral = !materials.items.isEmpty || privateTools || (native && laneKey != nil)
         let codex = provider.kind == .codex ? try CodexExecution(session:self,ephemeral:ephemeral) : nil
         let cli: CLIExecution?
         if let engine = provider.kind.engine, engine != .codex {
@@ -306,7 +351,7 @@ final class TaskSession {
         let supportsVision = [ProviderKind.openai, .codex, .claudeCode, .openCode, .chatgpt, .claude, .openaiCompatible, .ollama].contains(provider.kind)
         var priorImageCount = 0
         if followup, supportsVision, skill.types.contains("Image"),
-           let previous = chat.turns.last(where: { $0.pictures != nil })?.pictures {
+           let previous = chat.contextTurns.last(where: { $0.pictures != nil })?.pictures {
             let references = previous.prefix(max(0, 8 - images.count))
             priorImageCount = references.count
             images.append(contentsOf: references)
@@ -321,7 +366,10 @@ final class TaskSession {
         guard batch || sourceSize <= 120_000 else {
             throw TaskIssue(String(localized: "Context exceeds 120 KB. Select fewer pages or start a new task."))
         }
-        let sources = batch ? "" : items.map(\.payload).joined(separator: "\n\n")
+        let sources: String
+        if batch || items.isEmpty { sources = "" }
+        else if let sharedText { sources = sharedText.payload(materials) }
+        else { sources = items.map(\.payload).joined(separator: "\n\n") }
         let original = useAnswer ? (chat.turns.last?.answer ?? input) : (items.isEmpty ? input : sources)
         var target = skill.name
         var messages: [ChatMessage]
@@ -377,7 +425,7 @@ final class TaskSession {
             messages = [ChatMessage(role: .system, content: instruction)]
             if followup && codex?.resume == nil && cli?.resume == nil { messages += chat.messages }
             if !items.isEmpty {
-                messages.append(ChatMessage(role: .user, content: "Reference material:\n" + sources))
+                messages.append(ChatMessage(role: .user, content: sharedText?.reference ?? ("Reference material:\n" + sources)))
             }
             if skill.id == "reply", !notes.isEmpty {
                 messages.append(ChatMessage(role: .user, content: "Reply notes: " + notes))
@@ -463,7 +511,7 @@ final class TaskSession {
         steps = []
         if let codex = plan.codex, codex.options != codexOptions { error = String(localized: "Input or permissions changed. Run again."); return }
         if plan.runtime != nil && materials.items.contains(where: { $0.folder != nil }) { privateTools = true }
-        if retainsConversation && plan.skill.id != "dictionary" {
+        if plan.skill.id != "dictionary" {
             let fresh = materials.items.filter { !displayedIDs.contains($0.id) }
             let inputs = fresh.compactMap { item in
                 item.jpeg.map { ChatSession.InputPicture(data: $0, ocrOnly: !item.includeImage) }
@@ -519,7 +567,7 @@ final class TaskSession {
                     if let runtime = plan.runtime {
                         work = try await runtime.prepare(plan, client: client, session: self)
                         try Task.checkCancellation()
-                        if self.retainsConversation, let pending = self.chat.pending {
+                        if let pending = self.chat.pending {
                             self.chat.begin(work, attachments: pending.attachments, inputs: pending.inputs ?? [])
                         }
                     }
@@ -566,14 +614,18 @@ final class TaskSession {
                     }
                 }
                 self.displayedIDs = self.sourceIDs
-                self.chat.commit(work, answer: self.output, pictures: self.pictures, textParts: self.textParts, thread: thread)
-                if !work.privateSession && !privateTools {
+                self.chat.commit(work, answer: self.output, pictures: self.pictures, textParts: self.textParts, thread: thread, lane: laneKey)
+                if let parent, let answer = chat.turns.last {
+                    if privateTools || work.privateSession { parent.markToolUse() }
+                    parent.merge(answer, provider: plan.provider)
+                }
+                if !work.privateSession && !privateTools && parent?.privateTools != true {
                     let kind = HistoryKind(rawValue: work.skill.id) ?? .agent
                     HistoryWriter.record(
                         in: context, kind: kind, original: plan.original, result: self.output,
                         modeOrTargetLang: kind == .agent ? work.skill.id : work.target,
                         provider: plan.provider, refineOptions: plan.options, replyContext: plan.notes,
-                        chat: self.chat.turns.isEmpty ? nil : self.chat)
+                        chat: self.chat.turns.isEmpty ? nil : (parent?.chat ?? self.chat))
                 }
                 self.status = plan.provider.destination
             } catch {
@@ -583,6 +635,7 @@ final class TaskSession {
                 self.error = error.localizedDescription
             }
             self.running = false
+            self.finished?()
         }
     }
 }

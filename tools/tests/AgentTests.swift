@@ -95,7 +95,7 @@ import SwiftUI
         local.baseURL = "http://127.0.0.1:11434"
         precondition(local.isLocal)
         let vm = InputViewModel(
-            providerStore: store, comparisonStore: ComparisonStore(), library: SkillLibrary())
+            providerStore: store, library: SkillLibrary())
         let session = vm.session
         session.override = config
         let files = session.materials
@@ -380,14 +380,6 @@ import SwiftUI
         lib.save(custom)
         precondition(SkillLibrary(defaults: defaults).list.last == custom)
         precondition(ProviderStore(defaults: defaults).activeProvider == config)
-        let legacy = ComparisonItem(providerID: config.id, action: .refine(.polish), enabled: false)
-        let customCard = ComparisonItem(providerID: config.id, action: .skill(custom.id))
-        let data = try JSONEncoder().encode([legacy, customCard])
-        let decoded = try JSONDecoder().decode([ComparisonItem].self, from: data)
-        precondition(decoded == [legacy, customCard] && decoded.last?.action.skillID == custom.id)
-        let first = ComparisonModel(card: customCard, store: store, materials: files, skill: custom)
-        let other = ComparisonModel(card: legacy, store: store, materials: files, skill: Skill.defaults[1])
-        precondition(first.session !== other.session && first.session.materials === other.session.materials)
         let popup = PopupViewModel(input: vm, intent: .refine)
         session.output = "same answer"
         var expanded = false
@@ -410,7 +402,7 @@ import SwiftUI
         precondition(files.items.count == 8 && files.notice != nil)
         files.clear()
         print(
-            "PASS: persisted skill/provider, legacy and custom cards, isolated sessions, popup handoff, multi-file pasteboard and size/count limits"
+            "PASS: persisted skill/provider, popup handoff, multi-file pasteboard and size/count limits"
         )
         var long = Material(name: "中文.md", source: .selection(""))
         long.text = String(repeating: "甲乙丙🍎", count: 18000)
@@ -444,32 +436,18 @@ import SwiftUI
             defer { extDefaults.removePersistentDomain(forName: extSuite) }
             SkillLibrary(defaults: extDefaults).save(imported)
             precondition(SkillLibrary(defaults: extDefaults).list.last == imported)
-            let profiles = ComparisonStore(defaults: extDefaults)
             let demoLibrary = SkillLibrary(defaults: extDefaults)
             var endpoint = servers[0]
             endpoint.trustReadOnly = true
             extDefaults.set(try JSONEncoder().encode([endpoint]), forKey: MCPServer.key)
-            var profile = ComparisonItem(providerID: config.id, action: .skill("free"))
-            profile.name = "Test workflow"
-            profile.model = "test-model"
-            profile.skillIDs = [imported.id]
-            profiles.add(profile)
-            profiles.add(ComparisonItem(providerID: config.id, action: .translate))
             let robot = RoutingFixture()
             let task = TaskSession(clientFactory: { _, _ in robot })
-            let testVM = InputViewModel(providerStore: store, comparisonStore: profiles, library: demoLibrary, session: task, toolDefaults: extDefaults)
-            testVM.select(profile.choice(demoLibrary.list))
-            precondition(task.provider(store)?.defaultModel == "test-model")
+            let testVM = InputViewModel(providerStore: store, library: demoLibrary, session: task, toolDefaults: extDefaults)
             testVM.select(.automatic)
             precondition(task.routing.automatic)
             task.routing.skillIDs = [imported.id]
             task.override = config
             testVM.inputText = "Make notes from the test tool."
-            testVM.rebuildViewModels()
-            precondition(testVM.comparisonItems.count == 2 && testVM.comparisons.count == 2)
-            let fixed = testVM.comparisons[testVM.comparisonItems[1].id]!
-            let fixedPlan = try fixed.session.makePlan(testVM)
-            precondition(fixedPlan.runtime == nil && fixedPlan.skill.id == "translate")
             try await testDirectWriting(testVM,config,extDefaults)
             let historySize = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
             task.prepare(testVM, context: container.mainContext)
@@ -525,33 +503,10 @@ import SwiftUI
             fixture.defaultModel = "success"
             store.update(fixture)
             testVM.resetForFreshInput()
-            precondition(task.routing == TaskRouting() && task.modelID.isEmpty)
+            precondition(task.routing == TaskRouting() && !testVM.parallel)
             testVM.inputText = "Compare this request"
             print("PASS: task-local MCP grants and automatic routing clear on New")
-            profile.action = .reply
-            profile.model = "side-a"
-            profiles.update(profile)
-            var other = profiles.items.last!
-            other.model = "side-b"
-            profiles.update(other)
-            testVM.select(.parallel)
-            testVM.rebuildViewModels()
-            let branches = testVM.comparisonItems.compactMap { testVM.comparisons[$0.id]?.session }
-            let comparisonContainer = try ModelContainer(
-                for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-            let isolatedContext = ModelContext(comparisonContainer)
-            for branch in branches { branch.prepare(testVM, context: isolatedContext) }
-            precondition(branches.count == 2 && branches.allSatisfy(\.running))
-            for _ in 0..<300 where branches.contains(where: \.running) { try await Task.sleep(for: .milliseconds(10)) }
-            precondition(branches.map(\.output) == ["side-a", "side-b"])
-            precondition(branches.allSatisfy { $0.chat.turns.isEmpty && $0.error == nil })
-            let branchHistory = try isolatedContext.fetch(FetchDescriptor<HistoryEntry>())
-            precondition(Set(branchHistory.map(\.modelID)) == ["side-a", "side-b"])
-            other.included = false
-            profiles.update(other)
-            testVM.rebuildViewModels()
-            precondition(testVM.comparisons.count == 1 && testVM.comparisonStore.items.count == 2)
-            print("PASS: parallel items used separate model IDs, overlapped and respected Compare membership")
+            try await testParallel(testVM, fixture)
             vm.inputText = "Synthetic loopback test"
             let good = TaskSession()
             let failed = TaskSession()
@@ -639,7 +594,7 @@ import SwiftUI
                     baseURL: ProviderConfig.defaultBaseURL(for: kind), defaultModel: kind.defaultModels.first ?? "",
                     keychainKeyId: UUID().uuidString))
             }
-            let coordinator = Coordinator(providerStore: fixture, comparisonStore: ComparisonStore(defaults: UserDefaults(suiteName: suite + ".ui")!))
+            let coordinator = Coordinator(providerStore: fixture)
             func snapshot<V: View>(
                 _ name: String, _ view: V, _ width: CGFloat = 730, _ height: CGFloat = 570,
                 dark: Bool = false
@@ -730,7 +685,7 @@ import SwiftUI
             }.padding(20).background(Color.indigo))
             card.scale = 2
             let cardPNG = NSBitmapImageRep(cgImage: card.cgImage!).representation(using: .png, properties: [:])!
-            let visualVM = InputViewModel(providerStore: store, comparisonStore: ComparisonStore(),
+            let visualVM = InputViewModel(providerStore: store,
                 library: vm.library, session: TaskSession { _, _ in PictureFixture(png: cardPNG) })
             let visual = visualVM.session
             visual.override = preview
@@ -759,7 +714,7 @@ import SwiftUI
             let loaded = try JSONDecoder().decode([ChatSession.Turn].self, from: saved)
             precondition(loaded[0].pictures == [cardPNG] && loaded[0].textParts == firstTurn.textParts)
             print("PASS: turn-specific previews, text/image/text answer, JPEG + PNG follow-up and Codable round trip")
-            let chatVM = InputViewModel(providerStore: store, comparisonStore: ComparisonStore(),
+            let chatVM = InputViewModel(providerStore: store,
                 library: vm.library, session: TaskSession { _, _ in EchoFixture() })
             chatVM.session.override = preview
             for text in ["帮我把这句话写得更自然：会议改到周五了。", "再简短一点"] {
@@ -804,7 +759,7 @@ import SwiftUI
             coordinator.inputController.viewModel?.previousTask?()
             precondition(coordinator.inputController.viewModel?.inputText == "edited draft")
             precondition(coordinator.inputController.panel === sharedPanel && !draftVM.session.running)
-            let fresh = InputViewModel(providerStore:fixture,comparisonStore:ComparisonStore(),library:SkillLibrary())
+            let fresh = InputViewModel(providerStore:fixture,library:SkillLibrary())
             try await snapshot("newTask", InputView(viewModel:fresh,onClose:{},onPinChanged:{ _ in },onOpenHistory:{}),660,209)
             try await snapshot("taskNav", InputView(viewModel: draftVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 170)
             coordinator.stop()
@@ -904,18 +859,28 @@ import SwiftUI
                 _ = try await connection.connect()
                 try await snapshot("tools", MCPTools(connection: connection), 540, 530)
             }
-            var demoItem = ComparisonItem(providerID: fixture.providers[0].id, action: .skill("free"))
-            demoItem.name = "写作助手"
-            coordinator.comparisonStore.add(demoItem)
-            coordinator.comparisonStore.add(ComparisonItem(providerID: fixture.providers[0].id, action: .translate))
-            try await snapshot("items", ComparisonSettingsView(store: coordinator.comparisonStore, library: coordinator.skills, providerStore: fixture), 710, 508)
-            try await snapshot("smallSkills", SettingsScene(initial: .skills).defaultAppStorage(uiDefaults), 830, 460, dark: true)
-            let compareVM = InputViewModel(providerStore: fixture, comparisonStore: coordinator.comparisonStore, library: coordinator.skills)
-            compareVM.select(.parallel)
-            compareVM.rebuildViewModels()
+            let compareVM = InputViewModel(providerStore: fixture, library: coordinator.skills)
+            compareVM.select(Skill.defaults[0])
+            compareVM.multipleSkills = true
+            compareVM.toggleSkill(Skill.defaults[1])
+            compareVM.multipleModels = true
+            var second = fixture.providers.first(where: { $0.kind.isLLMKind })!
+            second.defaultModel = "demo-2"
+            compareVM.chooseModel(second)
             compareVM.inputText = "请帮我检查这份会议邀请。"
-            try await snapshot("compare", InputView(viewModel: compareVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
-            compareVM.select(demoItem.choice(coordinator.skills.list))
+            let panel = InputView(viewModel: compareVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {})
+            try await snapshot("skillsPicker", panel.skillPicker, 282, 320)
+            let modelPicker = ConnectionMenu(store: fixture, selected: compareVM.session.provider(fixture),
+                                             selection: compareVM, select: compareVM.chooseModel)
+            try await snapshot("modelPicker", modelPicker.pickerContent, 310, 508)
+            try await snapshot("matrix", panel, 660, 208)
+            for (lane, plan) in compareVM.prepareLanes()?.entries ?? [] { lane.request = plan }
+            compareVM.inputText = ""
+            for lane in compareVM.lanes {
+                lane.session.output = "今天下午三点开会，期待你的参与。"
+            }
+            try await snapshot("results", panel, 660, 520)
+            compareVM.resetForFreshInput()
             compareVM.session.status = "准备调用"
             compareVM.session.running = true
             compareVM.session.grant = ToolGrant(id:UUID(),title: "Demo · search", detail: "{ \"query\": \"会议安排\" }", destination: "example.org → Ollama")
@@ -1053,7 +1018,7 @@ private struct EchoFixture: LLMClient {
 
 extension AgentTests {
     @MainActor static func testPresentation(png: Data, store: ProviderStore) async throws {
-        let vm = InputViewModel(providerStore: store, comparisonStore: ComparisonStore(), library: SkillLibrary())
+        let vm = InputViewModel(providerStore: store, library: SkillLibrary())
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         board.setString("synthetic", forType: .string)
@@ -1256,7 +1221,7 @@ extension AgentTests {
         defer { board.releaseGlobally() }
         board.writeObjects([folder as NSURL])
         let task = TaskSession(clientFactory: { _, _ in RepositoryFixture() })
-        let vm = InputViewModel(providerStore: store, comparisonStore: ComparisonStore(), library: SkillLibrary(), session: task)
+        let vm = InputViewModel(providerStore: store, library: SkillLibrary(), session: task)
         task.override = config
         task.materials.add(Material.pasteboard(board))
         for _ in 0..<200 where task.materials.items.first?.ready != true { try await Task.sleep(for: .milliseconds(5)) }
@@ -1344,7 +1309,7 @@ extension AgentTests {
             let db = try ModelContainer(for:HistoryEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
             let model = "fixture/test"
             func make() -> InputViewModel {
-                let vm = InputViewModel(providerStore:store,comparisonStore:ComparisonStore(),library:SkillLibrary())
+                let vm = InputViewModel(providerStore:store,library:SkillLibrary())
                 vm.session.cliExecutable = fixture
                 vm.session.override = engine.configuration(model:model)
                 return vm
@@ -1397,7 +1362,7 @@ extension AgentTests {
         let fixture = URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
             .appendingPathComponent("tools/tests/fixtures/codex-fixture.py")
         func make() -> InputViewModel {
-            let vm = InputViewModel(providerStore:store, comparisonStore:ComparisonStore(), library:SkillLibrary())
+            let vm = InputViewModel(providerStore:store, library:SkillLibrary())
             vm.session.codexServer = { try CodexServer(executable:fixture) }
             vm.session.override = .codex("fixture-model")
             return vm
@@ -1512,7 +1477,7 @@ extension AgentTests {
         let url = pdf.deletingLastPathComponent().appendingPathComponent("multi.pdf")
         defer { try? FileManager.default.removeItem(at:url) }
         precondition(withExtendedLifetime(original) { long.write(to:url) })
-        let vm = InputViewModel(providerStore:store,comparisonStore:ComparisonStore(),library:SkillLibrary())
+        let vm = InputViewModel(providerStore:store,library:SkillLibrary())
         let s = vm.session
         s.override = config
         s.materials.add(Material.files([url]))
@@ -1581,7 +1546,7 @@ extension AgentTests {
         for mode in ["translate","refine","reply","automatic","custom"] {
             let fixture = WritingFixture()
             let session = TaskSession(clientFactory:{ _,_ in fixture })
-            let vm = InputViewModel(providerStore:source.providerStore,comparisonStore:source.comparisonStore,
+            let vm = InputViewModel(providerStore:source.providerStore,
                                     library:source.library,session:session,toolDefaults:defaults)
             vm.inputText = sample
             session.override = config
@@ -1591,8 +1556,11 @@ extension AgentTests {
                 session.skill = Skill.defaults.first { $0.id == mode } ?? Skill.defaults[0]
                 if mode == "custom" { session.skill.instruction += " Consult the terminology service when necessary." }
             }
-            session.prepare(vm,context:db.mainContext)
+            session.prepare(vm,context:db.mainContext,clearDraft:true)
+            precondition(session.running && vm.inputText.isEmpty)
+            vm.inputText = "Next draft"
             for _ in 0..<300 where session.running { try await Task.sleep(for:.milliseconds(10)) }
+            precondition(vm.inputText == "Next draft")
             precondition(session.error == nil && session.output == "Finished" && session.steps.isEmpty, mode)
             precondition(fixture.requests.count == (mode == "automatic" || mode == "custom" ? 2 : 1),mode)
             precondition(fixture.requests.last?.messages.last?.content == sample)
@@ -1625,6 +1593,67 @@ extension AgentTests {
             }
             if mode == "custom" { precondition(!fixture.requests[0].messages[0].content.contains(#"{"tool":0"#)) }
         }
+        print("PASS: immediate composer clearing, immutable submitted prompt and next draft retained")
         print("PASS: writing with configured MCP, automatic translation and undiscovered tool rejection")
+    }
+}
+
+extension AgentTests {
+    @MainActor static func testParallel(_ vm: InputViewModel, _ config: ProviderConfig) async throws {
+        var a = config, b = config
+        a.defaultModel = "side-a"
+        b.defaultModel = "side-b"
+        let translation = Skill.defaults.first { $0.id == "translate" }!
+        let refine = Skill.defaults.first { $0.id == "refine" }!
+        vm.select(translation)
+        vm.chooseModel(a)
+        precondition(!vm.parallel && vm.runCount == 1 && vm.lanes.isEmpty)
+        vm.multipleSkills = true
+        vm.toggleSkill(refine)
+        precondition(vm.runCount == 2 && vm.selectedModels.count == 1)
+        vm.multipleModels = true
+        vm.chooseModel(b)
+        vm.toggleSkill(refine)
+        precondition(vm.runCount == 2 && vm.selectedModels.map(\.defaultModel) == ["side-a","side-b"])
+        vm.toggleSkill(refine)
+        precondition(vm.runCount == 4 && vm.lanes.isEmpty)
+        let db = try ModelContainer(for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        guard let batch = vm.prepareLanes(), batch.entries.count == 4 else { fatalError("Missing combinations") }
+        precondition(batch.entries.allSatisfy { $0.0.session.materials === vm.session.materials && $0.1.input == vm.inputText })
+        precondition(batch.entries.map { $0.1.skill.id } == ["translate","translate","refine","refine"])
+        vm.execute(batch, context: db.mainContext)
+        precondition(vm.inputText.isEmpty)
+        precondition(vm.waiting.count == 1 && vm.lanes.filter { $0.session.running }.count == 3)
+        for _ in 0..<700 where vm.parallelBusy { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(!vm.parallelBusy && vm.lanes.map { $0.session.output } == ["side-a","side-b","side-a","side-b"])
+        let history = try db.mainContext.fetch(FetchDescriptor<HistoryEntry>())
+        precondition(history.count == 1 && history[0].turnCount == 4)
+        let turns = try history[0].conversation()
+        precondition(Set(turns.compactMap(\.lane)).count == 4)
+        vm.inputText = "A follow-up"
+        let more = vm.prepareLanes()!
+        for (lane, plan) in more.entries {
+            let rows = plan.requests[0].messages
+            precondition(rows.count == 4 && rows[2].content == lane.model.defaultModel && rows[3].content == vm.inputText)
+            precondition(!lane.session.requiresReview(plan))
+        }
+        // Stopping before launch must drop every queued request.
+        vm.waiting = more.entries
+        for lane in vm.lanes { lane.queued = true }
+        vm.cancelAll()
+        precondition(!vm.parallelBusy && vm.lanes.allSatisfy { !$0.queued && !$0.session.running })
+        print("PASS: cancellation discards the pending queue without starting requests")
+        let chosen = batch.entries[1].0
+        vm.chooseModel(b)
+        vm.toggleSkill(translation)
+        precondition(!vm.parallel && vm.session.skill.id == refine.id && vm.lanes.isEmpty)
+        vm.continueWith(chosen)
+        precondition(vm.session.override?.defaultModel == "side-b" && vm.session.skill.id == translation.id)
+        let single = try vm.session.makePlan(vm)
+        precondition(single.requests[0].messages.count == 4 && single.requests[0].messages[2].content == "side-b")
+        print("PASS: continue with one lane, preserving only that model’s context")
+        vm.resetForFreshInput()
+        precondition(!vm.multipleModels && !vm.multipleSkills && vm.session.chat.turns.isEmpty && vm.runCount == 1)
+        print("PASS: 2×2 skill/model execution, three active slots, one history, isolated follow-ups and reset")
     }
 }

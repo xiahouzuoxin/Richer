@@ -34,20 +34,6 @@ struct ChatSession {
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = RefinePromptStore(defaults: defaults)
 
-        // Decode the actual synthesized v1 associated-value shape, not a new-model fixture.
-        for mode in ["grammar", "polish", "professional", "concise", "casual"] {
-            let json = "{\"refine\":{\"_0\":\"\(mode)\"}}"
-            let action = try decoder.decode(ActionKind.self, from: Data(json.utf8))
-            guard case .refine(let options) = action else { fatalError("Wrong action") }
-            precondition(options == RefineOptions(storedMode: mode))
-            let roundTrip = try decoder.decode(ActionKind.self, from: encoder.encode(action))
-            precondition(roundTrip == action)
-        }
-        let cardJSON = """
-        {"id":"00000000-0000-0000-0000-000000000001","providerID":"00000000-0000-0000-0000-000000000002","action":{"refine":{"_0":"professional"}},"enabled":false}
-        """
-        let card = try decoder.decode(ComparisonItem.self, from: Data(cardJSON.utf8))
-        precondition(!card.enabled && card.action.label.contains(RefineTone.professional.label))
         for tone in RefineTone.allCases {
             for length in RefineLength.allCases {
                 let options = RefineOptions(tone: tone, length: length)
@@ -83,10 +69,6 @@ struct ChatSession {
                              replyContext: "Ask what time")
         let replies = try context.fetch(FetchDescriptor<HistoryEntry>()).filter { $0.kind == .reply }
         precondition(replies.count == 1 && replies[0].replyContext == "Ask what time")
-        let replyCard = ComparisonItem(providerID: UUID(), action: .reply)
-        let decodedReply = try decoder.decode(ComparisonItem.self, from: encoder.encode(replyCard))
-        precondition(decodedReply == replyCard && decodedReply.action.historyKind == .reply)
-        precondition(decodedReply.action.compatibleProviderKinds(.llm) && !decodedReply.action.compatibleProviderKinds(.dictionary))
         let legacy = HistoryEntry(kind: .refine, originalText: "Old", resultText: "Old result",
                                   modeOrTargetLang: "casual", providerLabel: "Offline", modelID: "test")
         precondition(legacy.refineOptions == RefineOptions(tone: .casual))
@@ -103,6 +85,6 @@ struct ChatSession {
             precondition(migratedEntries[0].refineOptions == options)
             print("PASS: v1 SwiftData store migrated, original history retained, new options saved and reopened")
         }
-        print("PASS: legacy modes, disabled card, 9 option combinations including expansion with mandatory grammar correction, instruction persistence, structured and legacy history, reply cards and reply history")
+        print("PASS: legacy modes, 9 option combinations including expansion with mandatory grammar correction, instruction persistence, structured and legacy history, reply history")
     }
 }

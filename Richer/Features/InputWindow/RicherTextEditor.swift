@@ -9,6 +9,7 @@ import os
 struct RicherTextEditor: NSViewRepresentable {
     @Binding var text: String
     var fontSize: CGFloat
+    var placeholder = ""
     var onSubmit: () -> Void
     var onPaste: ((NSPasteboard) -> Bool)? = nil
     var onEscape: (() -> Void)? = nil
@@ -29,6 +30,7 @@ struct RicherTextEditor: NSViewRepresentable {
             return scrollView
         }
         (textView as? RicherInputTextView)?.accept = onPaste
+        (textView as? RicherInputTextView)?.placeholder = placeholder
         textView.delegate = context.coordinator
         textView.font = NSFont.systemFont(ofSize: fontSize)
         textView.isRichText = false
@@ -48,6 +50,7 @@ struct RicherTextEditor: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         guard let textView = nsView.documentView as? NSTextView else { return }
+        (textView as? RicherInputTextView)?.placeholder = placeholder
         // Replacing the backing string discards the IME's marked range and
         // dismisses its candidate window while the user is still composing.
         if textView.string != text && !textView.hasMarkedText() {
@@ -71,6 +74,7 @@ struct RicherTextEditor: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
+            if parent.text.isEmpty != textView.string.isEmpty { textView.needsDisplay = true }
             parent.text = textView.string
             if !textView.hasMarkedText() { parent.onCaret?(textView) }
         }
@@ -100,7 +104,7 @@ struct RicherTextEditor: NSViewRepresentable {
                 }
             }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-                // Return confirms an IME candidate before it can submit a card.
+                // Return confirms an IME candidate before it can submit a task.
                 if textView.hasMarkedText() { return false }
                 let shiftPressed = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
                 if shiftPressed {
@@ -118,6 +122,35 @@ struct RicherTextEditor: NSViewRepresentable {
 /// Report the real overlay level to the text input system so it can place its
 /// candidate UI above Richer, including when another app owns the active Space.
 final class RicherInputTextView: NSTextView {
+    var placeholder = "" {
+        didSet { if placeholder != oldValue { needsDisplay = true } }
+    }
+    var showsPlaceholder: Bool {
+        !placeholder.isEmpty && textStorage?.length == 0 && !hasMarkedText()
+    }
+
+    // NSTextView owns marked text before it reaches the SwiftUI binding.
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard showsPlaceholder else { return }
+        let inset = textContainerOrigin
+        let padding = textContainer?.lineFragmentPadding ?? 0
+        (placeholder as NSString).draw(at: NSPoint(x: inset.x + padding, y: inset.y),
+            withAttributes: [.font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),
+                             .foregroundColor: NSColor.secondaryLabelColor])
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        if showsPlaceholder { needsDisplay = true }
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        let before = showsPlaceholder
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        if before != showsPlaceholder { needsDisplay = true }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         // SwiftUI may create the editor before its hosting view has a window.
@@ -139,22 +172,5 @@ final class RicherInputTextView: NSTextView {
 
     override func windowLevel() -> Int {
         window?.level.rawValue ?? NSWindow.Level.normal.rawValue
-    }
-}
-
-/// Placeholder overlay for `RicherTextEditor`, since NSTextView has no built-in placeholder.
-struct PlaceholderOverlay: View {
-    let text: String
-    let isVisible: Bool
-    let fontSize: CGFloat
-
-    var body: some View {
-        if isVisible {
-            Text(text)
-                .font(.system(size: fontSize)).lineLimit(1)
-                .foregroundStyle(.secondary)
-                .padding(5)
-                .allowsHitTesting(false)
-        }
     }
 }

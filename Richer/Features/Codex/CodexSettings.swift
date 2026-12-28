@@ -79,7 +79,7 @@ struct CodexSettings: View {
     private func skillRow(_ skill: CodexSkill?) -> some View {
         Button {
             session.codexOptions.skill = skill
-            if skill != nil && session.retainsConversation {
+            if skill != nil && session.laneKey == nil {
                 session.skill = .free
                 session.routing = TaskRouting()
             }

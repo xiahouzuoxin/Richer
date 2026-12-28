@@ -49,8 +49,7 @@ struct SettingsScene: View {
 
     private var skillEditor: SkillsView {
         SkillsView(library: coordinator.skills, store: coordinator.providerStore,
-                   comparisons: coordinator.comparisonStore, initial: route?.skill,
-                   compare:route?.compare == true, trySkill:trySkill)
+                   initial: route?.skill, trySkill:trySkill)
     }
 
     @ViewBuilder private var detail: some View {

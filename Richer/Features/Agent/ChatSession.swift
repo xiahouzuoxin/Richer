@@ -24,6 +24,7 @@ struct ChatSession {
         var pictures: [Data]?
         var textParts: [String]?
         var inputs: [InputPicture]?
+        var lane: String?
         var codexThread: String?
         var agentID: String?
         var agentSession: String?
@@ -39,8 +40,24 @@ struct ChatSession {
     private(set) var provider: ProviderConfig?
     var latestID: UUID? { pending?.id ?? turns.last?.id }
 
+    mutating func append(_ turn: Turn, provider: ProviderConfig) {
+        if let index = turns.lastIndex(where: { $0.id == turn.id }) { turns.remove(at: index) }
+        turns.append(turn)
+        self.provider = provider
+    }
+
+    func fork(_ key: String, provider destination: ProviderConfig) -> ChatSession {
+        let history = turns.filter { $0.lane == nil || $0.lane == key }
+        return ChatSession(id: id, turns: history, provider: history.last?.lane == key ? destination : (history.last?.id == turns.last?.id ? provider : nil))
+    }
+
+    var contextTurns: [Turn] {
+        guard let key = turns.last?.lane else { return turns }
+        return turns.filter { $0.lane == nil || $0.lane == key }
+    }
+
     var messages: [ChatMessage] {
-        turns.flatMap { turn -> [ChatMessage] in
+        contextTurns.flatMap { turn -> [ChatMessage] in
             var parts: [String] = []
             if turn.skillID != "free" { parts.append("Task: " + turn.skill) }
             if !turn.attachments.isEmpty { parts.append("Sources: " + turn.attachments.joined(separator: ", ")) }
@@ -58,8 +75,9 @@ struct ChatSession {
                        inputs: inputs.isEmpty ? nil : inputs)
     }
 
-    mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil, thread: String? = nil) {
+    mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil, thread: String? = nil, lane: String? = nil) {
         guard var turn = pending, turn.id == plan.id else { return }
+        turn.lane = lane ?? turns.last?.lane
         turn.textParts = textParts
         if let engine = plan.cli?.engine {
             turn.agentID = engine.rawValue
@@ -67,6 +85,7 @@ struct ChatSession {
         } else { turn.codexThread = thread }
         turn.answer = answer
         turn.pictures = pictures.isEmpty ? nil : pictures
+        if turn.lane != nil, let index = turns.lastIndex(where: { $0.id == turn.id }) { turns.remove(at: index) }
         turns.append(turn)
         pending = nil
         provider = plan.provider

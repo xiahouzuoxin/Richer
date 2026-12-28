@@ -133,7 +133,7 @@ final class InputWindowController: NSObject, NSWindowDelegate {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 guard let self, let panel = self.panel, !panel.isVisible, let vm = self.viewModel else { return }
                 guard panel.attachedSheet == nil, !vm.session.running, !vm.isRecording,
-                      !vm.comparisons.values.contains(where: { $0.isStreaming }) else { continue }
+                      !vm.parallelBusy else { continue }
                 self.releasePanel()
                 return
             }

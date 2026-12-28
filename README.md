@@ -19,7 +19,7 @@ The input window opens directly with model, skill, microphone and attachment con
 - Use **⌘V** for text, files and screenshots. The camera button captures an area into the current task. New image attachments include the image and OCR text by default. Change this in **General** or in the image preview. Clipboard prefill is off by default. If enabled it only runs on an empty Ask Richer invocation and skips marked concealed or transient data.
 - **Automatic** recognizes plain text, Markdown, simple tables, JSON, code and supported inline raster images. Switch to **Source** to see the original text. Copy preserves source text. Images appear inside their original turn. Click to enlarge or use the context menu to copy or save the picture. Image results depend on provider support. HTTPS image links show the origin and load only on click. Local SVG drawings can appear in the answer and history. Unsupported SVG falls back to source. Vision connections receive the most recent visual answer alongside current attachments, up to eight images total.
 - Stock Summarize and Compare documents templates are retired. Customized copies remain editable.
-- Create skills in **Skills**, save, then record a global shortcut. **Compare** runs selected items in parallel. Edit them under **Skills → Configure comparison**.
+- Create skills in **Skills**, save, then record a global shortcut. Enable **Select multiple skills** or **Select multiple models** in the input panel to run them together.
 - Long summaries use separate text batches followed by a merge. Failed steps can resume without regenerating completed steps.
 - Run or Return sends the current attachments directly to the selected connection, including cloud providers. Long batched summaries and sharing existing conversation history with a different connection still ask for confirmation. Attachment sessions skip SwiftData history. Plain-text sessions stay in local history. Dictation and captions default to on-device recognition. Optional network fallback for unsupported languages requires an explicit opt-in under General.
 
@@ -41,12 +41,12 @@ Richer launches `codex app-server` over private stdio pipes on demand, with no l
 
 **Settings → Agents** checks for Codex, Claude Code, OpenCode, DeepSeek, Qwen Code and ZCode using executable names in standard installation directories, the app’s PATH, Node version directories and known macOS application bundles. Discovery does not execute these programs or inspect credentials. A match indicates installation only. Installed CLIs with native integrations appear alongside Richer. Detection does not verify login.
 
-Skill, prompt, comparison, provider and MCP server configuration links open the standard Settings window. Task-only options stay in the input window.
+Skill, prompt, provider and MCP server configuration links open the standard Settings window. Task-only options stay in the input window.
 
 - Attach one trusted local folder to set the CLI working directory. The default sandbox limits writes. It does not confine reads to that folder, filter secrets or restrict external MCP side effects. Codex may load repository instructions and configured integrations. Richer’s direct folder limits below do not apply to this engine.
 - Enable **Allow workspace edits** for that attachment to use the CLI workspace-write sandbox. Within its sandbox Codex may make changes without additional prompts. For commands or patches requiring approval, inspect the details before allowing once. Stop interrupts the turn, without rolling back completed work. Additional permission grants, complex MCP forms and unsupported interaction requests are declined.
 - Ordinary Richer history stores a Codex thread reference, so reopening it resumes the native thread. Codex manages its own history separately. Removing a Richer record does not delete the Codex thread. Attachment and comparison turns are ephemeral in Codex. Attachment follow-ups supply context from memory. Each completed turn releases its subprocess.
-- Codex is also available per comparison row. The CLI handles native skills and MCP itself. The app does not implement desktop automation.
+- Select Codex from the model picker to include it in a parallel run. The CLI handles native skills and MCP itself. The app does not implement desktop automation.
 
 ### Folders and repositories
 
@@ -92,13 +92,16 @@ Use **Settings → MCP → Add MCP server** to register a trusted [MCP](https://
 - **Live captions** — floating subtitle bar that transcribes mic audio in real-time, you can use anywhere
 - **Screen OCR** — capture any region, OCR with Vision, then route to refine/translate/dictionary
 
-### Skills, tools and comparisons\n\nTranslate, Refine and Reply accept all supported input types. Custom skills can restrict attachment types and specify a minimum number of inputs.
+### Skills, tools and parallel runs
+
+Translate, Refine and Reply accept all supported input types. Custom skills can restrict attachment types and specify a minimum number of inputs.
 
 - **Ask Richer** answers directly. Choose **Auto-select skill** to let the selected model pick one compatible skill or answer directly. Picking a skill explicitly skips routing.
 - Richer, Codex, Claude Code and OpenCode decide when to inspect and use configured MCP servers. Service names are visible to the agent. Discovery can start the configured local executable or connect to a remote server. On Richer, standard Translate, Refine and Reply prompts run directly on provided content. Attached folders and edited workflows can still use planning. For tasks eligible for tools, configured servers can add a planning request even when no tool runs. Local agents see a temporary stdio server named `richer_task` through a private Unix socket. Their global settings stay unchanged.
 - Review tool arguments and destination before allowing a call. Enabling **Trust read-only tools** in an individual server’s settings skips that review when the server marks a tool read-only and no folder is attached. Trust only services whose annotations you rely on. Tool results reach the selected agent. A task allows up to six Richer MCP calls. Stopping a task cannot undo completed calls. Richer omits tool runs from persistent history. The CLI can retain its own session.
 - Select a Richer skill from the menu or `/` completions with any integrated CLI. **Auto-select skill** exposes compatible enabled instructions on demand. Codex also supports its own skills through `$`.
-- Choose **Compare** in the skill menu to run multiple skill/model pairs on the same input. Configure these in **Settings → Skills → Configure comparison**. Each included row uses its own provider. Files may reach several providers. Previous comparison rows and shortcuts migrate from saved configurations without transferring server grants. The previous settings are kept for rollback.
+- Both pickers default to one selection per new task. In the skill or model popover, enable multiple selection and check the options you want. Models on the same connection can run together. **Run ×4** means two skills on two models, four skills on one model, or one skill on four models. Each combination sends a separate request and may incur charges. Dictionary lookup uses its own service and remains single-select.
+- Up to three combinations run concurrently. Stop, retry, copy or continue from an individual result. Continuing selects that skill and model for the next turn. Follow-ups keep each combination’s answers separate within a shared history entry. Attachment and private tool sessions keep the existing privacy rules. Saved comparison shortcuts are no longer active. The previous preferences remain on disk for rollback.
 - Automatic selection and tool planning require a model that follows structured JSON instructions. Each step can use additional model quota.
 
 ### Selection popup
@@ -160,7 +163,7 @@ Richer supports API keys, local Ollama, and ChatGPT subscription sign-in. A few 
 1. Press **⌥A** and select a model in the input window. Typing, pasting and attaching files require no Accessibility, Screen Recording or audio access.
 2. Open **Settings → Privacy** to enable only the features you need. Accessibility reads selected content, Screen Recording supports region capture, and Microphone plus Speech Recognition power dictation and captions.
 3. After allowing a permission, return to Richer or click **Re-check**. If macOS asks you to restart, save your draft first. **Test for 5 seconds** uses local speech recognition only and does not save audio.
-4. Optionally use **Settings → Skills → Configure comparison → Suggested** to create parallel actions.
+4. Optionally select several skills or models in the input window. Verify the count on Run before submitting.
 
 ### During upgrades
 
@@ -249,7 +252,6 @@ Richer/
     Agent/           # skills, materials, task planning, execution and confirmation
     InputWindow/       # input window with comparisons + dictation
     Caption/           # floating live-caption bar
-    Compare/           # parallel skill and model comparisons
     Refine/ Translate/ Dictionary/
     Screenshot/        # region picker + post-OCR action bar
     History/ Settings/

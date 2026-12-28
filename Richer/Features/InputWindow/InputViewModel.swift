@@ -49,7 +49,6 @@ final class InputViewModel {
     private var sttCommittedSuffix: String = ""
 
     let providerStore: ProviderStore
-    let comparisonStore: ComparisonStore
     private let toolDefaults: UserDefaults
     @ObservationIgnored private var cachedServers: (data:Data, servers:[MCPServer])?
     var mcpServers: [MCPServer] {
@@ -63,18 +62,22 @@ final class InputViewModel {
         return servers
     }
 
-    private(set) var comparisons: [UUID: ComparisonModel] = [:]
+    var multipleSkills = false
+    var multipleModels = false
+    var extraSkills: [Skill] = []
+    var extraModels: [ProviderConfig] = []
+    var lanes: [RunLane] = []
+    var waiting: [(RunLane, TaskPlan)] = []
 
     init(
         providerStore: ProviderStore,
-        comparisonStore: ComparisonStore, library: SkillLibrary, session: TaskSession? = nil,
+        library: SkillLibrary, session: TaskSession? = nil,
         toolDefaults: UserDefaults = .standard
     ) {
         self.session = session ?? TaskSession()
         self.toolDefaults = toolDefaults
         self.library = library
         self.providerStore = providerStore
-        self.comparisonStore = comparisonStore
     }
 
     var isRecording: Bool { speechRecognizer.isRecording }
@@ -211,50 +214,22 @@ final class InputViewModel {
         }
     }
 
+    func consumeDraft(_ plan: TaskPlan) {
+        if inputText.trimmingCharacters(in: .whitespacesAndNewlines) == plan.input {
+            inputText = ""
+        }
+    }
+
     func select(_ choice: Skill) {
-        let preset = comparisonStore.available(library.list).first { $0.shortcutID == choice.id }
-        session.modelID = preset?.model ?? ""
-        session.routing.automatic = preset?.automatic ?? (choice.id == Skill.automatic.id)
-        session.routing.skillIDs = preset?.skillIDs
-        if let preset, let skill = preset.resolve(library.list) {
-            session.override = nil
-            session.skill = skill
-            if case .refine(let options) = preset.action { session.options = options }
-        } else {
-            session.skill = session.routing.automatic || choice.id.hasPrefix("agent.") ? .free : choice
-        }
-        if session.skill.id == Skill.parallel.id || session.skill.id == "dictionary" {
-            session.routing = TaskRouting()
-        }
+        clearLanes()
+        extraSkills.removeAll()
+        multipleSkills = false
+        if choice.id == "dictionary" { clearModels() }
+        session.routing = TaskRouting(automatic: choice.id == Skill.automatic.id)
+        session.skill = session.routing.automatic ? .free : choice
         session.selectContextForSkill()
         session.retry = nil
         session.pending = nil
-    }
-
-    func rebuildViewModels() {
-        var next: [UUID: ComparisonModel] = [:]
-        for card in comparisonItems {
-            // Reuse the existing view model only if the card's content hasn't changed.
-            // ComparisonModel snapshots `card` at init, so any edit (action, provider,
-            // refine mode) needs a fresh view model to render correctly.
-            guard let skill = card.resolve(library.list) else { continue }
-            if let existing = comparisons[card.id], existing.card == card, existing.session.skill == skill {
-                next[card.id] = existing
-            } else {
-                next[card.id] = ComparisonModel(
-                    card: card, store: providerStore, materials: session.materials, skill: skill)
-            }
-        }
-        for (id, old) in comparisons where next[id] !== old { old.cancel() }
-        comparisons = next
-    }
-
-    var comparisonItems: [ComparisonItem] {
-        comparisonStore.available(library.list).filter(\.included)
-    }
-
-    func cancelAll() {
-        for vm in comparisons.values { vm.cancel() }
     }
 
     func resetForFreshInput() {
@@ -262,7 +237,9 @@ final class InputViewModel {
         session.materials.clear()
         session.routing = TaskRouting()
         session.codexOptions = CodexOptions()
-        session.modelID = ""
+        multipleSkills = false
+        extraSkills.removeAll()
+        clearModels()
         session.skill = .free
         session.override = nil
         session.notes = ""
@@ -274,22 +251,8 @@ final class InputViewModel {
         sttErrorMessage = nil
         sttBasePrefix = ""
         sttCommittedSuffix = ""
-        cancelAll()
+        clearLanes()
         inputText = ""
-        resetAllResults()
-    }
-
-    func resetAllResults() {
-        for vm in comparisons.values {
-            vm.collapse()
-            vm.reset()
-        }
-    }
-
-    var hasTranslation: Bool {
-        comparisonItems.contains { card in
-            if case .translate = card.action { return true } else { return false }
-        }
     }
 }
 

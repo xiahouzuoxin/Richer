@@ -24,7 +24,7 @@ struct InputView: View {
     }
     private var nativeAgent: Bool { engine != nil }
     @State private var dropping = false
-    @State private var batch: ComparisonBatch?
+    @State private var batch: RunBatch?
     @State private var pendingDrops = 0
     @State private var highlighted = 0
     @State private var showPalette = false
@@ -32,10 +32,10 @@ struct InputView: View {
     @State private var writingOptions = false
     @State private var pausedCaption = false
     private var session: TaskSession { viewModel.session }
-    private var parallel: Bool { session.skill.id == Skill.parallel.id }
+    private var parallel: Bool { viewModel.parallel }
     private var choices: [Skill] {
         let query = viewModel.inputText.hasPrefix("/") ? String(viewModel.inputText.dropFirst()) : ""
-        return ((nativeAgent ? [Skill.free] : [Skill.free, .automatic]) + viewModel.library.list.filter(\.enabled) + [.parallel])
+        return ((nativeAgent ? [Skill.free] : [Skill.free, .automatic]) + viewModel.library.list.filter(\.enabled))
             .filter {
                 query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
                     || $0.displayName.localizedCaseInsensitiveContains(query)
@@ -45,7 +45,7 @@ struct InputView: View {
     private var hasFiles: Bool { !session.materials.items.isEmpty }
     private var hasResult: Bool { session.running || !session.output.isEmpty || !session.status.isEmpty }
     private var suggestions: [Skill] {
-        guard !nativeAgent, !session.routing.automatic, hasFiles, !showPalette, !hasResult, session.skill.id == "free", session.error == nil else { return [] }
+        guard !parallel, !nativeAgent, !session.routing.automatic, hasFiles, !showPalette, !hasResult, session.skill.id == "free", session.error == nil else { return [] }
         let ids = ["translate", "refine", "reply"]
         return ids.compactMap { id in viewModel.library.list.first { $0.id == id && $0.enabled } }
     }
@@ -57,7 +57,7 @@ struct InputView: View {
             let count = composer.loading ? 7 : max(1,min(8,composer.rows.count))
             return min(520, 182 + editorHeight + (hasFiles ? 44 : 0) + CGFloat(count * 38))
         }
-        if parallel || hasResult || session.retry != nil || showPalette { return 520 }
+        if !viewModel.lanes.isEmpty || hasResult || session.retry != nil || showPalette { return 520 }
         var height = 124 + editorHeight
         if hasFiles { height += 44 }
         if session.materials.notice != nil { height += 38 }
@@ -74,14 +74,17 @@ struct InputView: View {
             if hasFiles || session.materials.notice != nil {
                 MaterialsBar(materials: session.materials, codex:engine == .codex ? session.codexOptions : nil, agent:engine)
             }
-            if !parallel && !completing && (hasResult || session.retry != nil) {
+            if !viewModel.lanes.isEmpty && !showPalette {
+                parallelResults
+                Divider()
+            } else if !completing && (hasResult || session.retry != nil) {
                 TaskResultView(session: session, store: viewModel.providerStore)
                 Divider()
             }
             inputBlock
             if completing { codexList.layoutPriority(-1) }
             else if showPalette || !suggestions.isEmpty { skillList.layoutPriority(-1) }
-            if let error = session.error, !hasResult && !parallel && session.retry == nil {
+            if let error = session.error, (!hasResult || parallel) && session.retry == nil {
                 HStack {
                     Text(error).lineLimit(2).help(error).foregroundStyle(.secondary)
                     if error == String(localized: "Allow Accessibility to capture selections, or paste manually.") {
@@ -90,11 +93,6 @@ struct InputView: View {
                     Spacer()
                     Button("OK") { session.error = nil }
                 }
-            }
-            if parallel && viewModel.hasTranslation { languageRow }
-            if parallel {
-                if let error = session.error { Text(error).foregroundStyle(.orange) }
-                comparisonList
             }
             actionRow
         }
@@ -148,6 +146,7 @@ struct InputView: View {
         .sheet(item: $session.pending) { plan in
             SendReview(plan: plan, session: session) {
                 session.run(plan, store: viewModel.providerStore, context: modelContext)
+                if session.running { viewModel.consumeDraft(plan) }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -161,7 +160,6 @@ struct InputView: View {
             DispatchQueue.main.async { viewModel.resize(height) }
         }
         .onChange(of: viewModel.inputText) { _, value in
-            if parallel { viewModel.resetAllResults() }
             highlighted = 0
             if nativeAgent { refreshCompletion() }
             showPalette = !nativeAgent && value.hasPrefix("/") && !value.contains("\n")
@@ -174,7 +172,7 @@ struct InputView: View {
             session.pending = nil
             session.retry = nil
             session.error = nil
-            if !parallel || session.activeRevision != session.materials.revision { viewModel.resetAllResults() }
+            if parallel && session.activeRevision != session.materials.revision { viewModel.clearLanes() }
         }
         .onChange(of: session.materials.removal) { _, _ in
             if !session.sourceIDs.isEmpty { session.invalidate() }
@@ -182,24 +180,31 @@ struct InputView: View {
         .onChange(of: viewModel.library.list) { _, items in
             if let updated = items.first(where: { $0.id == session.skill.id && $0.enabled }) {
                 session.skill = updated
-            } else if !parallel {
+            } else {
                 session.skill = .free
             }
-            viewModel.rebuildViewModels()
+            viewModel.extraSkills = viewModel.extraSkills.compactMap { chosen in
+                chosen.id == "free" ? chosen : items.first { $0.enabled && $0.id == chosen.id }
+            }
+            viewModel.clearLanes()
         }
         .onChange(of: viewModel.providerStore.providers) { old, new in
-            guard let choice = session.override, let before = old.first(where: { $0.id == choice.id }),
+            if !viewModel.parallelBusy {
+                viewModel.extraModels.removeAll { model in
+                    model.kind.engine == nil && !new.contains { $0.id == model.id }
+                }
+                if !parallel && !viewModel.lanes.isEmpty { viewModel.clearLanes() }
+            }
+            guard !viewModel.multipleModels, let choice = session.override, let before = old.first(where: { $0.id == choice.id }),
                 let after = new.first(where: { $0.id == choice.id }),
                 before.defaultModel != after.defaultModel && choice.defaultModel == before.defaultModel else { return }
             session.override = after
         }
-        .onChange(of: viewModel.comparisonStore.items) { _, _ in viewModel.rebuildViewModels() }
         .onChange(of: session.running) { wasRunning, running in
-            guard wasRunning && !running else { return }
+            guard wasRunning && !running && !parallel else { return }
             defer { nextSkill = nil }
             if session.error == nil && !session.output.isEmpty && session.status != "Stopped"
             {
-                if viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines) == session.lastInput { viewModel.inputText = "" }
                 if let nextSkill {
                     applySkill(nextSkill)
                 } else if session.skill.id != "dictionary" {
@@ -238,6 +243,7 @@ struct InputView: View {
     }
 
     private func pick(_ skill: Skill) {
+        guard !viewModel.parallelBusy else { return }
         if viewModel.inputText.hasPrefix("/") { viewModel.inputText = "" }
         showPalette = false
         if session.running {
@@ -249,14 +255,13 @@ struct InputView: View {
 
     private func applySkill(_ skill: Skill) {
         session.retry = nil
-        if parallel { viewModel.cancelAll() }
-        viewModel.select(skill)
+        viewModel.toggleSkill(skill)
         session.codexOptions.skill = nil
-        if parallel { viewModel.rebuildViewModels() }
         session.error = nil
     }
 
     private var placeholder:String {
+        if viewModel.parallelBusy { return String(localized: "Ask a follow-up") }
         if session.usesLatestAnswer && !session.running { return String(localized: "Use the latest answer") }
         if engine == .codex { return String(localized:"Ask Codex · / commands · @ files · $ skills") }
         if let engine { return engine.title + String(localized:" · / commands · @ files") }
@@ -295,7 +300,7 @@ struct InputView: View {
     private func command(_ name: String, draft: String) {
         composer.dismiss()
         if engine != .codex && draft != "/" + name && !["cli","help","resume","model","skills","permissions","status"].contains(name) {
-            session.prepare(viewModel,context:modelContext)
+            session.prepare(viewModel,context:modelContext,clearDraft:true)
             return
         }
         if draft != "/" + name && name != "review" {
@@ -326,7 +331,7 @@ struct InputView: View {
         case "review":
             viewModel.inputText = draft
             if workspace == nil { chooseWorkspace() }
-            else { session.prepare(viewModel,context:modelContext) }
+            else { session.prepare(viewModel,context:modelContext,clearDraft:true) }
         case "cli":
             viewModel.inputText = ""
             openCLI("")
@@ -395,6 +400,7 @@ struct InputView: View {
 
 
     private func submit() {
+        guard !viewModel.parallelBusy else { return }
         guard pendingDrops == 0 else {
             session.error = "Receiving attachments…"
             return
@@ -417,7 +423,7 @@ struct InputView: View {
             if choices.indices.contains(highlighted) { pick(choices[highlighted]) }
             return
         }
-        if parallel { runComparison() } else { session.prepare(viewModel, context: modelContext) }
+        if parallel { runParallel() } else { session.prepare(viewModel, context: modelContext, clearDraft: true) }
     }
 
     private var skillList: some View {
@@ -460,45 +466,83 @@ struct InputView: View {
         }
     }
 
-    private var skillMenu: some View {
-        Menu {
-            Button { pick(.free) } label: { Label(Skill.free.displayName, systemImage: Skill.free.symbol) }
-            if engine == .codex && !session.running {
-                Button { showCodex = true } label: { Label("Codex skills…", systemImage:"terminal") }
-            }
-            Button { pick(.automatic) } label: { Label(Skill.automatic.displayName, systemImage: Skill.automatic.symbol) }
-            Section("Skills") {
-                ForEach(viewModel.library.list.filter(\.enabled)) { skill in
-                    Button { pick(skill) } label: { Label(skill.displayName, systemImage: skill.symbol) }
-                }
-            }
-            Divider()
-            Button { pick(.parallel) } label: { Label(Skill.parallel.displayName, systemImage: Skill.parallel.symbol) }
-            Button("Configure comparison…") { SettingsNavigator.shared.show(.init(pane:.skills,compare:true),using:openSettings) }
-            Divider()
-            Button("Edit skills…") {
-                let initial = viewModel.library.list.first { $0.id == session.skill.id }
-                SettingsNavigator.shared.show(.init(pane:.skills,skill:initial),using:openSettings)
-            }
+    @State private var choosingSkill = false
+    private func skillChoice(_ skill: Skill) -> some View {
+        let checked = viewModel.selectedSkills.contains { $0.id == skill.id }
+        return Button {
+            if !viewModel.multipleSkills { choosingSkill = false }
+            pick(skill)
         } label: {
-            AccentMenuLabel(title: nextSkill.map { "→ " + $0.displayName } ?? (session.routing.automatic ? Skill.automatic.displayName : session.codexOptions.skill?.name ?? session.skill.displayName), limit: 138)
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).padding(.horizontal, 10).frame(height: 30)
-        .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 8))
+            HStack {
+                Label(skill.displayName, systemImage: skill.symbol)
+                Spacer()
+                if checked { Image(systemName: "checkmark").foregroundStyle(.tint) }
+            }.padding(7).contentShape(Rectangle())
+                .background(Color.accentColor.opacity(checked ? 0.1 : 0), in: .rect(cornerRadius: 7))
+        }.buttonStyle(.plain).accessibilityAddTraits(checked ? .isSelected : [])
     }
 
-    @ViewBuilder private var connection: some View {
-        if !parallel {
-            ConnectionMenu(
-                store: viewModel.providerStore, selected: session.provider(viewModel.providerStore),
-                dictionary: session.skill.id == "dictionary", codexSession: session, canSetCodexDefault: true
-            ) { choice in
-                if choice.kind != session.override?.kind { session.codexOptions = CodexOptions() }
-                session.override = choice
+    private var skillTitle: String {
+        if let nextSkill { return "→ " + nextSkill.displayName }
+        if !viewModel.extraSkills.isEmpty { return String(localized: "\(viewModel.extraSkills.count + 1) Skills") }
+        if session.routing.automatic { return Skill.automatic.displayName }
+        return session.codexOptions.skill?.name ?? session.skill.displayName
+    }
+
+    private var skillMenu: some View {
+        Button { choosingSkill = true } label: {
+            AccentMenuLabel(title: skillTitle, limit: 138)
+                .padding(.horizontal, 10).frame(height: 30)
+                .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 8))
+        }.buttonStyle(.plain)
+        .disabled(viewModel.parallelBusy || (session.running && parallel))
+        .popover(isPresented: $choosingSkill) { skillPicker }
+    }
+
+    var skillPicker: some View {
+        let skills = viewModel.library.list.filter { $0.enabled && (!viewModel.multipleSkills || $0.id != "dictionary") }
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Toggle("Select multiple skills", isOn: Binding(
+                    get: { viewModel.multipleSkills },
+                    set: { enabled in
+                        viewModel.multipleSkills = enabled
+                        if !enabled { viewModel.extraSkills.removeAll(); viewModel.clearLanes() }
+                    }
+                )).toggleStyle(.checkbox).disabled(session.running)
+                Spacer()
+                if viewModel.multipleSkills { Button("Done") { choosingSkill = false } }
             }
-            .disabled(session.running)
-            .popover(isPresented:$showCodex) { CodexSettings(session:session) }
-        }
+            Divider()
+            skillChoice(.free)
+            if engine == .codex && !session.running && !viewModel.multipleSkills {
+                Button { choosingSkill = false; showCodex = true } label: {
+                    Label("Codex skills…", systemImage:"terminal")
+                }.buttonStyle(.link)
+            }
+            if !viewModel.multipleSkills { skillChoice(.automatic) }
+            if !skills.isEmpty {
+                ScrollView {
+                    LazyVStack(spacing: 3) { ForEach(skills) { skillChoice($0) } }
+                }.frame(height: min(238, CGFloat(skills.count) * 35))
+            }
+            Divider()
+            Button("Edit skills…") {
+                choosingSkill = false
+                let initial = viewModel.library.list.first { $0.id == session.skill.id }
+                SettingsNavigator.shared.show(.init(pane:.skills,skill:initial),using:openSettings)
+            }.buttonStyle(.link)
+        }.padding(14).frame(width: 282)
+    }
+
+    private var connection: some View {
+        ConnectionMenu(
+            store: viewModel.providerStore, selected: session.provider(viewModel.providerStore),
+            dictionary: session.skill.id == "dictionary", codexSession: session, canSetCodexDefault: true,
+            selection: viewModel, select: viewModel.chooseModel
+        )
+        .disabled(session.running || viewModel.parallelBusy)
+        .popover(isPresented:$showCodex) { CodexSettings(session: session) }
     }
 
     private func saveSkill() {
@@ -511,9 +555,11 @@ struct InputView: View {
         @Bindable var session = session
         return HStack(spacing: 8) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
-            Text(hasResult ? session.lastSkill?.displayName ?? "Richer" : "Richer")
+            Text(hasResult && !parallel ? session.lastSkill?.displayName ?? "Richer" : "Richer")
                 .font(.system(size: 16, weight: .semibold)).lineLimit(1)
-            if hasResult {
+            if !viewModel.lanes.isEmpty {
+                Text(verbatim: skillTitle + " · ×\(viewModel.runCount)").foregroundStyle(.secondary).lineLimit(1)
+            } else if hasResult {
                 Text(session.lastProvider?.label ?? "").foregroundStyle(.secondary).lineLimit(1)
             } else {
                 Text("New task").foregroundStyle(.secondary)
@@ -523,25 +569,27 @@ struct InputView: View {
                 iconButton(systemName: markdown ? "chevron.left.forwardslash.chevron.right" : "text.alignleft",
                            help: markdown ? "Show source" : "Automatic", active: !markdown) { markdown.toggle() }
             }
-            if session.skill.writing {
+            if viewModel.selectedSkills.contains(where: \.writing) {
                 iconButton(systemName: "slider.horizontal.3", help: "Writing options") { writingOptions = true }
                     .popover(isPresented: $writingOptions) {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text(session.skill.displayName).font(.headline)
-                            switch session.skill.id {
-                            case "translate": languageRow
-                            case "refine": RefineOptionsView(options: $session.options, compact: true)
-                            default: ReplyContextView(context: $session.notes) { writingOptions = false; submit() }
+                            ForEach(viewModel.selectedSkills.filter(\.writing)) { skill in
+                                HStack {
+                                    Text(skill.displayName).font(.headline)
+                                    Spacer()
+                                    Button("Edit prompt…") {
+                                        writingOptions = false
+                                        SettingsNavigator.shared.show(.init(pane:.skills,skill:skill),using:openSettings)
+                                    }.buttonStyle(.link)
+                                }
+                                switch skill.id {
+                                case "translate": languageRow
+                                case "refine": RefineOptionsView(options: $session.options, compact: true)
+                                default: ReplyContextView(context: $session.notes) { writingOptions = false; submit() }
+                                }
                             }
-                            Button("Edit prompt…") {
-                                writingOptions = false
-                                SettingsNavigator.shared.show(.init(pane:.skills,skill:session.skill),using:openSettings)
-                            }.buttonStyle(.link)
                         }.padding().frame(width: 390)
                     }.disabled(session.running)
-            }
-            if parallel {
-                iconButton(systemName: "arrow.clockwise", help: "Re-run expanded comparisons") { runExpandedOrAll() }
             }
             HStack(spacing: 4) {
                 iconButton(systemName: "square.and.pencil", help: "New task") {
@@ -671,11 +719,12 @@ struct InputView: View {
     // MARK: - Input block
 
     private var inputBlock: some View {
-        let expandable = !parallel && !hasResult && !showPalette && !completing && session.retry == nil && suggestions.isEmpty
+        let expandable = viewModel.lanes.isEmpty && !hasResult && !showPalette && !completing && session.retry == nil && suggestions.isEmpty
         return ZStack(alignment: .topLeading) {
             RicherTextEditor(
                 text: $viewModel.inputText,
                 fontSize: CGFloat(size),
+                placeholder: placeholder,
                 onSubmit: submit,
                 onPaste: { board in
                     let items = Material.pasteboard(board)
@@ -686,6 +735,8 @@ struct InputView: View {
                     if completing { composer.dismiss() }
                     else if showPalette {
                         showPalette = false
+                    } else if viewModel.parallelBusy {
+                        viewModel.cancelAll()
                     } else if session.running {
                         session.stop()
                     } else {
@@ -717,9 +768,6 @@ struct InputView: View {
                 }
             )
             .frame(minHeight: editorHeight, maxHeight: expandable ? .infinity : editorHeight)
-            PlaceholderOverlay(
-                text: placeholder,
-                isVisible: viewModel.inputText.isEmpty, fontSize: CGFloat(size))
         }.layoutPriority(1)
     }
 
@@ -750,12 +798,15 @@ struct InputView: View {
                     .lineLimit(1)
                     .help(activeMicName)
             }
-            if session.running {
+            if viewModel.parallelBusy {
+                Button("Stop") { viewModel.cancelAll() }
+            } else if session.running {
                 Button("Stop") { session.stop() }
             } else {
                 Button(action: submit) {
                     HStack {
                         Text(viewModel.isRecording ? "Finish" : "Run")
+                        if parallel && !viewModel.isRecording { Text(verbatim: "×\(viewModel.runCount)").monospacedDigit() }
                         Image(systemName: "return")
                     }.font(.body.weight(.medium)).padding(.horizontal, 14).frame(height: 31)
                         .foregroundStyle(.white).background(Color.accentColor, in: Capsule())
@@ -830,59 +881,24 @@ struct InputView: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    // MARK: - Comparisons
-
-    private var comparisonList: some View {
-        Group {
-            if viewModel.comparisonItems.isEmpty {
-                emptyComparison
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(viewModel.comparisonItems) { card in
-                            if let cardVM = viewModel.comparisons[card.id] {
-                                ComparisonRow(
-                                    viewModel: cardVM,
-                                    onTap: {
-                                        if cardVM.isExpanded {
-                                            cardVM.collapse()
-                                        } else if cardVM.isStreaming || !cardVM.result.isEmpty {
-                                            cardVM.isExpanded = true
-                                        } else {
-                                            runComparisons([cardVM])
-                                        }
-                                    },
-                                    onRerun: { runComparisons([cardVM]) }
-                                )
-                            }
-                        }
-                    }
+    private var parallelResults: some View {
+        ScrollView {
+            LazyVStack(spacing: 10) {
+                if let question = viewModel.lanes.first(where: { $0.request != nil })?.request?.input, !question.isEmpty {
+                    Text(verbatim: question).font(.system(size: CGFloat(size))).textSelection(.enabled)
+                        .padding(10).background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 10))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                .frame(maxHeight: 360)
+                ForEach(viewModel.lanes) { lane in
+                    LaneRow(lane: lane, stop: { viewModel.stop(lane, context: modelContext) },
+                            rerun: {
+                                if let plan = lane.request { review(RunBatch(entries: [(lane, plan)])) }
+                            }, follow: {
+                                viewModel.continueWith(lane)
+                            }, busy: viewModel.parallelBusy)
+                }
             }
-        }
-    }
-
-    private var emptyComparison: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "rectangle.stack")
-                .font(.system(size: 22))
-                .foregroundStyle(.secondary)
-            if viewModel.providerStore.providers.isEmpty {
-                Text("Add a provider in the Providers tab first.")
-                    .font(.caption)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-            } else {
-                Button("Configure comparison…") { SettingsNavigator.shared.show(.init(pane:.skills,compare:true),using:openSettings) }
-                    .font(.caption)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity)
-        .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))
+        }.frame(maxHeight: .infinity)
     }
 
     // MARK: - Helpers
@@ -900,47 +916,20 @@ struct InputView: View {
         .accessibilityLabel(help).help(help)
     }
 
-    private var cards: [ComparisonModel] {
-        viewModel.comparisonItems.compactMap { viewModel.comparisons[$0.id] }
-    }
-
-    private func runExpandedOrAll() {
-        let expanded = cards.filter(\.isExpanded)
-        runComparisons(expanded.isEmpty ? cards : expanded)
-    }
-
-    private func runComparison() { runComparisons(cards) }
-
-    private func runComparisons(_ cards: [ComparisonModel]) {
-        guard pendingDrops == 0 else { return }
+    private func runParallel() {
         session.error = nil
-        if session.expandDocumentIfNeeded(viewModel,proceed:{ runComparisons(cards) }) { return }
-        var entries: [(ComparisonModel, TaskPlan)] = []
-        for card in cards {
-            do {
-                let plan = try card.session.makePlan(viewModel)
-                entries.append((card, plan))
-            } catch {
-                card.session.error = error.localizedDescription
-                card.isExpanded = true
-            }
-        }
-        guard !entries.isEmpty else { return }
-        let group = ComparisonBatch(entries: entries)
-        if entries.contains(where: { $0.0.session.requiresReview($0.1) }) {
-            batch = group
-        } else {
-            execute(group)
-        }
+        if session.expandDocumentIfNeeded(viewModel, proceed: { runParallel() }) { return }
+        if let group = viewModel.prepareLanes() { review(group) }
     }
 
-    private func execute(_ group: ComparisonBatch) {
-        for (card, plan) in group.entries where viewModel.comparisons[card.card.id] === card {
-            card.isExpanded = true
-            card.cancel()
-            if plan.skill.id == "translate" { card.resolvedTargetLanguage = plan.target }
-            card.session.run(plan, store: viewModel.providerStore, context: modelContext)
-        }
+    private func review(_ group: RunBatch) {
+        if group.entries.contains(where: { $0.0.session.requiresReview($0.1) }) {
+            batch = group
+        } else { execute(group) }
+    }
+
+    private func execute(_ group: RunBatch) {
+        viewModel.execute(group, context: modelContext)
     }
 }
 

@@ -36,11 +36,9 @@ final class Coordinator {
     private var retentionObserver: NSObjectProtocol?
     let providerStore: ProviderStore
 
-    init(providerStore: ProviderStore? = nil, comparisonStore: ComparisonStore? = nil) {
-        self.comparisonStore = comparisonStore ?? ComparisonStore()
+    init(providerStore: ProviderStore? = nil) {
         self.providerStore = providerStore ?? ProviderStore()
     }
-    let comparisonStore: ComparisonStore
     var modelContainer: ModelContainer?
 
     private func scheduleCleanup() {
@@ -63,24 +61,13 @@ final class Coordinator {
                 Task { @MainActor in self?.scheduleCleanup() }
             }
         }
-        comparisonStore.onChange = { [weak self] in self?.bindShortcuts() }
         skills.onChange = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
     }
 
     private func registerShortcuts() {
-        for var card in comparisonStore.items
-        where card.enabled && !card.automatic && !skills.list.contains(where: { $0.id == card.action.skillID }) {
-            card.enabled = false
-            comparisonStore.update(card)
-        }
-        bindShortcuts()
-    }
-
-    private func bindShortcuts() {
-        let choices = comparisonStore.available(skills.list).map { $0.choice(skills.list) }
         hotkeys.register(
-            skills: skills.list + choices, invoke: { [weak self] in self?.invoke($0) },
+            skills: skills.list, invoke: { [weak self] in self?.invoke($0) },
             screenshot: { [weak self] in self?.handleScreenshotOCR() },
             captions: { [weak self] in self?.openCaptionBar() },
             input: { [weak self] in self?.invoke(.free) })
@@ -143,7 +130,7 @@ final class Coordinator {
             guard let vm = inputController.viewModel else { return }
             if captured.count == 1, case .selection(let text) = captured[0].source, skill.id != "free" {
                 vm.inputText = text
-                if skill.direct, let modelContainer { vm.session.prepare(vm, context: modelContainer.mainContext) }
+                if skill.direct, let modelContainer { vm.session.prepare(vm, context: modelContainer.mainContext, clearDraft: true) }
             } else {
                 vm.session.materials.add(captured)
             }
@@ -155,7 +142,7 @@ final class Coordinator {
     private func slot(_ vm: InputViewModel) -> TaskSlot {
         let session = vm.session
         if !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
-            || session.privateTools || !session.materials.items.isEmpty || vm.isRecording || session.skill.id == Skill.parallel.id
+            || session.privateTools || !session.materials.items.isEmpty || vm.isRecording || vm.parallel
             || (session.output.isEmpty && !session.notes.isEmpty) { return .draft(vm) }
         if !session.chat.turns.isEmpty { return .saved(session.chat.id) }
         return session.output.isEmpty ? .blank : .draft(vm)
@@ -361,7 +348,7 @@ final class Coordinator {
             guard let vm = inputController.viewModel else { return }
             vm.session.options = refineOptions
             vm.session.notes = replyContext
-            if !text.isEmpty { vm.session.prepare(vm, context: modelContainer.mainContext) }
+            if !text.isEmpty { vm.session.prepare(vm, context: modelContainer.mainContext, clearDraft: true) }
             return
         }
         let input = makeInput()
@@ -383,7 +370,7 @@ final class Coordinator {
 
     private func makeInput() -> InputViewModel {
         InputViewModel(
-            providerStore: providerStore, comparisonStore: comparisonStore,
+            providerStore: providerStore,
             library: skills)
     }
 

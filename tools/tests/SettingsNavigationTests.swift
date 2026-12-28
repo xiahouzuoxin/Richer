@@ -33,7 +33,7 @@ struct Launcher: View {
                 draft.label = "Provider target"
                 var first:NSWindow?
                 for (index,request) in [SettingsNavigator.Request(pane:.skills,skill:test),
-                                       .init(pane:.skills,compare:true),.init(pane:.providers,provider:draft),
+                                       .init(pane:.providers,provider:draft),
                                        .init(pane:.agents),.init(pane:.skills,skill:test)].enumerated() {
                     nav.show(request,using:open)
                     try await Task.sleep(for:.milliseconds(850))
@@ -47,10 +47,10 @@ struct Launcher: View {
                         ((v as? NSTextField).map { [$0.stringValue] } ?? []) + v.subviews.flatMap(fields)
                     }
                     let values = fields(view)
-                    if index == 0 || index == 4 { precondition(values.contains(test.name)) }
+                    if index == 0 || index == 3 { precondition(values.contains(test.name)) }
                     if index == 1 { precondition(!values.contains(test.name)) }
-                    if index == 2 { precondition(values.contains(draft.label)) }
-                    if index == 4 {
+                    if index == 1 { precondition(values.contains(draft.label)) }
+                    if index == 3 {
                         w.close()
                         try await Task.sleep(for:.milliseconds(350))
                         nav.show(.init(pane:.providers,provider:draft),using:open)
@@ -60,7 +60,7 @@ struct Launcher: View {
                     }
                 }
                 nav.window?.close()
-                print("PASS: same native settings window for five navigation requests")
+                print("PASS: same native settings window for four navigation requests")
                 exit(0)
             }
         }

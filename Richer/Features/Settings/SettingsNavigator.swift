@@ -7,7 +7,6 @@ import SwiftUI
         let id = UUID()
         let pane: SettingsScene.Pane
         var skill: Skill?
-        var compare = false
         var provider: ProviderDraft?
         var addServer = false
         var saved: ((ProviderConfig) -> Void)?

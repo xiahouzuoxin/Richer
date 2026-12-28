@@ -26,14 +26,20 @@ import SwiftUI
         panel.level = .modalPanel
         precondition(textView.windowLevel() == NSWindow.Level.modalPanel.rawValue)
         panel.level = .floating
+        textView.placeholder = "Ask Richer"
+        precondition(textView.showsPlaceholder)
         textView.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0),
                                replacementRange: NSRange(location: NSNotFound, length: 0))
-        precondition(textView.hasMarkedText())
+        precondition(textView.hasMarkedText() && !textView.showsPlaceholder)
         let handledDuringComposition = delegate.textView(textView, doCommandBy: #selector(NSResponder.insertNewline(_:)))
         precondition(!handledDuringComposition && submitted == 0)
         textView.unmarkText()
         let handledAfterComposition = delegate.textView(textView, doCommandBy: #selector(NSResponder.insertNewline(_:)))
         precondition(handledAfterComposition && submitted == 1)
+        precondition(!textView.showsPlaceholder)
+        textView.string = ""
+        precondition(textView.showsPlaceholder)
+        print("PASS: native placeholder hides during marked text and reappears after clearing")
         print("PASS: full-screen overlay configuration, live IME window level, composition and Return handling")
     }
 }

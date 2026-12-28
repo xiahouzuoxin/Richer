@@ -149,5 +149,5 @@ if __name__ == "__main__":
                            env=env, check=True, timeout=90)
         finally:
             server.shutdown()
-    assert sorted(requests) == ["dialog"] * 3 + ["side-a", "side-b", "slow", "success", "unavailable"], requests
-    print("PASS: loopback received exactly eight explicit model requests")
+    assert sorted(requests) == ["dialog"] * 3 + ["side-a", "side-a", "side-b", "side-b", "slow", "success", "unavailable"], requests
+    print("PASS: loopback received exactly ten explicit model requests")

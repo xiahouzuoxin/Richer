@@ -77,12 +77,11 @@ struct TaskRuntime {
             guard let vm, let session else { return false }
             return session.materials.revision == revision &&
                 session.routing == routing && session.skill == original && session.provider(vm.providerStore) == provider &&
-                vm.library.list == library && vm.mcpServers == selected &&
-                vm.inputText.trimmingCharacters(in: .whitespacesAndNewlines) == input
+                vm.library.list == library && vm.mcpServers == selected
         }
         resolve = { [weak session, weak vm] skill in
             guard let session, let vm else { throw Self.changed }
-            return try session.makePlan(vm, resolved: skill)
+            return try session.makePlan(vm, resolved: skill, submitted: input)
         }
     }
 

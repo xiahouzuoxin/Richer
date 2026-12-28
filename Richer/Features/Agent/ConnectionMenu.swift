@@ -6,12 +6,24 @@ struct ConnectionMenu: View {
     var dictionary = false
     var codexSession: TaskSession? = nil
     var canSetCodexDefault = false
+    var selection: InputViewModel? = nil
     var select: (ProviderConfig) -> Void
+
+    private var multiple: Bool { selection?.multipleModels == true }
+    private func checked(_ config: ProviderConfig, _ model: String) -> Bool {
+        if multiple {
+            return selection?.selectedModels.contains { $0.id == config.id && $0.defaultModel == model } == true
+        }
+        return selected?.id == config.id && selected?.defaultModel == model
+    }
     @State private var codexDetails = false
     @Environment(\.openSettings) private var openSettings
     @State private var removing: ProviderConfig?
 
     private var title: String {
+        if let selection, !selection.extraModels.isEmpty {
+            return String(localized: "\(selection.extraModels.count + 1) Models")
+        }
         guard let selected else { return String(localized: "Choose model") }
         return selected.label + (selected.defaultModel.isEmpty ? "" : " · " + selected.defaultModel)
     }
@@ -53,7 +65,12 @@ struct ConnectionMenu: View {
     }
 
     func models(for config: ProviderConfig) -> [String] {
-        let list = config.modelChoices
+        var list = config.modelChoices
+        if multiple, let selection {
+            for item in selection.extraModels where item.id == config.id && !list.contains(item.defaultModel) {
+                list.append(item.defaultModel)
+            }
+        }
         guard let selected, selected.id == config.id, !selected.defaultModel.isEmpty,
               !list.contains(selected.defaultModel) else { return list }
         return [selected.defaultModel] + list
@@ -70,8 +87,9 @@ struct ConnectionMenu: View {
     }
 
     private func row(_ config: ProviderConfig) -> some View {
-        let active = selected?.id == config.id
-        let current = active ? selected?.defaultModel ?? config.defaultModel : config.defaultModel
+        let picked = selection?.selectedModels.filter { $0.id == config.id } ?? []
+        let active = selected?.id == config.id || !picked.isEmpty
+        let current = picked.first?.defaultModel ?? (active ? selected?.defaultModel ?? config.defaultModel : config.defaultModel)
         let options = models(for: config).filter { matches(config) || $0.localizedCaseInsensitiveContains(query) }
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
@@ -108,28 +126,26 @@ struct ConnectionMenu: View {
                     .accessibilityLabel("Edit connection…")
             }
             if !dictionary {
-                Menu {
+                if multiple && !options.isEmpty {
                     ForEach(options, id: \.self) { model in
+                        let on = checked(config, model)
                         Button {
                             var choice = config
                             choice.defaultModel = model
                             choose(choice)
                         } label: {
-                            if model == current { Label(model, systemImage: "checkmark") }
-                            else { Text(verbatim: model) }
-                        }
+                            HStack {
+                                Image(systemName: on ? "checkmark.square.fill" : "square")
+                                    .foregroundStyle(on ? Color.accentColor : .secondary)
+                                Text(verbatim: model).lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain).padding(.leading, 24)
+                            .accessibilityAddTraits(on ? .isSelected : [])
                     }
-                    if options.isEmpty {
-                        Button("Enter model ID…") { modelID = current; customID = config.id }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(verbatim: current.isEmpty ? String(localized: "Choose model") : current)
-                            .lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "chevron.down").font(.caption2)
-                    }.font(.callout).foregroundStyle(.tint)
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden).padding(.leading, 26)
-                    .help("Available models")
+                } else {
+                    modelMenu(config, options: options, current: current)
+                }
                 if customID == config.id {
                     HStack {
                         TextField("Model ID", text: $modelID).textFieldStyle(.roundedBorder)
@@ -143,14 +159,41 @@ struct ConnectionMenu: View {
         }.padding(8).background(Color.accentColor.opacity(active ? 0.1 : 0), in: .rect(cornerRadius: 8))
     }
 
+    private func modelMenu(_ config: ProviderConfig, options: [String], current: String) -> some View {
+        Menu {
+            ForEach(options, id: \.self) { model in
+                Button {
+                    var choice = config
+                    choice.defaultModel = model
+                    choose(choice)
+                } label: {
+                    if checked(config, model) { Label(model, systemImage: "checkmark") }
+                    else { Text(verbatim: model) }
+                }
+            }
+            if options.isEmpty {
+                Button("Enter model ID…") { modelID = current; customID = config.id }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(verbatim: current.isEmpty ? String(localized: "Choose model") : current)
+                    .lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.caption2)
+            }.font(.callout).foregroundStyle(.tint)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).padding(.leading, 26)
+            .help("Available models")
+    }
+
     @State private var installedAgents = [AgentEngine]()
 
     private func agentRow(_ config:ProviderConfig) -> some View {
-        let active = selected?.kind == config.kind
-        let current = active ? selected ?? config : config
+        let picked = selection?.selectedModels.first { $0.kind == config.kind }
+        let active = selected?.kind == config.kind || picked != nil
+        let current = picked ?? (active ? selected ?? config : config)
         return VStack(alignment:.leading) {
             Button {
-                if !active { choose(config) }
+                if multiple { choose(current) }
+                else if !active { choose(config) }
                 else if config.kind == .codex { choosing = false; codexDetails = true }
                 else {
                     modelID = current.defaultModel
@@ -165,7 +208,7 @@ struct ConnectionMenu: View {
                     if active {
                         Text(verbatim:current.defaultModel.isEmpty ? String(localized:"CLI default") : current.defaultModel)
                             .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+                        if !multiple { Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary) }
                     }
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -186,6 +229,17 @@ struct ConnectionMenu: View {
             matches(config) || (!dictionary && models(for: config).contains { $0.localizedCaseInsensitiveContains(query) })
         }
         return VStack(alignment: .leading, spacing: 10) {
+            if let selection, !dictionary {
+                HStack {
+                    Toggle("Select multiple models", isOn: Binding(
+                        get: { selection.multipleModels },
+                        set: { if $0 { selection.multipleModels = true } else { selection.clearModels() } }
+                    )).toggleStyle(.checkbox)
+                    Spacer()
+                    if multiple { Button("Done") { choosing = false }.buttonStyle(.bordered) }
+                }
+                Divider()
+            }
             if needsSearch || !query.isEmpty {
                 TextField("Search models or accounts", text: $query).textFieldStyle(.roundedBorder)
             }
@@ -221,7 +275,7 @@ struct ConnectionMenu: View {
             if visible.isEmpty {
                 if !query.isEmpty && matchingAgents.isEmpty { Text("No matching connections").foregroundStyle(.secondary) }
             } else {
-                if visible.count <= 3 {
+                if !multiple && visible.count <= 3 {
                     VStack(spacing: 4) { ForEach(visible) { config in row(config) } }
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -253,7 +307,7 @@ struct ConnectionMenu: View {
                     Label("Connect Ollama…", systemImage: "desktopcomputer")
                 }
             }
-            if let selected, !dictionary, selected.kind.engine == nil || canSetCodexDefault {
+            if let selected, !multiple, !dictionary, selected.kind.engine == nil || canSetCodexDefault {
                 Divider()
                 Button("Use as default") {
                     if let engine = selected.kind.engine {
@@ -278,7 +332,7 @@ struct ConnectionMenu: View {
     }
 
     private func choose(_ config: ProviderConfig) {
-        choosing = false
+        if !multiple { choosing = false }
         select(config)
     }
 

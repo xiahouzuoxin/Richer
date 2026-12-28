@@ -1,6 +1,12 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Retry image": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "重试加载图片"}}}},
+    "Load image": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "加载图片"}}}},
+    "Image unavailable": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "图片不可用"}}}},
+    "OCR only": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "仅发送识别文字"}}}},
+    "Copy image": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "复制图片"}}}},
+    "View image": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "查看图片"}}}},
     "Caption size · %lld pt" : {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"字幕字号 · %lld 磅"}}}},
     "Live caption preview": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "实时字幕预览"}}}},
     "Reset caption colors": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "重置字幕颜色"}}}},

@@ -14,12 +14,15 @@ struct MaterialsBar: View {
                         Button {
                             preview = item
                         } label: {
-                            Label(
-                                item.name,
-                                systemImage: !item.usable && (item.ready || item.error != nil)
-                                    ? "exclamationmark.triangle" : item.includeImage ? "photo" : "doc.text"
-                            )
-                            .lineLimit(1).truncationMode(.middle).frame(maxWidth: 175)
+                            if let data = item.jpeg, let image = NSImage(data: data) {
+                                Image(nsImage: image).resizable().scaledToFill().frame(width: 36, height: 26)
+                                    .clipShape(.rect(cornerRadius: 4))
+                                Text(verbatim: item.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 145)
+                            } else {
+                                Label(item.name, systemImage: !item.usable && (item.ready || item.error != nil)
+                                    ? "exclamationmark.triangle" : "doc.text")
+                                .lineLimit(1).truncationMode(.middle).frame(maxWidth: 175)
+                            }
                         }.help(item.error ?? "Preview")
                         Button {
                             materials.remove(item.id)
@@ -118,7 +121,7 @@ private struct ChatTranscript: View {
                             ChatExchange(turn: turn, answer: turn.answer)
                         }
                         if let pending = session.chat.pending {
-                            ChatExchange(turn: pending, answer: session.output, streaming: true)
+                            ChatExchange(turn: pending, answer: session.output, streaming: true, liveImages: session.pictures)
                         } else if session.chat.turns.isEmpty {
                             Text(verbatim: session.output).font(.system(size: 16)).lineSpacing(4)
                                 .textSelection(.enabled)
@@ -168,10 +171,17 @@ private struct ChatExchange: View {
     let turn: ChatSession.Turn
     let answer: String
     var streaming = false
+    var liveImages: [Data] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .trailing, spacing: 5) {
+                if let inputs = turn.inputs {
+                    ForEach(inputs.indices, id: \.self) { i in
+                        ConversationPicture(data: inputs[i].data, input: true)
+                        if inputs[i].ocrOnly { Text("OCR only").font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
                 if !turn.attachments.isEmpty {
                     Label(turn.attachments.joined(separator: " · "), systemImage: "paperclip")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -188,7 +198,6 @@ private struct ChatExchange: View {
                 Text(verbatim: turn.model).lineLimit(1)
                 Spacer()
                 if !answer.isEmpty {
-                    if !streaming && turn.pictures == nil { AnswerExport(answer: answer) }
                     Button {
                         SpeechSynthesizer.shared.toggle(answer)
                     } label: {
@@ -200,13 +209,8 @@ private struct ChatExchange: View {
                     } label: { Image(systemName: "doc.on.doc") }.help("Copy result")
                 }
             }.buttonStyle(.borderless).font(.callout).foregroundStyle(.secondary)
-            if let pictures = turn.pictures {
-                ForEach(pictures.indices, id: \.self) { i in OutputPicture(data: pictures[i]) }
-            }
-            if !answer.isEmpty {
-                AnswerView(source: answer, streaming: streaming).lineSpacing(4).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            AnswerContent(answer: answer, images: turn.pictures ?? liveImages,
+                          parts: turn.textParts, streaming: streaming).lineSpacing(4)
         }
     }
 }
@@ -247,11 +251,11 @@ struct TaskResultView: View {
             } else {
                 ChatTranscript(session: session)
             }
-            if !session.output.isEmpty && !session.materials.items.isEmpty {
+            if !session.output.isEmpty && session.materials.items.contains(where: { $0.jpeg == nil }) {
                 ScrollView(.horizontal) {
                     HStack {
                         Text("Sources").foregroundStyle(.secondary)
-                        ForEach(session.materials.items.filter { session.sourceIDs.contains($0.id) }) { item in
+                        ForEach(session.materials.items.filter { session.sourceIDs.contains($0.id) && $0.jpeg == nil }) { item in
                             Button {
                                 preview = item
                             } label: {

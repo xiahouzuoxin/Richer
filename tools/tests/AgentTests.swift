@@ -489,6 +489,44 @@ import SwiftUI
             try await capture("")
             precondition(content.bounds.height > 300)
             try await capture("dark.", dark: true)
+            let card = ImageRenderer(content: HStack(spacing: 14) {
+                Image(systemName: "calendar").font(.system(size: 36)).foregroundStyle(.white)
+                VStack(alignment: .leading) {
+                    Text("Richer").font(.headline).foregroundStyle(.white.opacity(0.8))
+                    Text("Release date: June 12").font(.title2.bold()).foregroundStyle(.white)
+                }
+            }.padding(20).background(Color.indigo))
+            card.scale = 2
+            let cardPNG = NSBitmapImageRep(cgImage: card.cgImage!).representation(using: .png, properties: [:])!
+            let visualVM = InputViewModel(providerStore: store, actionCardStore: ActionCardStore(),
+                library: vm.library, session: TaskSession { _, _ in PictureFixture(png: cardPNG) })
+            let visual = visualVM.session
+            visual.override = preview
+            let icon = try Data(contentsOf: URL(fileURLWithPath: "Richer/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128.png"))
+            let sample = Material(name: "Richer.png", source: .image(icon))
+            visual.materials.add([sample])
+            for _ in 0..<500 where visual.materials.items.first?.ready != true { try await Task.sleep(for: .milliseconds(10)) }
+            if visual.materials.items.first?.includeImage != true { visual.materials.toggleImage(sample.id) }
+            visualVM.inputText = "这个图标配什么英文文案？"
+            visual.prepare(visualVM, context: container.mainContext)
+            for _ in 0..<300 where visual.running { try await Task.sleep(for: .milliseconds(5)) }
+            let firstTurn = visual.chat.turns.first!
+            precondition(firstTurn.inputs?.count == 1 && firstTurn.pictures?.count == 1)
+            precondition(firstTurn.textParts == ["可以配上这句简短的发布提示。", "日期放在末尾即可。"])
+            visualVM.inputText = ""
+            try await snapshot("inline", InputView(viewModel: visualVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 690)
+            visualVM.inputText = "继续"
+            let nextVisual = try visual.makePlan(visualVM)
+            let wire = nextVisual.requests[0].wireMessages(.responses)
+            let body = String(decoding: try JSONSerialization.data(withJSONObject: wire, options: .withoutEscapingSlashes), as: UTF8.self)
+            precondition(body.contains("data:image/jpeg") && body.contains("data:image/png"))
+            visual.prepare(visualVM, context: container.mainContext)
+            for _ in 0..<300 where visual.running { try await Task.sleep(for: .milliseconds(5)) }
+            precondition(visual.chat.turns.count == 2 && visual.chat.turns.last?.inputs == nil)
+            let saved = try JSONEncoder().encode(visual.chat.turns)
+            let loaded = try JSONDecoder().decode([ChatSession.Turn].self, from: saved)
+            precondition(loaded[0].pictures == [cardPNG] && loaded[0].textParts == firstTurn.textParts)
+            print("PASS: turn-specific previews, text/image/text answer, JPEG + PNG follow-up and Codable round trip")
             let chatVM = InputViewModel(providerStore: store, actionCardStore: ActionCardStore(),
                 library: vm.library, session: TaskSession { _, _ in EchoFixture() })
             chatVM.session.override = preview
@@ -568,6 +606,7 @@ import SwiftUI
             try await snapshot(
                 "caption", CaptionView(viewModel: captions, onCopy: {}, onSendToInput: {}, onClose: {}), 660, 148,
                 dark: true)
+            try await snapshot("darksettings", SettingsScene(initial: .appearance).defaultAppStorage(uiDefaults), 930, 640, dark: true)
             try await snapshot("appearance", SettingsScene(initial: .appearance).defaultAppStorage(uiDefaults), 930, 640)
             uiDefaults.set(false, forKey: "richer.caption.follows")
             uiDefaults.set(0x061531, forKey: "richer.caption.background")
@@ -684,13 +723,31 @@ extension AgentTests {
         guard case .plain = await AnswerFormat.detect("First line.\nSecond line.") else { fatalError("Prose") }
         guard case .code = await AnswerFormat.detect("<html>example</html>") else { fatalError("HTML") }
         guard case .rich = await AnswerFormat.detect("**Important**") else { fatalError("Bold") }
-        let result = try await AnswerImage.png(table, automatic: true, size: 16, scheme: .light)
-        precondition(NSImage(data: result) != nil)
-        let uri = "data:image/png;base64," + result.base64EncodedString()
+        let uri = "data:image/png;base64," + png.base64EncodedString()
         precondition(OutputPicture.inline(uri) != nil && OutputPicture.inline("https://example.org/track") == nil)
-        if let path = ProcessInfo.processInfo.environment["RICHER_SNAPSHOT"] {
-            try result.write(to: URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("panel.export.png"))
+        let links = LinkedAnswer.split("A![test](https://example.org/image.png)B")
+        precondition(links.count == 2 && links[0].url?.host == "example.org" && links[1].text == "B")
+        let mixedParts: [[String: Any]] = [["text": "first"], ["image_url": ["url": uri]], ["text": "last"]]
+        let chunk = try JSONSerialization.data(withJSONObject: ["choices": [["delta": ["content": mixedParts]]]])
+        let events = OpenAICompatibleProvider.parts(chunk)
+        precondition(events.count == 3 && events[0].text == "first" && events[1].image != nil && events[2].text == "last")
+        print("PASS: OpenAI-compatible content array and opt-in HTTPS image placeholders")
+        let mixed = "before![test](" + uri + ")middle" + VisualAnswer.marker + "end"
+        let visual = await VisualAnswer.parse(mixed, events: [png])
+        precondition(visual.parts == ["before", "middle", "end"] && visual.images.count == 2)
+        precondition(!visual.text.contains("base64") && !VisualAnswer.preview(mixed).contains("base64"))
+        print("PASS: mixed inline Markdown and stream images keep order, no base64 in text or remote loads")
+    }
+}
+
+private struct PictureFixture: LLMClient {
+    let png: Data
+    func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
+        AsyncThrowingStream { stream in
+            stream.yield(.init(text: "可以配上这句简短的发布提示。"))
+            stream.yield(.init(text: "", image: png))
+            stream.yield(.init(text: "日期放在末尾即可。"))
+            stream.finish()
         }
-        print("PASS: plain/Markdown/JSON/table/HTML detection, PNG export, raster response, no remote loads")
     }
 }

@@ -16,18 +16,7 @@ struct OpenAICompatibleProvider: LLMClient {
                         guard case .data(let payload) = line else { continue }
                         if payload == "[DONE]" { break }
                         guard let data = payload.data(using: .utf8) else { continue }
-                        if let chunk = try? JSONDecoder().decode(ChatStreamChunk.self, from: data),
-                           let delta = chunk.choices.first?.delta {
-                            if let text = delta.content, !text.isEmpty { continuation.yield(TextDelta(text: text)) }
-                            for part in delta.images ?? [] {
-                                guard let url = part.image_url?.url else { continue }
-                                if let image = OutputPicture.inline(url) {
-                                    continuation.yield(TextDelta(text: "", image: image))
-                                } else if url.hasPrefix("https://") {
-                                    continuation.yield(TextDelta(text: "\n" + url))
-                                }
-                            }
-                        }
+                        for part in Self.parts(data) { continuation.yield(part) }
                     }
                     continuation.finish()
                 } catch {
@@ -57,19 +46,26 @@ struct OpenAICompatibleProvider: LLMClient {
         urlReq.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
         return urlReq
     }
-}
 
-private struct ChatStreamChunk: Decodable {
-    let choices: [Choice]
-    struct Choice: Decodable {
-        let delta: Delta
-        struct Delta: Decodable {
-            let content: String?
-            let images: [Picture]?
-            struct Picture: Decodable {
-                let image_url: Link?
-                struct Link: Decodable { let url: String? }
+    static func parts(_ data: Data) -> [TextDelta] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = root["choices"] as? [[String: Any]],
+              let delta = (choices.first?["delta"] ?? choices.first?["message"]) as? [String: Any] else { return [] }
+        var parts: [TextDelta] = []
+        if let text = delta["content"] as? String, !text.isEmpty { parts.append(.init(text: text)) }
+        let content = delta["content"] as? [[String: Any]] ?? []
+        let images = delta["images"] as? [[String: Any]] ?? []
+        for item in content + images {
+            if let text = item["text"] as? String { parts.append(.init(text: text)) }
+            let link = (item["image_url"] as? [String: Any])?["url"] as? String ?? item["image_url"] as? String
+            if let uri = link, let image = OutputPicture.inline(uri) {
+                parts.append(.init(text: "", image: image))
+            } else if let uri = link, uri.hasPrefix("https://") {
+                parts.append(.init(text: "\n![](\(uri))\n"))
+            } else if let raw = item["b64_json"] as? String, let image = OutputPicture.decode(raw) {
+                parts.append(.init(text: "", image: image))
             }
         }
+        return parts
     }
 }

@@ -1,0 +1,232 @@
+import SwiftUI
+import ImageIO
+
+/// Keep image bytes out of text sent to history search, speech and model prompts.
+/// N pictures are interleaved with N+1 text fragments, including empty fragments.
+struct VisualAnswer {
+    static let marker = "\u{FFFC}"
+    var text: String
+    var images: [Data]
+    var parts: [String]?
+
+    static func preview(_ value: String) -> String {
+        if let start = value.range(of: "data:image/") {
+            return String(value[..<start.lowerBound]).replacingOccurrences(of: marker, with: "")
+        }
+        return value.replacingOccurrences(of: marker, with: "")
+    }
+
+    static func parse(_ value: String, events: [Data]) async -> VisualAnswer {
+        guard !events.isEmpty || value.contains("data:image/") else {
+            return .init(text: value, images: [], parts: nil)
+        }
+        var pictures = [Data]()
+        var fragments = [""]
+        var event = 0
+        var rest = value[...]
+        // Handle both bare data URLs and Markdown images, including mixed streams.
+        let pattern = #"!\[[^\]\n]*\]\(data:image/[^;,\s]+;base64,[A-Za-z0-9+/=]+\)|data:image/[^;,\s]+;base64,[A-Za-z0-9+/=]+|\x{FFFC}"#
+        while let range = rest.range(of: pattern, options: .regularExpression) {
+            fragments[fragments.count - 1] += rest[..<range.lowerBound]
+            let match = String(rest[range])
+            rest = rest[range.upperBound...]
+            var data: Data?
+            if match == marker {
+                if event < events.count { data = events[event] }
+                event += 1
+            } else if pictures.count < 4, let start = match.range(of: "data:image/") {
+                let url = String(match[start.lowerBound...])
+                data = OutputPicture.inline(url.hasSuffix(")") ? String(url.dropLast()) : url)
+            }
+            if let data, pictures.count < 4 {
+                pictures.append(data)
+                fragments.append("")
+            } else {
+                fragments[fragments.count - 1] += String(localized: "Image unavailable")
+            }
+        }
+        fragments[fragments.count - 1] += rest
+        let text = fragments.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return .init(text: text, images: pictures, parts: pictures.isEmpty ? nil : fragments)
+    }
+}
+
+/// Decode a small display bitmap for the transcript. Open the full image only on demand.
+struct ConversationPicture: View {
+    let data: Data
+    var input = false
+    @State private var expanded = false
+    @State private var preview: CGImage?
+
+    var body: some View {
+        Button { expanded = true } label: {
+            if let preview {
+                Image(decorative: preview, scale: 2).resizable().scaledToFit()
+                    .frame(maxWidth: input ? 220 : 480, maxHeight: input ? 120 : 250)
+                    .clipShape(.rect(cornerRadius: 10))
+            } else {
+                Image(systemName: "photo").frame(width: 90, height: 60)
+            }
+        }
+        .buttonStyle(.plain).help("View image").accessibilityLabel("View image")
+        .task(id: data) {
+            let result = await Self.thumbnail(data, size: input ? 440 : 960)
+            if !Task.isCancelled { preview = result }
+        }
+        .contextMenu {
+            Button("View image") { expanded = true }
+            PictureActions(data: data)
+        }
+        .sheet(isPresented: $expanded) {
+            VStack {
+                if let image = NSImage(data: data) {
+                    Image(nsImage: image).resizable().scaledToFit()
+                }
+                HStack {
+                    PictureActions(data: data)
+                    Spacer()
+                    Button("Done") { expanded = false }.keyboardShortcut(.defaultAction)
+                }
+            }.padding().frame(width: 660, height: 460).richerSurface()
+        }
+    }
+
+    nonisolated static func thumbnail(_ data: Data, size: Int) async -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: size
+        ] as CFDictionary)
+    }
+}
+
+private struct PictureActions: View {
+    let data: Data
+    var body: some View {
+        Button("Copy image") { send(false) }
+        Button("Save as PNG…") { send(true) }
+    }
+    private func send(_ save: Bool) {
+        guard let rep = NSBitmapImageRep(data: data), let png = rep.representation(using: .png, properties: [:]) else { return }
+        do { try AnswerImage.send(png, save: save) } catch { NSApp.presentError(error) }
+    }
+}
+
+struct AnswerContent: View {
+    let answer: String
+    let images: [Data]
+    let parts: [String]?
+    var streaming = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let parts, parts.count == images.count + 1 {
+                ForEach(parts.indices, id: \.self) { index in
+                    let text = parts[index].trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty { LinkedAnswer(text: text) }
+                    if index < images.count { ConversationPicture(data: images[index]) }
+                }
+            } else {
+                ForEach(images.indices, id: \.self) { index in ConversationPicture(data: images[index]) }
+                if !answer.isEmpty { LinkedAnswer(text: answer, streaming: streaming) }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+    }
+}
+
+/// A model can emit a tracking URL. Show the origin before the user chooses to load it.
+struct LinkedAnswer: View {
+    let text: String
+    var streaming = false
+    @AppStorage("richer.markdown") private var automatic = true
+    struct Part {
+        let text: String
+        let url: URL?
+    }
+
+    static func split(_ text: String) -> [Part] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("https://"), !trimmed.contains(where: \.isWhitespace),
+           let url = URL(string: trimmed), ["png","jpg","jpeg","webp"].contains(url.pathExtension.lowercased()) {
+            return [Part(text: "", url: url)]
+        }
+        guard text.contains("!["), text.contains("https://"), !text.contains("```") else {
+            return [Part(text: text, url: nil)]
+        }
+        var remaining = text[...]
+        var result = [Part]()
+        while result.count < 8, let range = remaining.range(of: #"!\[[^\]\n]*\]\(https://[^\s)]+\)"#, options: .regularExpression),
+              let start = remaining[range].range(of: "https://"),
+              let url = URL(string: String(remaining[start.lowerBound..<range.upperBound].dropLast())) {
+            result.append(Part(text: String(remaining[..<range.lowerBound]), url: url))
+            remaining = remaining[range.upperBound...]
+        }
+        if !remaining.isEmpty { result.append(Part(text: String(remaining), url: nil)) }
+        return result
+    }
+
+    var body: some View {
+        if streaming || !automatic {
+            AnswerView(source: text, streaming: streaming)
+        } else {
+            let parts = Self.split(text)
+            ForEach(parts.indices, id: \.self) { i in
+                if !parts[i].text.isEmpty { AnswerView(source: parts[i].text) }
+                if let url = parts[i].url { RemotePicture(url: url).id(url) }
+            }
+        }
+    }
+}
+
+private struct RemotePicture: View {
+    let url: URL
+    @State private var image: Data?
+    @State private var loading = false
+    @State private var failed = false
+    var body: some View {
+        if let image {
+            ConversationPicture(data: image)
+        } else {
+            Button { loading = true } label: {
+                Label(failed ? "Retry image" : "Load image", systemImage: "photo")
+                Text(verbatim: url.host ?? "").lineLimit(1).foregroundStyle(.secondary)
+                if loading { ProgressView().controlSize(.small) }
+            }
+            .disabled(loading).help(url.absoluteString)
+            .task(id: loading) {
+                guard loading else { return }
+                defer { loading = false }
+                do { image = try await ImageDownload.fetch(url) }
+                catch { failed = true }
+            }
+        }
+    }
+}
+
+private final class ImageDownload: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    static func fetch(_ url: URL) async throws -> Data {
+        guard url.scheme == "https", url.host != nil, url.user == nil, url.password == nil else { throw URLError(.badURL) }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForResource = 20
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let (bytes, response) = try await session.bytes(from: url, delegate: ImageDownload())
+        guard (response as? HTTPURLResponse)?.statusCode == 200, response.expectedContentLength <= 12_000_000,
+              response.mimeType?.hasPrefix("image/") == true else { throw URLError(.badServerResponse) }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < 12_000_000 else { throw URLError(.dataLengthExceedsMaximum) }
+            data.append(byte)
+        }
+        guard let image = OutputPicture.raster(data) else { throw URLError(.cannotDecodeContentData) }
+        return image
+    }
+}

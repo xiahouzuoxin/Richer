@@ -36,13 +36,15 @@ struct SettingsScene: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        HStack(spacing: 0) {
             List(Pane.allCases, selection: $pane) { item in
                 Label(item.title, systemImage: item.symbol).padding(.vertical, 4).tag(item)
+                    .listRowSeparator(.hidden)
             }
-            .richerSurface()
-            .navigationSplitViewColumnWidth(min: 148, ideal: 173, max: 210)
-        } detail: {
+            .listStyle(.inset)
+            .frame(width: 173)
+            .padding(.vertical, 8)
+            Divider()
             Group {
                 switch pane ?? .general {
                 case .general: GeneralSettingsView()
@@ -54,8 +56,8 @@ struct SettingsScene: View {
                 case .privacy: PrivacySettingsView()
                 case .history: HistoryView()
                 }
-            }.richerSurface().navigationTitle((pane ?? .general).title)
+            }.navigationTitle((pane ?? .general).title)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }.navigationSplitViewStyle(.balanced).frame(minWidth: 830, idealWidth: 960, minHeight: 460, idealHeight: 660)
+        }.richerSurface().frame(minWidth: 830, idealWidth: 960, minHeight: 460, idealHeight: 660)
     }
 }

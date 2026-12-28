@@ -98,26 +98,6 @@ private struct AnswerBody: View {
 }
 
 @MainActor enum AnswerImage {
-    static func png(_ text: String, automatic: Bool, size: Int, scheme: ColorScheme) async throws -> Data {
-        let format: AnswerFormat = automatic ? await AnswerFormat.detect(text) : .plain
-        let content = AnswerBody(source: text, format: format)
-            .font(.system(size: CGFloat(size))).lineSpacing(4).foregroundStyle(.primary)
-            .frame(minWidth: 180, maxWidth: 624, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-            .padding(28).background(scheme == .dark ? Color(white: 0.12) : .white)
-            .environment(\.colorScheme, scheme)
-        let renderer = ImageRenderer(content: content)
-        renderer.proposedSize = ProposedViewSize(width: min(624, max(180, CGFloat(text.count) * CGFloat(size))), height: nil)
-        // Check the proposed size before allocating a full-resolution canvas.
-        var height: CGFloat = 0
-        renderer.render { size, _ in height = size.height }
-        guard height > 0, height <= 10000 else { throw TaskIssue(String(localized: "Answer too long for one image.")) }
-        renderer.scale = height > 3200 ? 1 : 2
-        guard let image = renderer.cgImage,
-              let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-        else { throw TaskIssue(String(localized: "Could not create image.")) }
-        return data
-    }
-
     static func send(_ png: Data, save: Bool) throws {
         if save {
             let panel = NSSavePanel()
@@ -132,37 +112,7 @@ private struct AnswerBody: View {
     }
 }
 
-struct AnswerExport: View {
-    let answer: String
-    @AppStorage("richer.markdown") private var automatic = true
-    @AppStorage("richer.answerSize") private var size = 16
-    @Environment(\.colorScheme) private var scheme
-    @State private var working = false
-
-    var body: some View {
-        Menu {
-            Button("Copy as image") { export(false) }
-            Button("Save as PNG…") { export(true) }
-        } label: { Image(systemName: "photo") }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(working)
-        .help("Export answer as image")
-    }
-
-    private func export(_ save: Bool) {
-        working = true
-        Task {
-            defer { working = false }
-            do {
-                let data = try await AnswerImage.png(answer, automatic: automatic, size: size, scheme: scheme)
-                try AnswerImage.send(data, save: save)
-            } catch { NSApp.presentError(error) }
-        }
-    }
-}
-
-struct OutputPicture: View {
-    let data: Data
-
+enum OutputPicture {
     // No remote image loads. Accept only a bounded local raster.
     nonisolated static func inline(_ value: String) -> Data? {
         guard value.hasPrefix("data:image/"), let comma = value.prefix(50).firstIndex(of: ","),
@@ -170,27 +120,16 @@ struct OutputPicture: View {
         return decode(String(value[value.index(after: comma)...]))
     }
     nonisolated static func decode(_ value: String) -> Data? {
-        guard value.utf8.count <= 16_000_000, let bytes = Data(base64Encoded: value),
-              let src = CGImageSourceCreateWithData(bytes as CFData, nil),
+        guard value.utf8.count <= 16_000_000, let bytes = Data(base64Encoded: value) else { return nil }
+        return raster(bytes)
+    }
+    nonisolated static func raster(_ bytes: Data) -> Data? {
+        guard let src = CGImageSourceCreateWithData(bytes as CFData, nil),
               let type = CGImageSourceGetType(src) as String?, ["public.png", "public.jpeg", "org.webmproject.webp"].contains(type),
               let bitmap = CGImageSourceCreateThumbnailAtIndex(src, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 3072
               ] as CFDictionary) else { return nil }
         return NSBitmapImageRep(cgImage: bitmap).representation(using: .png, properties: [:])
-    }
-
-    var body: some View {
-        if let image = NSImage(data: data) {
-            VStack(alignment: .leading) {
-                Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 280)
-                HStack {
-                    Button("Copy as image") { try? AnswerImage.send(data, save: false) }
-                    Button("Save as PNG…") {
-                        do { try AnswerImage.send(data, save: true) } catch { NSApp.presentError(error) }
-                    }
-                }.buttonStyle(.borderless)
-            }
-        }
     }
 }

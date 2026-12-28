@@ -91,10 +91,8 @@ struct CardRow: View {
                     .foregroundStyle(.secondary)
             }
             ScrollView {
-                ForEach(viewModel.session.pictures.indices, id: \.self) { index in
-                    OutputPicture(data: viewModel.session.pictures[index])
-                }
-                AnswerView(source: viewModel.result.streamingText.isEmpty ? "…" : viewModel.result.streamingText, streaming: viewModel.isStreaming)
+                AnswerContent(answer: viewModel.result.streamingText, images: viewModel.session.pictures,
+                              parts: viewModel.session.textParts, streaming: viewModel.isStreaming)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
                     .font(.system(size: 13))
@@ -104,7 +102,6 @@ struct CardRow: View {
 
             HStack(spacing: 12) {
                 Spacer()
-                if !viewModel.isStreaming { AnswerExport(answer: viewModel.result.asText) }
                 speakerButton(for: viewModel.result.asText)
                     .disabled(viewModel.result.isEmpty)
                 iconButton(systemName: "arrow.clockwise", help: "Re-run", action: onRerun)

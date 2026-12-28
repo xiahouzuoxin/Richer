@@ -64,11 +64,12 @@ extension LLMRequest {
             }
             var parts: [[String: Any]] = [["type": format == .responses ? "input_text" : "text", "text": message.content]]
             for data in encoded {
-                let url = "data:image/jpeg;base64," + data
+                let mime = data.hasPrefix("iVBORw0KGgo") ? "image/png" : "image/jpeg"
+                let url = "data:\(mime);base64," + data
                 switch format {
                 case .responses: parts.append(["type": "input_image", "image_url": url])
                 case .chat: parts.append(["type": "image_url", "image_url": ["url": url]])
-                case .claude: parts.append(["type": "image", "source": ["type":"base64", "media_type":"image/jpeg", "data": data]])
+                case .claude: parts.append(["type": "image", "source": ["type":"base64", "media_type":mime, "data": data]])
                 case .ollama: break
                 }
             }

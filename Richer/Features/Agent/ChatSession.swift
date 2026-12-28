@@ -22,6 +22,13 @@ struct ChatSession {
         let notes: String
         var answer = ""
         var pictures: [Data]?
+        var textParts: [String]?
+        var inputs: [InputPicture]?
+    }
+
+    struct InputPicture: Codable {
+        let data: Data
+        let ocrOnly: Bool
     }
 
     private(set) var turns: [Turn] = []
@@ -41,14 +48,16 @@ struct ChatSession {
         }
     }
 
-    mutating func begin(_ plan: TaskPlan, attachments: [String]) {
+    mutating func begin(_ plan: TaskPlan, attachments: [String], inputs: [InputPicture] = []) {
         pending = Turn(id: plan.id, question: plan.input, attachments: attachments,
                        skill: plan.skill.displayName, skillID: plan.skill.id, model: plan.provider.defaultModel,
-                       target: plan.target, notes: plan.skill.id == "reply" ? plan.notes : "")
+                       target: plan.target, notes: plan.skill.id == "reply" ? plan.notes : "",
+                       inputs: inputs.isEmpty ? nil : inputs)
     }
 
-    mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = []) {
+    mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil) {
         guard var turn = pending, turn.id == plan.id else { return }
+        turn.textParts = textParts
         turn.answer = answer
         turn.pictures = pictures.isEmpty ? nil : pictures
         turns.append(turn)

@@ -168,6 +168,8 @@ struct LinkedAnswer: View {
     var body: some View {
         if streaming || !automatic {
             AnswerView(source: text, streaming: streaming)
+        } else if text.contains("<svg") {
+            VectorAnswer(source: text)
         } else {
             let parts = Self.split(text)
             ForEach(parts.indices, id: \.self) { i in
@@ -228,5 +230,39 @@ private final class ImageDownload: NSObject, URLSessionTaskDelegate {
         }
         guard let image = OutputPicture.raster(data) else { throw URLError(.cannotDecodeContentData) }
         return image
+    }
+}
+
+struct VectorAnswer: View {
+    let source: String
+    var history = false
+    @State private var bitmap: CGImage?
+    @State private var picture: Data?
+    var body: some View {
+        Group {
+            if let bitmap, history {
+                Image(decorative: bitmap, scale: 2).resizable().scaledToFit()
+                    .frame(maxWidth: 180, maxHeight: 84, alignment: .leading)
+                    .background(.white, in: .rect(cornerRadius: 6))
+            } else if let picture, let item = VectorPreview.extract(source) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !item.before.isEmpty { AnswerView(source: item.before) }
+                    ConversationPicture(data: picture).background(.white, in: .rect(cornerRadius: 10))
+                    if !item.after.isEmpty { AnswerView(source: item.after) }
+                }
+            } else if history {
+                Text(verbatim: source).font(.system(size: 15)).lineSpacing(2).lineLimit(3)
+            } else {
+                AnswerView(source: source)
+            }
+        }.task(id: source) {
+            bitmap = nil
+            picture = nil
+            guard let item = VectorPreview.extract(source),
+                  let image = await VectorPreview.render(item.svg, size: history ? 360 : 2048),
+                  !Task.isCancelled else { return }
+            if history { bitmap = image }
+            else { picture = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) }
+        }
     }
 }

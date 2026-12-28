@@ -642,7 +642,33 @@ import SwiftUI
                     kind: .refine, originalText: vm.inputText, resultText: session.output,
                     modeOrTargetLang: "polish", providerLabel: "Ollama", modelID: "qwen2.5"))
             try container.mainContext.save()
+            let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="450" height="130" viewBox="0 0 450 130"><rect width="450" height="130" rx="14" fill="indigo"/><circle cx="61" cy="65" r="31" fill="lavender"/><text x="114" y="76" font-size="32" fill="white">Richer</text></svg>"#
+            let fenced = "```svg\n" + svg + "\n```"
+            let previewSVG = await VectorPreview.render(svg, size: 640)
+            let rejectedSVG = await VectorPreview.render("<svg><image href='https://example.org/file'/></svg>", size: 640)
+            precondition(previewSVG != nil && rejectedSVG == nil && VectorPreview.extract(fenced)?.svg == svg)
+            print("PASS: local SVG rendering and external reference rejection")
+            container.mainContext.insert(HistoryEntry(kind: .agent, originalText: "设计一个图标", resultText: fenced,
+                modeOrTargetLang: "free", providerLabel: "Fixture", modelID: "Fixture"))
+            try container.mainContext.save()
             try await snapshot("history", HistoryView())
+            try await snapshot("historySettings", SettingsScene(initial: .history), 900, 548)
+            let chrome = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 548),
+                                  styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+            chrome.isReleasedWhenClosed = false
+            let root = NSHostingView(rootView: SettingsScene(initial: .history).environment(coordinator).modelContainer(container))
+            root.sizingOptions = []
+            chrome.contentView = root
+            try await Task.sleep(for: .milliseconds(250))
+            root.layoutSubtreeIfNeeded()
+            precondition(chrome.titlebarAppearsTransparent && !chrome.isOpaque && chrome.styleMask.contains(.fullSizeContentView))
+            precondition(abs(root.bounds.height - chrome.frame.height) < 1)
+            let chromeBitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds)!
+            root.cacheDisplay(in: root.bounds, to: chromeBitmap)
+            try chromeBitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path)
+                .deletingLastPathComponent().appendingPathComponent("panel.chrome.png"))
+            chrome.close()
+            print("PASS: Settings backdrop covers full titled window including title bar")
             try await snapshot("menu", MenuBarContent(), 268, 460)
             print("PASS: auxiliary native views render without requesting permissions")
         }

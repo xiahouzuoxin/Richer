@@ -58,6 +58,32 @@ struct SettingsScene: View {
                 }
             }.navigationTitle((pane ?? .general).title)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }.richerSurface().frame(minWidth: 830, idealWidth: 960, minHeight: 460, idealHeight: 660)
+        }
+        .frame(minWidth: 830, idealWidth: 960, maxWidth: .infinity, minHeight: 460, idealHeight: 660, maxHeight: .infinity)
+        .richerSurface()
+        .background(SettingsChrome())
     }
+}
+
+/// Extend the shared backdrop under the title bar while keeping controls inside
+/// the native content layout guide. Avoid a separate opaque toolbar band.
+struct SettingsChrome: NSViewRepresentable {
+    @MainActor static func configure(_ window: NSWindow) {
+        guard window.styleMask.contains(.titled) else { return }
+        if !window.styleMask.contains(.fullSizeContentView) { window.styleMask.insert(.fullSizeContentView) }
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+    }
+
+    final class Anchor: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { SettingsChrome.configure(window) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ view: Anchor, context: Context) {}
 }

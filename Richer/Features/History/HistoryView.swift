@@ -123,8 +123,11 @@ private struct HistoryRow: View {
             if entry.kind == .reply, let notes = entry.replyContext, !notes.isEmpty {
                 Text(notes).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            Text(entry.resultText).font(.system(size: 15)).lineSpacing(2)
-                .lineLimit(3)
+            if entry.resultText.contains("<svg") {
+                VectorAnswer(source: entry.resultText, history: true)
+            } else {
+                Text(verbatim: entry.resultText).font(.system(size: 15)).lineSpacing(2).lineLimit(3)
+            }
         }
         .padding(.vertical, 9).padding(.horizontal, 6)
     }
@@ -176,6 +179,7 @@ final class HistoryWindowController: NSObject, NSWindowDelegate {
         let w = NSWindow(contentViewController: hosting)
         w.title = "Richer History"
         w.styleMask = [.titled, .closable, .resizable, .miniaturizable]
+        SettingsChrome.configure(w)
         w.setContentSize(NSSize(width: 700, height: 500))
         w.center()
         w.isReleasedWhenClosed = false

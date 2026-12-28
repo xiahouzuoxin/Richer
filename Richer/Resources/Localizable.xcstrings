@@ -17,6 +17,7 @@
     "Automatic (no attachments)": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "自动（无附件时）"}}}},
     "Always ask": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "每次询问"}}}},
     "Could not verify an aggregate query.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未能确认这是汇总查询，请检查请求。"}}}},
+    "Finalizing results…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在整理结果…"}}}},
     "Checking permissions…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在检查权限…"}}}},
     "Temporary chat": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "临时会话"}}}},
     "Switch to floating window": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "切换到浮窗"}}}},

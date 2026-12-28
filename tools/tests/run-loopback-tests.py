@@ -102,7 +102,7 @@ class Endpoint(BaseHTTPRequestHandler):
                     result = {"structuredContent":{"run_id":"fixture","status":"queued"}}
                 else:
                     assert data["params"]["arguments"] == {"run_id":"fixture"}
-                    result = {"structuredContent":{"run_id":"fixture","status":"running" if remote.count(name)==1 else "complete","answer":"daily data","progress":[{"kind":"command","text":"private trace"}]}}
+                    result = {"structuredContent":{"run_id":"fixture","status":["running","finalizing","complete"][remote.count(name)-1],"answer":"daily data","progress":[{"kind":"command","text":"private trace"}]}}
             self.fixture(200,{"jsonrpc":"2.0","id":data["id"],"result":result})
             return
         if self.path == "/register":
@@ -179,7 +179,7 @@ if __name__ == "__main__":
                            env=env, check=True, timeout=90)
         finally:
             server.shutdown()
-    assert remote == ["ask_data_copilot", "get_run", "get_run", "batch"], remote
-    print("PASS: one submission, two polls, one standard async task")
+    assert remote == ["ask_data_copilot", "get_run", "get_run", "get_run", "batch"], remote
+    print("PASS: one submission, running → finalizing → complete, one standard async task")
     assert sorted(requests) == ["dialog"] * 3 + ["side-a", "side-a", "side-b", "side-b", "slow", "success", "unavailable"], requests
     print("PASS: loopback received exactly ten explicit model requests")

@@ -73,10 +73,16 @@ struct ToolFailure: LocalizedError {
         let server = client.server
         let monitor = client.tools.first { $0.name == "get_run" }
         let submit = tool.name == "ask_data_copilot" && monitor != nil
-        let analysis = submit && reviewer != nil && server.trustReadOnly == nil && !server.local &&
+        let analyticsServer = reviewer != nil && server.trustReadOnly == nil && !server.local &&
             server.endpoint.hasPrefix("https://") && (server.oauth == true || server.hasToken) &&
             server.name.lowercased() == "data-copilot" && session.materials.items.isEmpty &&
             runtime.folders.isEmpty && session.toolRecords.isEmpty && session.skill.id == "free"
+        let analysis = submit && analyticsServer
+        // Recover an existing run only if the user supplied this exact ID.
+        let lookup = analyticsServer && tool.name == "get_run" && arguments.count == 1 &&
+            (arguments["run_id"] as? String).map { id in
+                id.range(of:"^[0-9a-f]{32}$", options:.regularExpression) != nil && session.lastInput.contains(id)
+            } == true
         let direct = analysis && arguments.count == 1 && arguments["message"] is String &&
             Self.directMetric(session.lastInput)
         var payload = arguments
@@ -91,7 +97,7 @@ struct ToolFailure: LocalizedError {
         if tool.name == "get_run", let id = arguments["run_id"] as? String,
            let cached = completedRuns[prefix + id] { return cached }
         let label = server.name + " · " + tool.name
-        var trusted = direct || (runtime.folders.isEmpty && server.trustReadOnly != false &&
+        var trusted = direct || lookup || (runtime.folders.isEmpty && server.trustReadOnly != false &&
             (server.trustReadOnly == true || session.materials.items.isEmpty) &&
             tool.readOnly && (!submit || (server.trustReadOnly == true && monitor?.readOnly == true)))
         if !trusted && analysis {
@@ -143,7 +149,8 @@ struct ToolFailure: LocalizedError {
         }
         session.toolRecords[record].runID = id
         let pollArgs = try MCPClient.json(["run_id": id])
-        var deadline = ContinuousClock.now.advanced(by: .seconds(300))
+        let started = ContinuousClock.now
+        var deadline = started.advanced(by: .seconds(300))
         var delay = 1
         var errors = 0
         var polls = 0
@@ -168,7 +175,7 @@ struct ToolFailure: LocalizedError {
                 return finished(result)
             case "failed", "cancelled", "canceled", "error", "expired":
                 throw ToolFailure("Remote run \(id) ended: \(status). " + String((state["error"] as? String ?? "").prefix(500)))
-            case "queued", "working", "pending", "running", "in_progress", "submitted", "accepted", "":
+            case "queued", "working", "pending", "running", "in_progress", "finalizing", "submitted", "accepted", "":
                 break
             default:
                 throw TaskIssue("Remote run \(id) requires attention (\(status.prefix(60))).")
@@ -178,7 +185,15 @@ struct ToolFailure: LocalizedError {
                 deadline = .now.advanced(by: .seconds(300))
                 errors = 0
             }
-            session.status = status == "queued" ? String(localized:"Queued") : String(localized:"Waiting for") + " " + server.name
+            let phase: String
+            switch status {
+            case "queued": phase = String(localized:"Queued")
+            case "finalizing": phase = String(localized:"Finalizing results…")
+            default: phase = String(localized:"Waiting for") + " " + server.name
+            }
+            // Update only when the existing poll loop wakes, without a UI timer.
+            let seconds = started.duration(to:.now).components.seconds
+            session.status = phase + String(format:" · %lld:%02lld",seconds / 60,seconds % 60)
             let detail = Self.progress(state)
             session.progressDetail = detail.isEmpty ? String(localized:"Status checks: \(polls)") : detail
             let interval = (state["pollInterval"] as? Int) ?? (state["poll_interval_ms"] as? Int) ?? delay * 1000

@@ -849,7 +849,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(abs(split.subviews[0].frame.width - target) < 2, "Restored divider")
             draftVM.switchWindow()
             precondition(coordinator.inputController.panel?.contentView === editorHost && coordinator.inputController.window == nil)
-            precondition(draftVM.inputText == "edited draft" && draftVM.session.chat.id == preserved)
+            precondition(draftVM.session.chat.id == preserved, "Switch changed the session")
+            precondition(draftVM.inputText == "edited draft", "Switch changed the draft")
             print("PASS: same host and draft across floating, standard, search and back")
             let slowSession = TaskSession { _,_ in SlowWindowFixture() }
             let pendingVM = InputViewModel(providerStore:store, library:vm.library,session:slowSession)
@@ -876,6 +877,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(slowSession.output == "First second" && slowSession.chat.turns.count == 1)
             precondition(!pendingVM.inProgress)
             print("PASS: current and background runs listed once, completed task leaves In progress")
+            try await verifyActivity(store,config,container.mainContext,path)
             let queueSession = TaskSession { _,_ in EchoFixture() }
             let queueVM = InputViewModel(providerStore:store,library:vm.library,session:queueSession)
             queueSession.override = config
@@ -1176,6 +1178,12 @@ private final class ScriptedClient: LLMClient, @unchecked Sendable {
                 continuation.finish()
             }
         }
+    }
+}
+
+private struct WaitingFixture: LLMClient {
+    func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
+        AsyncThrowingStream { _ in }
     }
 }
 
@@ -1553,6 +1561,55 @@ extension AgentTests {
             precondition(denied.session.error == "Login needed" && denied.session.chat.turns.isEmpty)
             print("PASS: \(engine.title) native streaming, one-time permission, history restore, switch isolation, cancellation and login errors")
         }
+    }
+
+    @MainActor static func verifyActivity(_ store:ProviderStore, _ config:ProviderConfig, _ context:ModelContext, _ path:String) async throws {
+        let session = TaskSession { _,_ in WaitingFixture() }
+        let vm = InputViewModel(providerStore:store,library:SkillLibrary(),session:session)
+        let answer = "| 日期 | 订单 |\n| --- | ---: |\n| 周一 | 80 |\n| 周二 | 96 |\n\n**关键发现**\n\n周二比周一增长了 20%。"
+        let entry = HistoryEntry(kind:.agent,originalText:"按天汇总订单",resultText:answer,
+                                 modeOrTargetLang:"free",providerLabel:config.label,modelID:config.defaultModel)
+        session.restore(entry,turns:try entry.conversation(),vm:vm)
+        session.override = config
+        vm.standard = true
+        vm.inputText = "按 policy_type 分组呢？"
+        var plan = try session.makePlan(vm)
+        plan.runtime = nil
+        session.run(plan,store:store,context:context)
+        defer { session.stop() }
+        vm.consumeDraft(plan)
+        try await Task.sleep(for:.milliseconds(100))
+        precondition(session.running && session.showsActivity && session.chat.pending?.question == plan.input)
+        session.steps = ["data-copilot · ask_data_copilot","data-copilot · get_run"]
+        session.progressDetail = "Command started"
+        session.status = "Waiting for data-copilot"
+        precondition(session.activityTitle == "Waiting for data-copilot")
+        let host = NSHostingView(rootView:InputView(viewModel:vm,onClose:{},onPinChanged:{_ in},onOpenHistory:{})
+            .modelContainer(context.container))
+        host.sizingOptions = []
+        let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:740,height:680),styleMask:.borderless,backing:.buffered,defer:false)
+        panel.contentView = host
+        defer { panel.contentView = nil }
+        func capture(_ name:String) async throws {
+            try await Task.sleep(for:.milliseconds(180))
+            host.layoutSubtreeIfNeeded()
+            let bitmap = host.bitmapImageRepForCachingDisplay(in:host.bounds)!
+            host.cacheDisplay(in:host.bounds,to:bitmap)
+            let file = URL(fileURLWithPath:path).deletingPathExtension().appendingPathExtension(name + ".png")
+            try bitmap.representation(using:.png,properties:[:])!.write(to:file)
+        }
+        try await capture("turnWait")
+        session.grant = ToolGrant(id:UUID(),title:"Read report",detail:"group: policy_type",destination:"data-copilot")
+        precondition(!session.showsActivity)
+        try await capture("turnGrant")
+        session.grant = nil
+        session.progressDetail = ""
+        session.output = "Partial answer"
+        precondition(!session.showsActivity)
+        session.stop()
+        precondition(!session.showsActivity && session.status == "Stopped")
+        try await capture("turnStop")
+        print("PASS: follow-up owns MCP status, approval replaces spinner, partial answer retained on stop")
     }
 
     @MainActor static func liveInputTest(_ vm:InputViewModel, expected:String, reject:Bool = false) async throws {

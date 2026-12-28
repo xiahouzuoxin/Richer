@@ -31,29 +31,24 @@ struct LaneRow: View {
                     if task.error == nil && task.status != "Stopped" && !task.output.isEmpty {
                         Button(action: follow) { Label("Continue with this answer", systemImage: "arrowshape.turn.up.left") }
                             .disabled(busy).help("Continue with this answer")
-                        Button { SpeechSynthesizer.shared.toggle(task.output) } label: {
-                            Label("Read aloud", systemImage: "speaker.wave.2")
-                        }.help("Read aloud")
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(task.output, forType: .string)
-                        } label: { Label("Copy result", systemImage: "doc.on.doc") }.help("Copy result")
                     }
                     Button(action: rerun) { Label("Re-run", systemImage: "arrow.clockwise") }.help("Re-run")
                 }
             }.buttonStyle(.borderless).labelStyle(.iconOnly)
-            AgentProgress(session: task)
             if let grant = task.grant {
                 ToolGrantView(session: task, grant: grant)
             } else if lane.expanded {
+                AgentProgress(session:task)
                 if let error = task.error {
                     Text(verbatim: error).foregroundStyle(.orange).textSelection(.enabled)
                 } else if !task.output.isEmpty {
                     AnswerContent(answer: task.output, images: task.pictures, parts: task.textParts, streaming: task.running)
                         .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                         .font(.system(size: CGFloat(size)))
-                } else if !task.status.isEmpty {
-                    Text(verbatim: task.status).font(.caption).foregroundStyle(.secondary)
+                    if !task.running { AnswerActions(answer:task.output) }
+                }
+                if !task.running && task.status == "Stopped" {
+                    Label("Stopped",systemImage:"stop.circle").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }.padding(12).background(.primary.opacity(0.045), in: .rect(cornerRadius: 10))

@@ -77,7 +77,7 @@ struct InputView: View {
             if !viewModel.lanes.isEmpty && !showPalette {
                 parallelResults
                 if !viewModel.standard { Divider() }
-            } else if !completing && (hasResult || session.retry != nil) {
+            } else if (viewModel.standard || !completing) && (hasResult || session.retry != nil) {
                 TaskResultView(session: session, store: viewModel.providerStore)
                 if !viewModel.standard { Divider() }
             } else if viewModel.standard {
@@ -419,11 +419,17 @@ struct InputView: View {
     }
 
 
+    private var canSubmit: Bool {
+        if pendingDrops > 0 { return false }
+        if viewModel.isRecording || completing || showPalette { return true }
+        if viewModel.inputText.contains(where: { !$0.isWhitespace }) { return true }
+        guard !session.running, !viewModel.parallelBusy else { return false }
+        return session.usesLatestAnswer || (hasFiles && (session.skill.id != "free" || session.routing.automatic)) ||
+            (parallel && !session.chat.turns.isEmpty)
+    }
+
     private func submit() {
-        guard pendingDrops == 0 else {
-            session.error = "Receiving attachments…"
-            return
-        }
+        guard canSubmit else { return }
         if viewModel.isRecording {
             viewModel.toggleDictation()
             return
@@ -889,7 +895,7 @@ struct InputView: View {
                     if viewModel.parallelBusy { viewModel.cancelAll() } else { session.stop() }
                 }
                 iconButton(systemName:"arrow.up.circle.fill", help:session.agentInput.active == nil ? "Queue follow-up" : "Send to agent",
-                           enabled:pendingDrops == 0 && (viewModel.hasDraft || viewModel.isRecording), action:submit)
+                           enabled:canSubmit, action:submit)
             } else {
                 Button(action: submit) {
                     HStack {
@@ -898,7 +904,7 @@ struct InputView: View {
                         Image(systemName: "return")
                     }.font(.body.weight(.medium)).padding(.horizontal, 14).frame(height: 31)
                         .foregroundStyle(.white).background(Color.accentColor, in: Capsule())
-                }.buttonStyle(.plain).disabled(pendingDrops > 0)
+                }.buttonStyle(.plain).disabled(!canSubmit).opacity(canSubmit ? 1 : 0.48)
             }
         }
     }

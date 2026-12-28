@@ -154,6 +154,7 @@ struct MaterialPreview: View {
 /// reader is there, so scrolling back to a previous response stays possible.
 private struct ChatTranscript: View {
     let session: TaskSession
+    let store: ProviderStore
     @State private var nearEnd = true
     @Namespace private var viewport
     @State private var end = UUID()
@@ -183,9 +184,9 @@ private struct ChatTranscript: View {
             let transcript = ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     ForEach(session.chat.turns) { turn in
-                        ChatExchange(turn: turn, answer: turn.answer)
+                        ChatExchange(turn:turn)
                     }
-                    LiveExchange(session: session)
+                    LiveExchange(session:session,store:store)
                     Color.clear.frame(height: 1).id(end)
                 }
                 .scrollTargetLayout().padding(.horizontal, 2).padding(.vertical, 5)
@@ -228,14 +229,19 @@ private struct ChatTranscript: View {
                 nearEnd = true
                 scroll.scrollTo(end, anchor:.bottom)
             }
-            .overlay(alignment: .bottomTrailing) {
+            .overlay(alignment: .bottom) {
                 if !nearEnd {
                     Button {
                         nearEnd = true
                         scroll.scrollTo(end, anchor:.bottom)
                     } label: {
-                        Image(systemName: "arrow.down").frame(width: 22, height: 22)
-                    }.buttonBorderShape(.circle).help("Jump to latest").padding(8)
+                        if session.grant != nil {
+                            Label("Review request",systemImage:"hand.raised")
+                        } else {
+                            Label("Jump to latest",systemImage:"arrow.down").labelStyle(.iconOnly)
+                                .frame(width:24,height:24)
+                        }
+                    }.buttonBorderShape(.capsule).help("Jump to latest").padding(8)
                 }
             }
         }
@@ -245,13 +251,131 @@ private struct ChatTranscript: View {
 // Keep token-by-token changes out of the completed transcript's ForEach.
 private struct LiveExchange: View {
     let session: TaskSession
+    let store: ProviderStore
+    @Environment(\.modelContext) private var context
+    @State private var preview: Material?
+
     var body: some View {
-        if let pending = session.chat.pending {
-            ChatExchange(turn: pending, answer: session.output, streaming: true, liveImages: session.pictures)
-        } else if session.chat.turns.isEmpty {
-            LinkedAnswer(text: session.output, streaming: session.running).lineSpacing(4)
-                .textSelection(.enabled)
+        VStack(alignment:.leading,spacing:10) {
+            if let turn = session.chat.pending {
+                QuestionBubble(turn:turn)
+            }
+            if session.chat.pending != nil || session.chat.turns.isEmpty {
+                if !session.output.isEmpty || !session.pictures.isEmpty {
+                    AnswerContent(answer:session.output,images:session.pictures,
+                                  parts:session.textParts,streaming:session.running).lineSpacing(4)
+                    if !session.running && !session.output.isEmpty {
+                        AnswerActions(answer:session.output)
+                    }
+                }
+            }
+            if let grant = session.grant {
+                ToolGrantView(session:session, grant:grant)
+            } else if session.running {
+                AgentProgress(session:session)
+            }
+            if let error = session.error {
+                Text(verbatim:error).foregroundStyle(.orange).textSelection(.enabled)
+            } else if session.status == "Stopped" {
+                Label("Stopped",systemImage:"stop.circle").font(.callout).foregroundStyle(.secondary)
+            }
+            if let retry = session.retry, !session.running {
+                Button {
+                    session.run(retry,store:store,context:context)
+                } label: {
+                    Label("Retry",systemImage:"arrow.clockwise")
+                }
+            }
+            if session.needsReattachment && session.materials.items.isEmpty {
+                Label("Reattach files to use their original contents.",systemImage:"paperclip")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !session.running && !session.output.isEmpty, !session.sourceIDs.isEmpty {
+                let sources = session.materials.items.filter { session.sourceIDs.contains($0.id) && $0.jpeg == nil }
+                if !sources.isEmpty {
+                    ScrollView(.horizontal) {
+                        HStack {
+                            Text("Sources").foregroundStyle(.secondary)
+                            ForEach(sources) { item in
+                                Button { preview = item } label: {
+                                    Label(item.name,systemImage:"arrow.up.right")
+                                }.buttonStyle(.link)
+                            }
+                        }
+                    }.fixedSize(horizontal:false,vertical:true)
+                }
+            }
         }
+        .frame(maxWidth:.infinity,alignment:.leading)
+        .sheet(item:$preview) { MaterialPreview(item:$0,materials:session.materials,
+            codex:session.lastProvider?.kind == .codex ? session.codexOptions : nil,agent:session.lastProvider?.kind.engine) }
+    }
+}
+
+private struct QuestionBubble: View {
+    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
+    let turn: ChatSession.Turn
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 5) {
+            if let inputs = turn.inputs {
+                ForEach(inputs.indices, id: \.self) { i in
+                    ConversationPicture(data: inputs[i].data, input: true)
+                    if inputs[i].ocrOnly { Text("OCR only").font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            if !turn.attachments.isEmpty {
+                Label(turn.attachments.joined(separator: " · "), systemImage: "paperclip")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            if !turn.question.isEmpty {
+                Text(verbatim: turn.question).font(.system(size: CGFloat(size))).textSelection(.enabled)
+            }
+        }
+        .padding(.horizontal, 13).padding(.vertical, 9)
+        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+        .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
+        .contextMenu {
+            if !turn.question.isEmpty {
+                Button("Copy input") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(turn.question,forType:.string)
+                }
+            }
+        }
+    }
+}
+
+struct AnswerActions: View {
+    let answer: String
+    var skill: String = ""
+    var model: String = ""
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing:10) {
+            Button {
+                NSPasteboard.general.clearContents()
+                copied = NSPasteboard.general.setString(answer,forType:.string)
+            } label: {
+                Label(copied ? "Copied" : "Copy result",systemImage:copied ? "checkmark" : "doc.on.doc")
+                    .frame(width:24,height:24).contentShape(Rectangle())
+            }
+            .help(copied ? "Copied" : "Copy result")
+            .task(id:copied) {
+                guard copied else { return }
+                do { try await Task.sleep(for:.milliseconds(1400)); copied = false } catch {}
+            }
+            let playing = SpeechSynthesizer.shared.isPlaying(answer)
+            Button { SpeechSynthesizer.shared.toggle(answer) } label: {
+                Label(playing ? "Stop reading" : "Read aloud",systemImage:playing ? "stop.fill" : "speaker.wave.2")
+                    .frame(width:24,height:24).contentShape(Rectangle())
+            }.help(playing ? "Stop reading" : "Read aloud")
+            if !skill.isEmpty || !model.isEmpty {
+                Text(verbatim:[skill, model].filter { !$0.isEmpty }.joined(separator:" · "))
+                    .font(.caption).lineLimit(1).truncationMode(.middle)
+            }
+        }.labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
     }
 }
 
@@ -261,48 +385,11 @@ private struct TranscriptBottom: PreferenceKey {
 }
 
 private struct ChatExchange: View {
-    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     let turn: ChatSession.Turn
-    let answer: String
-    var streaming = false
-    var liveImages: [Data] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            VStack(alignment: .trailing, spacing: 5) {
-                if let inputs = turn.inputs {
-                    ForEach(inputs.indices, id: \.self) { i in
-                        ConversationPicture(data: inputs[i].data, input: true)
-                        if inputs[i].ocrOnly { Text("OCR only").font(.caption).foregroundStyle(.secondary) }
-                    }
-                }
-                if !turn.attachments.isEmpty {
-                    Label(turn.attachments.joined(separator: " · "), systemImage: "paperclip")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
-                if !turn.question.isEmpty {
-                    Text(verbatim: turn.question).font(.system(size: CGFloat(size))).textSelection(.enabled)
-                }
-            }
-            .padding(.horizontal, 13).padding(.vertical, 9)
-            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
-            .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
-            HStack(spacing: 6) {
-                Text(verbatim: turn.skill).fontWeight(.medium)
-                Text(verbatim: turn.model).lineLimit(1)
-                Spacer()
-                if !answer.isEmpty {
-                    Button {
-                        SpeechSynthesizer.shared.toggle(answer)
-                    } label: {
-                        Image(systemName: SpeechSynthesizer.shared.isPlaying(answer) ? "stop.fill" : "speaker.wave.2")
-                    }.help("Read aloud")
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(answer, forType: .string)
-                    } label: { Image(systemName: "doc.on.doc") }.help("Copy result")
-                }
-            }.buttonStyle(.borderless).font(.callout).foregroundStyle(.secondary)
+            QuestionBubble(turn:turn)
             if let records = turn.tools, !records.isEmpty {
                 DisclosureGroup("Tool activity (\(records.count))") {
                     ForEach(records.indices,id:\.self) { index in
@@ -330,15 +417,17 @@ private struct ChatExchange: View {
                     }
                 }.fixedSize().font(.caption)
             }
-            AnswerContent(answer: answer, images: turn.pictures ?? liveImages,
-                          parts: turn.textParts, streaming: streaming).lineSpacing(4)
+            AnswerContent(answer:turn.answer, images:turn.pictures ?? [],
+                          parts:turn.textParts, streaming:false).lineSpacing(4)
+            if !turn.answer.isEmpty {
+                AnswerActions(answer:turn.answer,skill:turn.skill,model:turn.model)
+            }
         }
     }
 }
 
 struct TaskResultView: View {
-    @Environment(\.modelContext) private var modelContext
-    @Bindable var session: TaskSession
+    let session: TaskSession
     let store: ProviderStore
     private var wordbookHandler: (@MainActor () async throws -> Void)? {
         guard let provider = session.lastProvider, let entry = session.entry,
@@ -346,50 +435,20 @@ struct TaskResultView: View {
         else { return nil }
         return { try await DictionaryService(providerStore: store).addToWordbook(word: entry.word, provider: provider) }
     }
-    @State private var preview: Material?
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                if session.running { ProgressView().controlSize(.small) }
-                Text(session.status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                if let retry = session.retry {
-                    Button("Retry step \(retry.step + 1)") { session.run(retry, store: store, context: modelContext) }
-                }
-                if session.entry != nil && !session.output.isEmpty {
-                    Button { SpeechSynthesizer.shared.toggle(session.output) } label: {
-                        Image(systemName: SpeechSynthesizer.shared.isPlaying(session.output) ? "stop.fill" : "speaker.wave.2")
-                    }.help("Read aloud")
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(session.output, forType: .string)
-                    } label: { Image(systemName: "doc.on.doc") }.help("Copy result")
-                }
-            }
-            AgentProgress(session: session)
-            if let grant = session.grant { ToolGrantView(session: session, grant: grant) }
-            if let error = session.error { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
-            if let entry = session.entry {
-                ScrollView { DictionaryEntryView(entry: entry, onAddToWordbook: wordbookHandler) }
-            } else {
-                ChatTranscript(session: session)
-            }
-            if !session.output.isEmpty && session.materials.items.contains(where: { $0.jpeg == nil }) {
-                ScrollView(.horizontal) {
-                    HStack {
-                        Text("Sources").foregroundStyle(.secondary)
-                        ForEach(session.materials.items.filter { session.sourceIDs.contains($0.id) && $0.jpeg == nil }) { item in
-                            Button {
-                                preview = item
-                            } label: {
-                                Label(item.name, systemImage: "arrow.up.right")
-                            }.buttonStyle(.link)
-                        }
+        Group {
+            if let entry = session.entry, !session.running {
+                ScrollView {
+                    VStack(alignment:.leading) {
+                        DictionaryEntryView(entry:entry,onAddToWordbook:wordbookHandler)
+                        if !session.output.isEmpty { AnswerActions(answer:session.output) }
+                        if let error = session.error { Text(verbatim:error).foregroundStyle(.orange) }
                     }
-                }.fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                ChatTranscript(session:session,store:store)
             }
-        }.padding(.top, 6).padding(.horizontal, 4).overlay(alignment: .top) { Divider() }
-            .sheet(item: $preview) { MaterialPreview(item: $0, materials: session.materials, codex:session.lastProvider?.kind == .codex ? session.codexOptions : nil,agent:session.lastProvider?.kind.engine) }
+        }.padding(.horizontal,4)
     }
 }
 
@@ -431,23 +490,40 @@ struct SendReview: View {
     }
 }
 
+/// A single status row belongs to the active reply. Poll details and internal
+/// steps are available on demand without shifting the conversation on every poll.
 struct AgentProgress: View {
     let session: TaskSession
     @State private var expanded = false
+
+    private var indicator: some View {
+        HStack(spacing:8) {
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+            Text(verbatim:session.activityTitle).lineLimit(2)
+                .accessibilityIdentifier("turn.activity")
+        }.font(.callout).foregroundStyle(.secondary)
+    }
+
     var body: some View {
-        if !session.steps.isEmpty {
-            DisclosureGroup(isExpanded: $expanded) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(session.steps.indices, id: \.self) { index in
-                            Text(verbatim: "\(index + 1). " + session.steps[index])
+        if session.showsActivity {
+            if session.steps.isEmpty && session.progressDetail.isEmpty {
+                indicator
+            } else {
+                DisclosureGroup(isExpanded:$expanded) {
+                    if expanded {
+                        VStack(alignment:.leading,spacing:5) {
+                            ForEach(session.steps.indices,id:\.self) { index in
+                                Text(verbatim:"\(index + 1). " + session.steps[index])
+                            }
+                            if !session.progressDetail.isEmpty {
+                                Text(verbatim:session.progressDetail)
+                            }
                         }
-                    }.frame(maxWidth: .infinity, alignment:.leading)
-                }.frame(maxHeight: 88)
-            } label: {
-                Text(session.progressDetail.isEmpty ? String(localized: "Tool activity (\(session.steps.count))") : session.progressDetail)
-                    .lineLimit(2).help(session.progressDetail)
-            }.font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        .frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6)
+                    }
+                } label: { indicator }
+            }
         }
     }
 }

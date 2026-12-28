@@ -115,6 +115,17 @@ final class TaskSession {
     var textParts: [String]?
     private var displayedIDs: Set<UUID> = []
     var status = ""
+    private(set) var needsReattachment = false
+    var showsActivity: Bool {
+        running && grant == nil && error == nil &&
+            ((output.isEmpty && pictures.isEmpty) || !progressDetail.isEmpty)
+    }
+    var activityTitle: String {
+        if status.isEmpty || status == lastProvider?.destination {
+            return String(localized:"Thinking…")
+        }
+        return status
+    }
     var error: String?
     var running = false
     var pending: TaskPlan?
@@ -236,6 +247,7 @@ final class TaskSession {
         displayedIDs = []
         output = ""
         status = ""
+        needsReattachment = false
         lastInput = ""
         lastProvider = nil
         lastSkill = nil
@@ -265,9 +277,7 @@ final class TaskSession {
         notes = last.notes
         options = entry.refineOptions
         status = entry.providerLabel
-        if turns.contains(where:{ !$0.attachments.isEmpty }) {
-            status += " · " + String(localized:"Reattach files to use their original contents.")
-        }
+        needsReattachment = turns.contains { !$0.attachments.isEmpty }
     }
 
     func stop() {
@@ -543,6 +553,7 @@ final class TaskSession {
         if parent == nil, plan.batches == 0, plan.codex != nil || plan.cli != nil {
             agentInput.begin(plan.id)
         }
+        needsReattachment = false
         activeRevision = plan.revision
         running = true
         entry = nil
@@ -600,7 +611,9 @@ final class TaskSession {
                     while work.step < work.requests.count {
                         var request = try work.currentRequest()
                         if let loop = work.loop, work.step == 0 { loop.thinking() }
-                        else { self.status = "\(work.step + 1)/\(work.requests.count) · " + plan.provider.destination }
+                        else if work.requests.count > 1 {
+                            self.status = "\(work.step + 1)/\(work.requests.count) · " + plan.provider.destination
+                        } else { self.status = String(localized:"Thinking…") }
                         self.pictures = []
                         self.textParts = nil
                         var answer = ""

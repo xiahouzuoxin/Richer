@@ -218,29 +218,15 @@ struct ProviderForm: View {
         VStack(spacing: 0) {
             Form {
                 Section("Provider") {
-                    Picker("Kind", selection: $draft.kind) {
+                    Picker("Kind", selection: newKind) {
                         ForEach(ProviderKind.allCases) { kind in
                             Text(kind.displayName).tag(kind)
                         }
                     }
                     .disabled(chatGPTBusy || isEditing)
-                    .onChange(of: draft.kind) { _, newKind in
-                        draft.availableModels = nil
-                        checkStatus = ""
-                        draft.apiKey = nil
-                        draft.baseURL = ProviderConfig.defaultBaseURL(for: newKind)
-                        draft.defaultModel = newKind.defaultModels.first ?? ""
-                        draft.keychainKeyId = UUID().uuidString
-                        chatGPTConnected = false
-                        chatGPTEmail = ""
-                        chatGPTStatus = ""
-                        if draft.label.isEmpty || ProviderKind.allCases.map(\.displayName).contains(draft.label) {
-                            draft.label = newKind.displayName
-                        }
-                    }
                     TextField("Label", text: $draft.label)
                     if draft.kind != .chatgpt {
-                        TextField("Base URL", text: $draft.baseURL).lineLimit(1)
+                        TextField("Base URL", text: endpoint).lineLimit(1)
                     }
                     if draft.kind.isLLMKind {
                         TextField("Default model", text: $draft.defaultModel).lineLimit(1)
@@ -264,12 +250,7 @@ struct ProviderForm: View {
                     eudicAuthSection
                 } else if draft.kind.requiresAPIKey {
                     Section("Authentication") {
-                        SecureField(
-                            "API key",
-                            text: Binding(
-                                get: { draft.apiKey ?? "" },
-                                set: { draft.apiKey = $0 }
-                            ))
+                        SecureField("API key", text: apiKey)
                         if isEditing && draft.canReuseKey {
                             Text("Leave blank to keep the saved key.").font(.caption).foregroundStyle(.secondary)
                         } else {
@@ -302,14 +283,38 @@ struct ProviderForm: View {
                     )
             }.padding(.horizontal, 12).frame(height: 52)
         }
-        .onChange(of: draft.baseURL) {
+    }
+
+    // Only explicit edits from controls may change credentials or invalidate the model list.
+    // Loading another provider replaces the entire draft, including its kind and endpoint.
+    private var newKind: Binding<ProviderKind> {
+        Binding(get: { draft.kind }, set: { kind in
+            guard !isEditing, draft.kind != kind else { return }
+            let label = draft.label
+            var next = ProviderDraft.new()
+            next.kind = kind
+            next.baseURL = ProviderConfig.defaultBaseURL(for: kind)
+            next.defaultModel = kind.defaultModels.first ?? ""
+            next.label = label.isEmpty || ProviderKind.allCases.map(\.displayName).contains(label) ? kind.displayName : label
+            draft = next
+        })
+    }
+
+    private var endpoint: Binding<String> {
+        Binding(get: { draft.baseURL }, set: { value in
+            guard value != draft.baseURL else { return }
+            draft.baseURL = value
             draft.availableModels = nil
             checkStatus = ""
-        }
-        .onChange(of: draft.apiKey) { _, value in
-            if let value, !value.isEmpty { draft.availableModels = nil }
+        })
+    }
+
+    private var apiKey: Binding<String> {
+        Binding(get: { draft.apiKey ?? "" }, set: { value in
+            draft.apiKey = value
+            if !value.isEmpty { draft.availableModels = nil }
             checkStatus = ""
-        }
+        })
     }
 
     @State private var checking = false

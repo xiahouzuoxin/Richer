@@ -51,7 +51,7 @@ struct ConnectionMenu: View {
                 VStack {
                     ProviderForm(
                         draft: $draft, isEditing: editing, onSave: save,
-                        onSetActive: { store.setActive(draft.id) })
+                        onSetActive: { store.setActive(draft.id) }).id(draft.id)
                     HStack {
                         Text(failure).foregroundStyle(.red)
                         Spacer()

@@ -3,7 +3,35 @@ import Foundation
 struct ChatMessage: Sendable, Equatable {
     enum Role: String, Sendable { case system, user, assistant }
     let role: Role
-    let content: String
+    private let text: String
+    // A batch holds a slice of the immutable source until preview or dispatch.
+    // Ordinary messages keep just the text and a nil reference.
+    private final class Excerpt: Sendable {
+        let bytes: Substring.UTF8View
+        init(_ bytes: Substring.UTF8View) { self.bytes = bytes }
+    }
+    private let excerpt: Excerpt?
+
+    init(role: Role, content: String) {
+        self.role = role
+        text = content
+        excerpt = nil
+    }
+
+    init(documentHeader: String, bytes: Substring.UTF8View) {
+        role = .user
+        text = documentHeader
+        excerpt = Excerpt(bytes)
+    }
+
+    var content: String {
+        guard let excerpt else { return text }
+        return text + String(decoding: excerpt.bytes, as: UTF8.self)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.role == rhs.role && lhs.content == rhs.content
+    }
 }
 
 struct LLMRequest: Sendable {

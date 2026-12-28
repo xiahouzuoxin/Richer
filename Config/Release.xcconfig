@@ -1,2 +1,9 @@
+// Keep debug symbols in the matching dSYM, outside the distributed bundle.
+DEBUG_INFORMATION_FORMAT = dwarf-with-dsym
+DEPLOYMENT_POSTPROCESSING = YES
+STRIP_INSTALLED_PRODUCT = YES
+STRIP_STYLE = all
+DEAD_CODE_STRIPPING = YES
+
 // Machine-local signing is optional. Never commit an Apple ID or certificate fingerprint.
 #include? "LocalSigning.xcconfig"

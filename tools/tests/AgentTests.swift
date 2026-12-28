@@ -439,6 +439,12 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         let chunks = TaskSession.summaryBatches(items: [long], model: "fake", instruction: "Summarize", input: "")
         let joined = chunks.dropLast().map { $0.messages[1].content.split(separator: "\n", maxSplits: 1)[1] }.joined()
         precondition(chunks.count == 4 && joined == long.text)
+        var small = long
+        small.text = "前言"
+        precondition(TaskSession.languageSample([small, long]) == String((small.text + "\n" + long.text).prefix(4000)))
+        precondition(chunks[0].messages[1].content.hasPrefix("[中文.md, part 1]\n"))
+        long.text = "modified"
+        precondition(chunks[0].messages[1].content.contains("甲乙丙🍎"))
         print("PASS: lossless multilingual summary batching with final reduction")
         if let port = ProcessInfo.processInfo.environment["RICHER_TEST_PORT"].flatMap(UInt16.init) {
             let fixtureEnv = ProcessInfo.processInfo.environment

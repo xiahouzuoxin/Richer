@@ -10,10 +10,14 @@ final class CodexServer: AgentPipe {
     static let workspace = URL.applicationSupportDirectory.appendingPathComponent("com.zuoxin.Richer/Codex", isDirectory: true)
     private var sequence = 0
     private var queued = [CodexObject]()
-    init(executable: URL? = CodexServer.executable) throws {
+    init(executable: URL? = CodexServer.executable, bridge:String? = nil) throws {
         guard let executable else { throw TaskIssue(String(localized: "Install Codex CLI and run codex login.")) }
         try FileManager.default.createDirectory(at: Self.workspace, withIntermediateDirectories: true)
-        try super.init(binary:executable,arguments:["app-server","--listen","stdio://"],directory:Self.workspace,name:"Codex")
+        var args = ["app-server","--listen","stdio://"]
+        if let bridge {
+            args += ["-c",#"mcp_servers.richer_task.command="/usr/bin/nc""#,"-c",#"mcp_servers.richer_task.args=["-U","\#(bridge)"]"#]
+        }
+        try super.init(binary:executable,arguments:args,directory:Self.workspace,name:"Codex")
     }
 
     func initialize() async throws {

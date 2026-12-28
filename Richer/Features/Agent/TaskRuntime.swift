@@ -3,17 +3,10 @@ import SwiftUI
 struct TaskRouting: Equatable {
     var automatic = false
     var skillIDs: Set<String>?
-    var servers: Set<UUID> = []
-    var autoRead: Set<UUID> = []
-
-    mutating func enable(_ id: UUID, enabled: Bool) {
-        if enabled { servers.insert(id) }
-        else { servers.remove(id); autoRead.remove(id) }
-    }
 }
 
 struct ToolGrant: Identifiable {
-    let id = UUID()
+    let id: UUID
     let title: String
     let detail: String
     let destination: String
@@ -42,7 +35,6 @@ struct ToolGrantView: View {
 @MainActor
 struct TaskRuntime {
     let folders: [(String, FolderSource)]
-    let trustedServers: Set<UUID>
     let candidates: [Skill]
     let servers: [MCPServer]
     let resolve: @MainActor (Skill) throws -> TaskPlan
@@ -55,6 +47,7 @@ struct TaskRuntime {
     }
     private struct Decision: Decodable {
         var skill: Int?
+        var server: Int?
         var tool: Int?
         var done: Bool?
     }
@@ -72,24 +65,19 @@ struct TaskRuntime {
             skill.enabled && skill.id != "dictionary" && (routing.skillIDs?.contains(skill.id) ?? true)
                 && max(1, items.count) >= skill.minItems && items.allSatisfy { skill.types.contains($0.type) }
         } : []
-        let grants = routing.servers
         folders = items.compactMap { item in item.folder.map { (item.name, $0) } }
-        guard !folders.isEmpty || !choices.isEmpty || !grants.isEmpty else { return nil }
-        let selected = grants.isEmpty ? [] : vm.mcpServers.filter { grants.contains($0.id) }
-        guard selected.count == grants.count else {
-            throw TaskIssue(String(localized: "MCP server changed. Review MCP Tools for this task."))
-        }
+        let selected = vm.mcpServers
+        guard !folders.isEmpty || !choices.isEmpty || !selected.isEmpty else { return nil }
         let revision = session.materials.revision
         let original = session.skill
         let library = vm.library.list
-        self.trustedServers = routing.autoRead
         self.servers = selected
         self.candidates = choices
         current = { [weak vm, weak session] in
             guard let vm, let session else { return false }
             return session.materials.revision == revision &&
                 session.routing == routing && session.skill == original && session.provider(vm.providerStore) == provider &&
-                vm.library.list == library && (grants.isEmpty || vm.mcpServers.filter { grants.contains($0.id) } == selected) &&
+                vm.library.list == library && vm.mcpServers == selected &&
                 vm.inputText.trimmingCharacters(in: .whitespacesAndNewlines) == input
         }
         resolve = { [weak session, weak vm] skill in
@@ -153,12 +141,16 @@ struct TaskRuntime {
         guard !servers.isEmpty || !folders.isEmpty else { return work }
         var tools: [Tool] = []
         var catalog: [String] = []
-        for server in servers {
+        var discovered = Set<Int>()
+        func discover(_ index: Int) async throws {
+            guard discovered.count < 6, servers.indices.contains(index), discovered.insert(index).inserted else { throw TaskIssue("Invalid MCP server.") }
+            let server = servers[index]
             try verify()
             session.status = String(localized: "Connecting…") + " " + server.name
             let connection = MCPClient(server)
             for tool in try await connection.connect() {
-                let trusted = folders.isEmpty && tool.readOnly && trustedServers.contains(server.id)
+                let trusted = folders.isEmpty && tool.readOnly && server.trustReadOnly == true
+                guard tools.count < 128, tool.schema.utf8.count < 24000 else { throw TaskIssue("MCP catalog too large.") }
                 catalog.append("\(tools.count) \(server.name) / \(tool.name): \(tool.hint.prefix(320)) \(tool.schema)")
                 tools.append(Tool(client: connection, spec: tool, trusted: trusted))
             }
@@ -183,16 +175,22 @@ struct TaskRuntime {
         while true {
             try verify()
             session.status = String(localized: "Planning…") + " \(completed + 1)"
+            let available = servers.indices.filter { !discovered.contains($0) }.map { "\($0) \(servers[$0].name.prefix(128))" }
             let rules = """
             Decide whether a tool is necessary. When no action is needed or the request is ambiguous return {"done":true}.
+            If needed inspect a server first with {"server":0} using its index. Available servers: \(available)
             Call a listed MCP tool by numeric index with {"tool":0,"arguments":{}}.
             Workflow: \(instruction.prefix(3000))
             Tools:
             \(catalog.joined(separator: "\n"))
             """
             let (decision, data) = try await decide(rules, request: request, client: client)
-            if decision.done == true && decision.tool == nil { break }
+            if decision.done == true && decision.tool == nil && decision.server == nil { break }
             guard completed < 6, decision.done != true else { throw TaskIssue(String(localized: "Tool step limit or invalid action.")) }
+            if let index = decision.server {
+                try await discover(index)
+                continue
+            }
             if decision.tool == nil, let q = try? JSONDecoder().decode(FolderSource.Query.self, from: data),
                q.folder > 0, q.folder <= folders.count {
                 let (name, source) = folders[q.folder - 1]
@@ -221,6 +219,7 @@ struct TaskRuntime {
                     try await session.authorize(label, detail: args, destination: tool.client.server.endpoint + " → " + model)
                 }
                 try verify()
+                session.markToolUse()
                 session.status = label
                 let output = try await tool.client.call(tool.spec.name, arguments: args)
                 try verify()

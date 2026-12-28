@@ -154,7 +154,7 @@
     "This server does not support a compatible MCP tools session.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "此服务器不支持兼容的 MCP 工具会话。"}}}},
     "This tool returned no text or JSON.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "此工具未返回文本或 JSON。"}}}},
     "MCP process closed. Check the executable and arguments.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "MCP 进程已退出，请检查可执行文件和参数。"}}}},
-    "Open MCP Tools from the input window’s More menu. Connecting lists tools. Run a tool to preview its result before attaching it.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "从输入窗口的「更多」菜单打开「MCP 工具」。连接后可选择并运行工具，预览结果后附加到当前任务。"}}}},
+    "Agents choose configured servers as needed. Review calls before they run.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "智能体会按需选择已配置的服务。工具执行前会请你确认，已信任的只读工具除外。"}}}},
     "Connect starts a local program. Check its path and arguments.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "连接将启动本机程序，请核对路径和参数。"}}}},
     "Connecting runs this program with your macOS account. Only use trusted executables. Arguments are stored as plain text.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "连接时会以你的 macOS 账户运行此程序，请仅使用可信程序。参数以明文存储。"}}}},
     "Optional token stored in Keychain. Leave blank to keep it for the same URL.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "令牌可选，保存在钥匙串中。地址不变时留空可保留原令牌。"}}}},

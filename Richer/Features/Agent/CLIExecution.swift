@@ -19,7 +19,7 @@ struct CLIExecution {
         resume = !ephemeral && last?.agentID == engine.rawValue ? last?.agentSession : nil
     }
 
-    private func launch(model:String, ephemeral:Bool, executable:URL?) async throws -> AgentPipe {
+    private func launch(model:String, ephemeral:Bool, executable:URL?, bridge:String? = nil) async throws -> AgentPipe {
         guard let binary = executable ?? engine.local?.find(in:LocalAgent.searchPaths(),apps:[]) else {
             throw TaskIssue(engine.title + " · " + String(localized:"CLI unavailable"))
         }
@@ -30,6 +30,10 @@ struct CLIExecution {
         if engine == .claudeCode {
             args = ["-p","--verbose","--input-format","stream-json","--output-format","stream-json",
                     "--include-partial-messages","--permission-mode","default","--permission-prompt-tool","stdio"]
+            if let bridge {
+                let spec:Object = ["type":"stdio","command":"/usr/bin/nc","args":["-U",bridge]]
+                args += ["--mcp-config",try MCPClient.json(["mcpServers":["richer_task":spec]])]
+            }
             if ephemeral { args.append("--no-session-persistence") }
             if let resume {
                 guard UUID(uuidString:resume) != nil else { throw TaskIssue("Invalid Claude Code session.") }
@@ -41,10 +45,10 @@ struct CLIExecution {
         return try AgentPipe(binary:binary,arguments:args,directory:directory,name:engine.title)
     }
 
-    @MainActor func execute(_ plan:TaskPlan, session:TaskSession, executable:URL?) async throws -> (String,String?) {
+    @MainActor func execute(_ plan:TaskPlan, session:TaskSession, executable:URL?, bridge:String? = nil) async throws -> (String,String?) {
         let request = plan.requests[0]
         let model = plan.provider.defaultModel
-        let pipe = try await launch(model:model,ephemeral:plan.privateSession,executable:executable)
+        let pipe = try await launch(model:model,ephemeral:plan.privateSession,executable:executable,bridge:bridge)
         defer { pipe.close() }
         let stream = Stream(plan:plan, session:session, destination:engine.title + " · " + directory.lastPathComponent)
         try stream.check()
@@ -59,7 +63,7 @@ struct CLIExecution {
         if engine == .claudeCode {
             id = try await claude(pipe,stream,prompt,request.images)
         } else {
-            id = try await openCode(pipe,stream,prompt,request.images,model)
+            id = try await openCode(pipe,stream,prompt,request.images,model,bridge)
         }
         try stream.check()
         guard !stream.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
@@ -159,7 +163,7 @@ struct CLIExecution {
         }
     }
 
-    @MainActor private func openCode(_ pipe:AgentPipe,_ stream:Stream,_ prompt:String,_ images:[Data],_ model:String) async throws -> String {
+    @MainActor private func openCode(_ pipe:AgentPipe,_ stream:Stream,_ prompt:String,_ images:[Data],_ model:String,_ bridge:String?) async throws -> String {
         var id = resume
         func call(_ n:Int, _ method:String, _ params:Object) async throws -> Object {
             try await pipe.send(["jsonrpc":"2.0","id":n,"method":method,"params":params])
@@ -200,7 +204,9 @@ struct CLIExecution {
 
         let hello = try await call(1,"initialize",["protocolVersion":1,"clientCapabilities":Object()])
         guard hello["protocolVersion"] as? Int == 1 else { throw TaskIssue("Unsupported OpenCode ACP version.") }
-        var params:Object = ["cwd":directory.path,"mcpServers":[Object]()]
+        var servers = [Object]()
+        if let bridge { servers.append(["name":"richer_task","command":"/usr/bin/nc","args":["-U",bridge],"env":[Object]()]) }
+        var params:Object = ["cwd":directory.path,"mcpServers":servers]
         if let resume { params["sessionId"] = resume }
         let metadata = try await call(2,resume == nil ? "session/new" : "session/load",params)
         if id == nil { id = metadata["sessionId"] as? String }

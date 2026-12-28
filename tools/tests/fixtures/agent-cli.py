@@ -21,6 +21,7 @@ if 'acp' in sys.argv:
     assert acp('initialize')['protocolVersion'] == 1
     rpc(1, protocolVersion=1, agentCapabilities={'loadSession':True})
     req = recv()
+    bridge = req['params']['mcpServers']
     resumed = req['method'] == 'session/load'
     def update(text):
         send(jsonrpc='2.0', method='session/update', params={'sessionId':session,
@@ -35,6 +36,9 @@ if 'acp' in sys.argv:
     rpc(3)
     prompt = acp('session/prompt')
     text = prompt['prompt'][0]['text']
+    if 'test-first' in text:
+        assert bridge[0]['name'] == 'richer_task' and bridge[0]['command'] == '/usr/bin/nc'
+        assert bridge[0]['args'][0] == '-U' and 'richer_skill' in text
     assert 'test-' in text and 'Answer' not in text
     if 'test-error' in text:
         send(jsonrpc='2.0', id=4,error={'code':-1,'message':'Login needed'})
@@ -53,6 +57,10 @@ else:
     send(type='control_response',response={'subtype':'success','request_id':'init','response':{}})
     msg = recv()
     text = msg['message']['content'][0]['text']
+    if 'test-first' in text:
+        config = json.loads(sys.argv[sys.argv.index('--mcp-config') + 1])
+        bridge = config['mcpServers']['richer_task']
+        assert bridge['command'] == '/usr/bin/nc' and bridge['args'][0] == '-U' and 'richer_skill' in text
     assert 'test-' in text and 'Answer' not in text
     if 'test-error' in text:
         send(type='result', subtype='success',is_error=True,result='Login needed')

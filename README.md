@@ -30,11 +30,11 @@ Claude Code uses stream-json over stdio. OpenCode uses ACP. Both launch only on 
 
 Ordinary follow-ups resume the same agent session. Attachment tasks do not enter Richer history. Richer requests no session persistence from Claude Code for these tasks. OpenCode may retain its own history, including attachments. Deleting a Richer conversation does not erase CLI history. The input window supports workspace filename completion with @ and common commands such as /new and /history. CLI-specific interactive commands are not all available.
 
-#### Codex controls
+#### Local agent controls
 
 - Type `/` for commands, `$` for installed Codex skills, or `@` to search the attached workspace. Use the arrow keys, Tab or Return, and Escape to dismiss. File selection inserts a relative reference. Codex can read the file on demand.
-- `/model`, `/skills`, `/permissions`, `/mcp` and `/status` open the task’s Codex controls. `/review` reviews workspace changes. Add text after `/review` for custom instructions.
-- For other CLI commands, use **… → Codex CLI** or type `/cli`. The embedded terminal runs the installed CLI. Select the command button to insert a pending command once the CLI is ready, then press Return there. It never submits a draft automatically. The CLI manages its own history and permission prompts. It can resume a saved Codex thread without a workspace. With a workspace it opens a separate CLI session in that folder. Individual attachments and Richer’s transcript are not forwarded.
+- `/model`, `/skills`, `/permissions` and `/status` open the task’s Codex controls. `/review` reviews workspace changes. Add text after `/review` for custom instructions.
+- `/cli` opens the selected local agent in macOS Terminal. `/help` requests CLI help. `/resume` uses the Codex or Claude session picker, or continues the latest OpenCode session. For other interactive commands, enter the command in Terminal once the CLI starts. Your draft is never evaluated as a shell command. Terminal uses the CLI’s own configuration, permissions and history. It does not receive the temporary Richer tool connection.
 
 Richer launches `codex app-server` over private stdio pipes on demand, with no listening port. It uses the CLI’s existing login and tool configuration. Model inference may run remotely. No OAuth tokens are imported into Richer. Click the selected Codex row in the input window’s model menu to adjust the current task. No additional Codex account setup in Richer is needed.
 
@@ -75,7 +75,7 @@ Use **Settings → MCP → Add MCP server** to register a trusted [MCP](https://
 - Browser authorization uses [MCP OAuth](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) with S256 PKCE. Richer supports discovery and dynamic public client registration. If the server requires pre-registration, enter a public client ID under **Edit → OAuth**. Allow the loopback redirect `http://127.0.0.1:{port}/auth/callback` with a dynamic port. The authorization server may have its own origin. Resource metadata must share the MCP origin, and authorization, registration and token endpoints must share the issuer origin. Client secrets and custom callback schemes are not supported.
 - Access and refresh tokens stay in Keychain. A refresh may retry initialization once, never a tool call. Use **Edit → Remove saved token** to disconnect locally. Local agent CLIs manage their own MCP logins independently.
 - For stdio, enter the absolute executable path and one argument per line, without shell quoting. Connecting starts the program with your local account. Arguments are stored as plain text. Keep secrets out of them.
-- In the input window choose **… → MCP Tools → Connect**. Pick a tool, enter JSON or ask the selected model to draft it from the current input and tool schema. Check the arguments before **Run tool**. A tool can change external state immediately. **Attach result** adds text or JSON to your task. Send the task separately to share it with the current provider.
+- Configure servers once. Give each service a descriptive name so agents can decide which tools to inspect. The input window has no server picker. Use **Settings → MCP → Tools** to test a service. Running a tool there can change external state immediately.
 - MCP supports tool discovery and calls. MCP resources and prompts are not implemented. Existing context and attachment limits apply.
 
 ## Features
@@ -92,7 +92,9 @@ Use **Settings → MCP → Add MCP server** to register a trusted [MCP](https://
 ### Skills, tools and comparisons
 
 - **Ask Richer** answers directly. Choose **Auto-select skill** to let the selected model pick one compatible skill or answer directly. Picking a skill explicitly skips routing.
-- In **… → MCP Tools**, enable **Use for this task** on trusted servers. Running connects these servers, including starting local stdio programs, and shares the results with the current model. Check arguments before approving. **Trust read-only tools** skips prompts for calls the server labels read-only. Each run permits up to six tool calls. Stop does not undo completed calls. Tool runs remain in memory and do not enter persistent history. New tasks start with no servers selected.
+- Richer, Codex, Claude Code and OpenCode decide when to inspect and use configured MCP servers. Service names are visible to the agent. Discovery can start the configured local executable or connect to a remote server. On Richer, configured servers can add a model planning request even when no tool runs. Local agents see a temporary stdio server named `richer_task` through a private Unix socket. Their global settings stay unchanged.
+- Review tool arguments and destination before allowing a call. Enabling **Trust read-only tools** in an individual server’s settings skips that review when the server marks a tool read-only and no folder is attached. Trust only services whose annotations you rely on. Tool results reach the selected agent. A task allows up to six Richer MCP calls. Stopping a task cannot undo completed calls. Richer omits tool runs from persistent history. The CLI can retain its own session.
+- Select a Richer skill from the menu or `/` completions with any integrated CLI. **Auto-select skill** exposes compatible enabled instructions on demand. Codex also supports its own skills through `$`.
 - Choose **Compare** in the skill menu to run multiple skill/model pairs on the same input. Configure these in **Settings → Skills → Configure comparison**. Each included row uses its own provider. Files may reach several providers. Previous comparison rows and shortcuts migrate from saved configurations without transferring server grants. The previous settings are kept for rollback.
 - Automatic selection and tool planning require a model that follows structured JSON instructions. Each step can use additional model quota.
 

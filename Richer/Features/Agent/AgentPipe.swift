@@ -8,6 +8,24 @@ class AgentPipe {
     private let process = Process()
     private let input = Pipe(), output = Pipe()
     private var buffer = Data()
+    private var chunk = [UInt8](repeating:0,count:32768)
+
+    /// Only arm a read event when no complete message is buffered. The stream
+    /// also wakes on task cancellation, even if the CLI is awaiting input.
+    private func waitForOutput(until deadline:ContinuousClock.Instant) async throws {
+        let (events,signal) = AsyncStream<Void>.makeStream()
+        let source = DispatchSource.makeReadSource(fileDescriptor:output.fileHandleForReading.fileDescriptor,queue:.global(qos:.userInitiated))
+        source.setEventHandler { signal.finish() }
+        source.activate()
+        let timeout = Task {
+            do { try await Task.sleep(until:deadline,clock:.continuous) }
+            catch { return }
+            signal.finish()
+        }
+        defer { source.cancel(); timeout.cancel() }
+        for await _ in events {}
+        try Task.checkCancellation()
+    }
     private var closed = false
 
     static var environment: [String:String] {
@@ -67,9 +85,7 @@ class AgentPipe {
     }
 
     func receive(until deadline: ContinuousClock.Instant = .now.advanced(by:.seconds(300))) async throws -> AgentObject {
-        var chunk = [UInt8](repeating: 0, count: 32768)
         var scanned = 0
-        var wait = 10
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             if let newline = buffer.dropFirst(scanned).firstIndex(of: 10) {
@@ -85,10 +101,8 @@ class AgentPipe {
             let n = Darwin.read(output.fileHandleForReading.fileDescriptor, &chunk, chunk.count)
             if n > 0 {
                 buffer.append(contentsOf: chunk.prefix(n))
-                wait = 10
             } else if n < 0 && (errno == EAGAIN || errno == EINTR) {
-                try await Task.sleep(for: .milliseconds(wait))
-                wait = min(150, wait * 2)
+                try await waitForOutput(until:deadline)
             }
             else { throw TaskIssue(name + " · " + String(localized:"Check the CLI installation and login.")) }
         }

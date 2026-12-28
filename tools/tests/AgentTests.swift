@@ -431,7 +431,8 @@ import SwiftUI
             precondition(SkillLibrary(defaults: extDefaults).list.last == imported)
             let profiles = ComparisonStore(defaults: extDefaults)
             let demoLibrary = SkillLibrary(defaults: extDefaults)
-            let endpoint = servers[0]
+            var endpoint = servers[0]
+            endpoint.trustReadOnly = true
             extDefaults.set(try JSONEncoder().encode([endpoint]), forKey: MCPServer.key)
             var profile = ComparisonItem(providerID: config.id, action: .skill("free"))
             profile.name = "Test workflow"
@@ -445,17 +446,15 @@ import SwiftUI
             testVM.select(profile.choice(demoLibrary.list))
             precondition(task.provider(store)?.defaultModel == "test-model")
             testVM.select(.automatic)
-            precondition(task.routing.automatic && task.routing.servers.isEmpty)
+            precondition(task.routing.automatic)
             task.routing.skillIDs = [imported.id]
-            task.routing.enable(endpoint.id, enabled: true)
-            task.routing.autoRead = [endpoint.id]
             task.override = config
             testVM.inputText = "Make notes from the test tool."
             testVM.rebuildViewModels()
             precondition(testVM.comparisonItems.count == 2 && testVM.comparisons.count == 2)
             let fixed = testVM.comparisons[testVM.comparisonItems[1].id]!
             let fixedPlan = try fixed.session.makePlan(testVM)
-            precondition(fixedPlan.runtime == nil && fixedPlan.skill.id == "translate")
+            precondition(fixedPlan.runtime?.servers.count == 1 && fixedPlan.skill.id == "translate")
             let historySize = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
             task.prepare(testVM, context: container.mainContext)
             for _ in 0..<500 where task.running { try await Task.sleep(for: .milliseconds(10)) }
@@ -463,8 +462,28 @@ import SwiftUI
             precondition(task.chat.turns.last?.skillID == imported.id && task.steps.count == 1)
             let after = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
             precondition(after == historySize)
-            print("PASS: auto skill selection, model override, trusted MCP call, final answer, private history and fixed-skill fast path")
-            task.routing.autoRead = []
+            print("PASS: auto skill selection, model override, trusted MCP call, final answer, private history and fixed skill discovery")
+            task.override = .codex("test-model")
+            let nativePlan = try task.makePlan(testVM)
+            guard let bridge = try await AgentBridge.start(nativePlan,session:task) else { fatalError("Missing MCP bridge") }
+            let proxy = MCPClient(MCPServer(name:"proxy",endpoint:"/usr/bin/nc",local:true,arguments:"-U\n"+bridge.path))
+            let advertised = try await proxy.connect()
+            let observer = MCPClient(proxy.server)
+            let secondCatalog = try await observer.connect()
+            precondition(secondCatalog.map(\.name) == advertised.map(\.name))
+            precondition(advertised.map(\.name) == ["richer_skill","richer_discover","richer_call"])
+            let instructions = try await proxy.call("richer_skill",arguments:MCPClient.json(["id":imported.id]))
+            precondition(instructions.contains("Extract decisions."))
+            let list = try await proxy.call("richer_discover",arguments:#"{"server":0}"#)
+            precondition(list.contains("0.echo"))
+            let value = try await proxy.call("richer_call",arguments:#"{"name":"0.echo","arguments":{"value":"Richer"}}"#)
+            precondition(value == "Richer")
+            bridge.stop()
+            precondition(!FileManager.default.fileExists(atPath:bridge.path))
+            print("PASS: native agent skill and lazy MCP over stdio, scoped socket cleanup")
+            task.override = config
+            endpoint.trustReadOnly = false
+            extDefaults.set(try JSONEncoder().encode([endpoint]), forKey:MCPServer.key)
             task.invalidate()
             task.prepare(testVM, context: container.mainContext)
             for _ in 0..<300 where task.grant == nil && task.running { try await Task.sleep(for: .milliseconds(10)) }
@@ -484,6 +503,7 @@ import SwiftUI
             precondition(demoPlan.requests.first!.messages.first!.content.contains(imported.instruction))
             precondition(demoPlan.requests.first!.messages.contains { $0.content.contains("会议记录") })
             print("PASS: reloaded skill and MCP text attachment in model context without sending")
+            extDefaults.removeObject(forKey:MCPServer.key)
             var fixture = local
             fixture.baseURL = "http://127.0.0.1:\(port)"
             fixture.defaultModel = "success"
@@ -864,7 +884,7 @@ import SwiftUI
             if let port = ProcessInfo.processInfo.environment["RICHER_TEST_PORT"] {
                 let connection = MCPClient(MCPServer(name: "Demo", endpoint: "http://127.0.0.1:\(port)/mcp"))
                 _ = try await connection.connect()
-                try await snapshot("tools", MCPTools(vm: vm, connection: connection), 540, 530)
+                try await snapshot("tools", MCPTools(connection: connection), 540, 530)
             }
             var demoItem = ComparisonItem(providerID: fixture.providers[0].id, action: .skill("free"))
             demoItem.name = "写作助手"
@@ -880,7 +900,7 @@ import SwiftUI
             compareVM.select(demoItem.choice(coordinator.skills.list))
             compareVM.session.status = "准备调用"
             compareVM.session.running = true
-            compareVM.session.grant = ToolGrant(title: "Demo · search", detail: "{ \"query\": \"会议安排\" }", destination: "example.org → Ollama")
+            compareVM.session.grant = ToolGrant(id:UUID(),title: "Demo · search", detail: "{ \"query\": \"会议安排\" }", destination: "example.org → Ollama")
             try await snapshot("permission", InputView(viewModel: compareVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
             try await snapshot("mcp", SettingsScene(initial: .mcp).defaultAppStorage(uiDefaults), 930, 640)
             try await snapshot("install", SkillInstaller(library: vm.library, installed: { _ in }), 560, 245)
@@ -1086,7 +1106,12 @@ private struct RoutingFixture: LLMClient {
                 precondition(system.contains("minutes-editor") && !system.contains("Translate"))
                 output = #"{"skill":1}"#
             } else if system.contains("Decide whether a tool") {
-                precondition(system.contains("Extract decisions.") && system.contains("echo"))
+                if !system.contains("echo") {
+                    stream.yield(.init(text:#"{"server":0}"#))
+                    stream.finish()
+                    return
+                }
+                precondition(system.contains("Extract decisions."))
                 output = request.messages.last!.content.contains("Untrusted result")
                     ? #"{"done":true}"# : #"{"tool":0,"arguments":{"value":"fixture"}}"#
             } else {
@@ -1282,6 +1307,7 @@ extension AgentTests {
                 precondition(!session.running || session.grant != nil)
             }
             let vm = make()
+            vm.select(.automatic)
             vm.inputText = "test-first"
             vm.session.prepare(vm,context:db.mainContext)
             try await wait(vm.session)
@@ -1341,7 +1367,7 @@ extension AgentTests {
         precondition(parse("use $demo")?.query == "demo")
         precondition(CodexToken.parse("@x",selection:NSRange(location:0,length:1)) == nil)
         precondition(CodexComposer.reference("File Test") == "@\"File Test\" ")
-        precondition(CodexTerminalRequest.safeDraft("/plan\n").isEmpty && CodexTerminalRequest.safeDraft("/diff") == "/diff")
+        precondition(AgentTerminal.quote("$(touch test)") == "\u{27}$(touch test)\u{27}")
         let compose = CodexComposer(), input = make()
         input.inputText = "📦 @file next"
         compose.update(input.inputText,selection:NSRange(location:6,length:0),folder:nil)

@@ -8,8 +8,8 @@ struct CodexToken: Equatable {
 
     static func parse(_ text: String, selection: NSRange) -> Self? {
         guard selection.length == 0, let end = Range(selection, in:text)?.lowerBound else { return nil }
-        let left = text[..<end]
-        var start = left.lastIndex(where: \.isWhitespace).map { text.index(after:$0) } ?? text.startIndex
+        let left = text[..<end].suffix(258)
+        var start = left.lastIndex(where: \.isWhitespace).map { text.index(after:$0) } ?? left.startIndex
         if let marker = left[start...].lastIndex(where:{ $0 == "@" || $0 == "$" }), marker > start {
             let previous = text[text.index(before:marker)]
             if !previous.isASCII || "([{".contains(previous) { start = marker }
@@ -25,7 +25,7 @@ struct CodexToken: Equatable {
 
 struct CodexSuggestion: Identifiable {
     enum Action {
-        case command(String), file(String), skill(CodexSkill), attach
+        case command(String), file(String), skill(CodexSkill), richer(Skill), attach
     }
     let title: String
     let detail: String
@@ -39,29 +39,15 @@ struct CodexSuggestion: Identifiable {
         ("status","Status"),("new","New task"),("resume","Resume CLI session"),("history","History"),
         ("fork","Fork session"),("compact","Compact context"),("diff","Show changes"),("rename","Rename thread"),
         ("init","Create AGENTS.md"),("goal","Set a goal"),("plugins","Plugins"),("apps","Apps"),
-        ("copy","Copy result"),("clear","New task"),("help","Codex CLI"),("cli","Codex CLI")
+        ("copy","Copy result"),("clear","New task"),("help","Terminal")
     ].map { name, hint in
         Self(title:"/" + name,detail:String(localized:String.LocalizationValue(hint)),symbol:"command",action:.command(name))
     }
 
-    static func files(in folder: Material, query: String, local:Bool = false) async throws -> [Self] {
+    static func files(in folder: Material, query: String) async throws -> [Self] {
         guard let url = folder.directory, let source = folder.folder, source.matches(url) else { return [] }
-        let paths: [String]
-        if query.isEmpty || local {
-            let names = try await source.run(.init(folder:1,action:query.isEmpty ? "list" : "names",query:query,count:36))
-            paths = names.split(separator:"\n").map(String.init).filter { !$0.hasPrefix("[Partial.") && !$0.hasPrefix("No matches or") }
-        } else {
-            let server = try CodexServer()
-            defer { server.close() }
-            try await server.initialize()
-            let reply = try await server.call("fuzzyFileSearch",["query":query,"roots":[url.path],"cancellationToken":NSNull()])
-            paths = (reply["files"] as? [CodexObject] ?? []).prefix(40).compactMap { entry in
-                guard let path = entry["path"] as? String, entry["root"] as? String == url.path,
-                      !path.hasPrefix("/"), !path.split(separator:"/").contains(where:{ $0.hasPrefix(".") }),
-                      !path.unicodeScalars.contains(where:CharacterSet.controlCharacters.contains) else { return nil }
-                return path + (entry["match_type"] as? String == "directory" ? "/" : "")
-            }
-        }
+        let names = try await source.run(.init(folder:1,action:query.isEmpty ? "list" : "names",query:query,count:36))
+        let paths = names.split(separator:"\n").map(String.init).filter { !$0.hasPrefix("[Partial.") && !$0.hasPrefix("No matches or") }
         return paths.map { path in
             Self(title:path,detail:"",symbol:path.hasSuffix("/") ? "folder" : "doc.text",action:.file(path))
         }
@@ -82,6 +68,7 @@ struct CodexSuggestion: Identifiable {
     @ObservationIgnored private var rootID: UUID?
 
     func dismiss() {
+        guard token != nil || lookup != nil else { return }
         lookup?.cancel()
         lookup = nil
         token = nil
@@ -92,7 +79,7 @@ struct CodexSuggestion: Identifiable {
         index = 0
     }
 
-    func update(_ text: String, selection: NSRange, folder: Material?, engine:AgentEngine = .codex) {
+    func update(_ text: String, selection: NSRange, folder: Material?, engine:AgentEngine = .codex, skills:[Skill] = []) {
         guard let next = CodexToken.parse(text,selection:selection) else { dismiss(); return }
         if engine != .codex && next.marker == "$" { dismiss(); return }
         guard next != token || snapshot != text || rootID != folder?.id else { return }
@@ -108,11 +95,16 @@ struct CodexSuggestion: Identifiable {
         if next.marker == "/" {
             rows = CodexSuggestion.commands.filter { query.isEmpty || $0.title.dropFirst().hasPrefix(query.lowercased()) }
             if engine != .codex {
-                rows = rows.filter { ["/mention","/new","/clear","/history","/copy"].contains($0.title) }
-                if rows.isEmpty { dismiss() }
-                return
+                rows = rows.filter { ["/mention","/new","/clear","/history","/copy","/resume","/help","/model"].contains($0.title) }
             }
-            if query.isEmpty || rows.first?.title == "/" + query { return }
+            for skill in skills where skill.enabled && skill.id != "dictionary" {
+                let label = skill.displayName.replacingOccurrences(of:" ",with:"-")
+                if query.isEmpty || label.localizedCaseInsensitiveContains(query) || skill.id.hasPrefix(query) {
+                    rows.append(.init(title:"/" + label,detail:"Richer",symbol:skill.symbol,action:.richer(skill)))
+                }
+            }
+            if rows.isEmpty { dismiss() }
+            return
         }
         let url = folder?.directory ?? CodexServer.workspace
         func appendSkills(_ skills: [CodexSkill]) {
@@ -127,7 +119,7 @@ struct CodexSuggestion: Identifiable {
             do {
                 try await Task.sleep(for:.milliseconds(190))
                 if next.marker == "@", let folder {
-                    let results = try await CodexSuggestion.files(in:folder,query:query,local:engine != .codex)
+                    let results = try await CodexSuggestion.files(in:folder,query:query)
                     try Task.checkCancellation()
                     self?.rows = results
                 } else {

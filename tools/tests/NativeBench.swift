@@ -104,6 +104,17 @@ private struct StreamFixture: LLMClient {
         controller.show(viewModel: vm, modelContainer: container, onOpenHistory: {})
         let (panel, editor) = try await ready(controller)
         print("first_panel_ms", now() - start, "screens", NSScreen.screens.count, "key", panel.isKeyWindow)
+        print("panel_KiB",footprint())
+        var switches = [Double]()
+        for n in 0..<48 {
+            let choice = AgentEngine.allCases[n % AgentEngine.allCases.count]
+            let tick = now()
+            vm.session.override = store.configuration(choice)
+            render(panel)
+            switches.append(now() - tick)
+        }
+        vm.session.override = nil
+        print("switch_agent_ms", switches.sorted()[23], "p95", switches.sorted()[45],"footprint_KiB",footprint())
         let repository = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: repository) }
@@ -138,8 +149,9 @@ private struct StreamFixture: LLMClient {
                 let parsed = try await MaterialReader.shared.read(
                     Material(name: "fixture-\(i).png", source: .image(data)))
                 guard parsed.text.contains("2026") else { throw TaskIssue("Vision recognition failed") }
-                if i == 0 { print("vision_first_ms", now() - before) }
+                if i == 0 { print("vision_first_ms", now() - before, "footprint_KiB",footprint()) }
                 let document = try await MaterialReader.shared.read(Material.files([pdf])[0])
+                if i == 0 { print("first_PDF_KiB",footprint()) }
                 guard document.text.contains("2026") else { throw TaskIssue("PDF extraction failed") }
             }
         }

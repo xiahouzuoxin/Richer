@@ -139,7 +139,7 @@ final class Coordinator {
     private func slot(_ vm: InputViewModel) -> TaskSlot {
         let session = vm.session
         if !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
-            || session.privateTools || !session.routing.servers.isEmpty || !session.materials.items.isEmpty || vm.isRecording || session.skill.id == Skill.parallel.id
+            || session.privateTools || !session.materials.items.isEmpty || vm.isRecording || session.skill.id == Skill.parallel.id
             || (session.output.isEmpty && !session.notes.isEmpty) { return .draft(vm) }
         if !session.chat.turns.isEmpty { return .saved(session.chat.id) }
         return session.output.isEmpty ? .blank : .draft(vm)

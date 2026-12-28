@@ -7,6 +7,7 @@ struct MCPServer: Identifiable, Codable, Equatable {
     var local = false
     var arguments = ""
     var hasToken = false
+    var trustReadOnly: Bool?
     var oauth:Bool?
     var oauthClientID:String?
     var account: String { "mcp." + id.uuidString + (oauth == true ? ".oauth" : "") }

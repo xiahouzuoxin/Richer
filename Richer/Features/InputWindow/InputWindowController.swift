@@ -5,6 +5,7 @@ import SwiftUI
 final class InputWindowController: NSObject, NSWindowDelegate {
     private(set) var panel: InputPanel?
     private(set) var viewModel: InputViewModel?
+    private var relief: Task<Void,Never>?
     private var retirement: Task<Void, Never>?
     private var globalMonitor: Any?
     private var isPinned: Bool = false
@@ -35,6 +36,8 @@ final class InputWindowController: NSObject, NSWindowDelegate {
     ) {
         retirement?.cancel()
         retirement = nil
+        relief?.cancel()
+        relief = nil
         if panel != nil && self.viewModel === viewModel { return }
         self.viewModel?.resize = { _ in }
         self.viewModel?.hide = {}
@@ -52,7 +55,7 @@ final class InputWindowController: NSObject, NSWindowDelegate {
             let top = frame.maxY
             frame.size.height = min(height, max(220, screen.height * 0.7))
             frame.origin.y = max(screen.minY, top - frame.height)
-            panel.setFrame(frame, display: true)
+            if frame != panel.frame { panel.setFrame(frame, display: true) }
         }
         let view = InputView(
             viewModel: viewModel,
@@ -110,7 +113,9 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         panel?.contentView = nil
         panel = nil
         // Let AppKit finish releasing backing stores before returning idle heap pages.
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.3) {
+        relief?.cancel()
+        relief = Task.detached(priority:.utility) {
+            do { try await Task.sleep(for:.milliseconds(300)) } catch { return }
             _ = malloc_zone_pressure_relief(nil, 0)
         }
     }

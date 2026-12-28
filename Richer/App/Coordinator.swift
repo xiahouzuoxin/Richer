@@ -71,8 +71,8 @@ final class Coordinator {
             skills: skills.list, invoke: { [weak self] in self?.invoke($0) },
             screenshot: { [weak self] in self?.handleScreenshotOCR() },
             captions: { [weak self] in self?.openCaptionBar() },
-            input: { [weak self] in self?.invoke(.free) },
-            search: { [weak self] in self?.openHistoryWindow() })
+            floating: { [weak self] in self?.invoke(.free) },
+            standard: { [weak self] in self?.openStandardWindow() })
     }
 
     func stop() {
@@ -84,7 +84,11 @@ final class Coordinator {
         retentionObserver = nil
     }
 
-    func openAsk() {
+    func openFloatingWindow() {
+        inputController.prepareFloating { [weak self] in self?.openAsk() }
+    }
+
+    private func openAsk() {
         openInputWindow()
         fillIfEnabled()
     }
@@ -97,7 +101,12 @@ final class Coordinator {
     func invoke(_ skill: Skill) {
         events.emitEvent("Shortcut")
         let ownWindow = NSApp.keyWindow is InputPanel || NSApp.keyWindow is ChatWindow
-        if inputController.window != nil { inputController.toggleMode(presentPanel:false) }
+        inputController.prepareFloating { [weak self] in
+            self?.startShortcut(skill, ownWindow: ownWindow)
+        }
+    }
+
+    private func startShortcut(_ skill: Skill, ownWindow: Bool) {
         if ownWindow || (skill.id == "free" && UserDefaults.standard.bool(forKey: "richer.blank")) {
             if skill.id == "free" { openAsk() } else { openInputWindow(skill: skill) }
             return
@@ -421,7 +430,9 @@ final class Coordinator {
         captionController.show(coordinator: self)
     }
 
-    func openHistoryWindow() {
+    func openHistoryWindow() { openStandardWindow(search: true) }
+
+    func openStandardWindow(search: Bool = false) {
         guard let modelContainer else { return }
         if inputController.window == nil {
             let vm = inputController.viewModel ?? makeInput()
@@ -432,7 +443,7 @@ final class Coordinator {
             inputController.prepare(viewModel:vm, modelContainer:modelContainer,
                                     onOpenHistory:{ [weak self] in self?.openHistoryWindow() })
         }
-        inputController.openBrowser()
+        inputController.showStandard(search: search)
     }
 
     var liveSessions: [InputViewModel] {

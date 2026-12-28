@@ -17,18 +17,17 @@ struct RicherApp: App {
 }
 
 struct MenuBarContent: View {
+    var closeMenu: () -> Void = {}
     @Environment(Coordinator.self) private var coordinator
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            menuRow(
-                title: "Open Input Window",
-                shortcut: KeyboardShortcuts.getShortcut(for: .inputWindow),
-                action: { coordinator.openAsk() }
-            )
-
-            menuRow(title: "Search chats", shortcut: KeyboardShortcuts.getShortcut(for: .searchChats),
+            menuRow(title: "Open Floating Window", shortcut: KeyboardShortcuts.getShortcut(for: .floatingWindow),
+                    action: { coordinator.openFloatingWindow() })
+            menuRow(title: "Open Standard Window", shortcut: KeyboardShortcuts.getShortcut(for: .standardWindow),
+                    action: { coordinator.openStandardWindow() })
+            menuRow(title: "Search chats", shortcut: nil,
                     action: { coordinator.openHistoryWindow() })
             Divider()
             ForEach(coordinator.skills.list.filter { $0.enabled }) { skill in
@@ -57,39 +56,19 @@ struct MenuBarContent: View {
         .frame(width: 268).richerSurface()
     }
 
-    @ViewBuilder
-    private func menuRow(title: LocalizedStringKey, shortcut: KeyboardShortcuts.Shortcut?, action: (() -> Void)?)
-        -> some View
-    {
-        if let action {
-            Button(action: action) {
-                HStack {
-                    Text(title).lineLimit(1)
-                    Spacer()
-                    if let shortcut {
-                        Text(verbatim: "\(shortcut)")
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-                }.padding(.vertical, 3).contentShape(.rect)
-            }.buttonStyle(.plain)
-        } else {
+    private func menuRow(title: LocalizedStringKey, shortcut: KeyboardShortcuts.Shortcut?,
+                         action: @escaping () -> Void) -> some View {
+        Button {
+            closeMenu()
+            action()
+        } label: {
             HStack {
-                Text(title)
-                    .foregroundStyle(.secondary)
+                Text(title).lineLimit(1)
                 Spacer()
                 if let shortcut {
-                    Text(verbatim: "\(shortcut)")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                } else {
-                    Text("not set")
-                        .foregroundStyle(.tertiary)
-                        .font(.caption)
+                    Text(verbatim: "\(shortcut)").foregroundStyle(.secondary).monospacedDigit()
                 }
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-        }
+            }.padding(.vertical, 3).contentShape(.rect)
+        }.buttonStyle(.plain)
     }
 }

@@ -27,7 +27,7 @@
     "Save chats using MCP": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "保存使用 MCP 的会话"}}}},
     "Remember local file paths": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "记住本地文件路径"}}}},
     "Richer keeps visible answers, file names and tool activity locally. Answers may quote private data. Original attachments and raw tool responses are excluded. Local agents may keep their own history.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Richer 在本机保存可见回答、文件名和工具记录。回答可能引用私人信息。不会额外保存附件原件和工具原始返回。本地智能体可能另有历史记录。"}}}},
-    "Global ⌘P replaces Print in other apps. Change or clear it here to restore Print.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "全局 ⌘P 会占用其他应用的打印快捷键。可在这里修改或清除快捷键来恢复打印。"}}}},
+    "Search chats works only in the standard window.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索会话快捷键仅在标准窗口中生效。"}}}},
     "Clear history…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "清空历史记录…"}}}},
     "Delete all saved chats?": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "删除全部已保存的会话？"}}}},
     "Group by": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "分组方式"}}}},
@@ -1926,23 +1926,7 @@
         }
       }
     },
-    "Input window" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Input window"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "输入窗口"
-          }
-        }
-      }
-    },
+    "Windows": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "窗口"}}}},
     "Keep window on top" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2383,40 +2367,8 @@
         }
       }
     },
-    "Open input window" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open input window"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开输入窗口"
-          }
-        }
-      }
-    },
-    "Open Input Window" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Input Window"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开输入窗口"
-          }
-        }
-      }
-    },
+    "Open Floating Window": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "打开浮窗"}}}},
+    "Open Standard Window": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "打开标准窗口"}}}},
     "Open Privacy Settings" : {
       "extractionState" : "stale",
       "localizations" : {

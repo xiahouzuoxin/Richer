@@ -29,10 +29,11 @@ struct HotkeysSettingsView: View {
             Section("Captions") {
                 ShortcutRecorder(name: .captionBar, label: "Toggle captions bar", library: coordinator.skills)
             }
-            Section("Input window") {
-                ShortcutRecorder(name: .inputWindow, label: "Open input window", library: coordinator.skills)
+            Section("Windows") {
+                ShortcutRecorder(name: .floatingWindow, label: "Open Floating Window", library: coordinator.skills)
+                ShortcutRecorder(name: .standardWindow, label: "Open Standard Window", library: coordinator.skills)
                 ShortcutRecorder(name: .searchChats, label: "Search chats", library: coordinator.skills)
-                Text("Global ⌘P replaces Print in other apps. Change or clear it here to restore Print.")
+                Text("Search chats works only in the standard window.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

@@ -9,12 +9,12 @@ A native macOS task panel for text, images and documents. Richer uses SwiftUI, A
 
 The input window opens directly with model, skill, microphone and attachment controls. Press Down Arrow to see skills. Adding attachments keeps the skill picker closed. Only one copy of this version can own the menu bar and global shortcuts per user.
 
-- Press **⌥A** to open Richer. Supported applications expose selected text via Accessibility. Finder selection and dedicated action shortcuts can use the copy fallback. Enable **General → Open without selection** for an empty launch.
+- Press **⌥A** to open the floating window. Supported applications expose selected text via Accessibility. Finder selection and dedicated action shortcuts can use the copy fallback. Enable **General → Open without selection** for an empty launch.
 - Drop files on the panel or menu bar icon, use **＋**, or paste. Click an attachment to preview extracted text, select PDF pages or include a vision image. Use the context menu to reorder or retry. Vision images are converted to JPEG, up to 2048 pixels on the longest side.
 - Choose a connection directly in the panel. Click its model name to switch models. The row’s **…** menu contains manual model entry, ChatGPT refresh and editing. Search appears with more than five connections or more than twelve model options on a connection. Sign in through ChatGPT’s browser authorization, enter an API token, or use Ollama. **Test connection** queries the model list without sending your draft. Availability depends on the account and endpoint. **Use as default** changes the persistent choice.
 - Type a question and press Return, or use **/** to filter skills. Shift-Return inserts a newline. Escape dismisses the picker or hides an idle panel. Use the stop icon to cancel. During generation, Return submits more text. Richer schedules follow-ups after the current reply and pauses on errors or changed inputs. Use the queue menu to recover a draft. For a single active CLI task, compatible text goes to the running agent via Codex turn/steer, Claude Code streaming stdin or OpenCode ACP. Acceptance depends on the installed CLI. Unconfirmed messages can be moved back to the editor and are never automatically resent. Use **New task** to clear conversation context. Choose **… → Close** to discard the current task.
 - To work on the latest answer, switch skills (for example, Refine → Translate), leave the field empty and press Return. A new draft takes precedence. Selecting the next skill during generation lets the current answer finish before the switch.
-- **⌥A** opens a fresh floating task. Use the expand button to move the same editor to a standard window and back. Pin is in the floating window’s More menu. **⌘P** opens the standard window and focuses search. This overrides Print globally until changed or cleared in **Settings → Hotkeys**. Use **⌘N** for a new task, **⇧⌘S** for the sidebar and **⌃⌘F** for full screen.
+- Choose **Open Floating Window** for a fresh temporary task or **Open Standard Window** to focus the chat editor. The standard window shortcut is unassigned by default. Use the expand button to move the same editor to a standard window and back. Pin is in the floating window’s More menu. **⌘P** focuses search only in the active standard window. Other apps keep their Print shortcut. Use **⌘N** for a new task, **⇧⌘S** for the sidebar and **⌃⌘F** for full screen.
 - Search and continue chats from the sidebar. Group by agent or date. Right-click to pin, rename, rerun, copy or delete. Completed answers are saved on this Mac by default, including MCP and attachment sessions. Earlier unsaved sessions cannot be recovered. **Settings → General → History** controls saving, file paths, expiration and deletion. The default is Forever. Expiry runs from the last saved answer. **More → Temporary chat** starts an unsaved Richer conversation.
 - **Appearance** controls the app theme, background transparency and input and output text size. Captions follow the app by default. Turn off **Follow global appearance** to choose a caption tint, text color, size and transparency. Reduce Transparency in macOS takes precedence.
 - Use **⌘V** for text, files and screenshots. The camera button captures an area into the current task. New image attachments include the image and OCR text by default. Change this in **General** or in the image preview. Clipboard prefill is off by default. If enabled it only runs on an empty Ask Richer invocation and skips marked concealed or transient data.
@@ -122,7 +122,9 @@ Dictionary lookup opens a compact popup. Writing shortcuts open the same task pa
 | `⌥⇧D` | Look up selection (popup) |
 | `⌥⇧S` | Capture a screen region, OCR, then pick an action |
 | `⌥⇧C` | Toggle live captions |
-| `⌥A` | Open the input window |
+| `⌥A` | Open Floating Window |
+| Unassigned | Open Standard Window |
+| `⌘P` | Search chats in the standard window |
 
 All rebindable in *Settings → Hotkeys*.
 

@@ -372,8 +372,12 @@ struct ShortcutRecorder: View {
     @State private var conflict = ""
     var body: some View {
         KeyboardShortcuts.Recorder(label, name: name) { value in
+            // Saving a shortcut registers it globally, including on conflict rollback.
+            defer { KeyboardShortcuts.disable(.searchChats) }
             let extra: [(KeyboardShortcuts.Name, String)] = [
-                (.inputWindow, "Richer"), (.searchChats, String(localized: "Search chats")), (.captionBar, "Captions"), (.screenshotOCR, "OCR"),
+                (.floatingWindow, String(localized: "Open Floating Window")),
+                (.standardWindow, String(localized: "Open Standard Window")),
+                (.searchChats, String(localized: "Search chats")), (.captionBar, "Captions"), (.screenshotOCR, "OCR"),
             ]
             let names = extra + library.list.map { ($0.shortcut, $0.displayName) }
             if let value,
@@ -383,6 +387,7 @@ struct ShortcutRecorder: View {
             {
                 conflict = String(localized: "Already assigned to") + " " + hit.1
                 KeyboardShortcuts.setShortcut(previous, for: name)
+                if hit.0 != .searchChats { KeyboardShortcuts.enable(hit.0) }
             } else {
                 previous = value
                 conflict = ""

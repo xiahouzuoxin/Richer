@@ -42,6 +42,10 @@ final class ChatWindow: NSWindow, ChatEditorWindow {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased()
         if attachedSheet == nil {
+            if isKeyWindow, let owner, HotkeyManager.matchesChatSearch(event) {
+                if !event.isARepeat { owner.showStandard(search: true) }
+                return true
+            }
             if flags == .command && key == "n" { owner?.viewModel?.newTask?(); return true }
             if flags == .command && key == "w" { performClose(nil); return true }
             if flags == .command && key == "m" { miniaturize(nil); return true }
@@ -65,7 +69,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         return saved > 0 ? saved : 228
     }()
     let browser = SidebarState()
-    private var wantsPanel = false
+    private var afterFullScreen: (() -> Void)?
     private var floatingSize = NSSize(width: 660, height: 170)
     private var host: NSView?
     var viewModel: InputViewModel? { browser.current }
@@ -180,8 +184,10 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         self.panel = panel
     }
 
-    func openBrowser() {
+    func showStandard(search: Bool) {
+        afterFullScreen = nil
         if window == nil { toggleMode() } else { present() }
+        guard search, window != nil else { return }
         if sidebar?.superview == nil { toggleSidebar() }
         browser.searchRequest += 1
     }
@@ -230,13 +236,29 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         sidebarWidth = sidebar.frame.width
     }
 
+    func prepareFloating(_ action: @escaping () -> Void) {
+        guard window?.attachedSheet == nil, panel?.attachedSheet == nil else { return }
+        if let window, window.styleMask.contains(.fullScreen) {
+            exitFullScreen(window) { [weak self] in self?.prepareFloating(action) }
+            return
+        }
+        if window != nil { toggleMode(presentPanel: false) }
+        if window == nil { action() }
+    }
+
+    private func exitFullScreen(_ window: NSWindow, then action: @escaping () -> Void) {
+        let exiting = afterFullScreen != nil
+        afterFullScreen = action
+        if !exiting { window.toggleFullScreen(nil) }
+    }
+
     func toggleMode(presentPanel: Bool = true) {
         guard let vm = viewModel, let host, let coordinator,
               let container = coordinator.modelContainer,
               panel?.attachedSheet == nil, window?.attachedSheet == nil else { return }
         if let window {
             if window.styleMask.contains(.fullScreen) {
-                if !wantsPanel { wantsPanel = true; window.toggleFullScreen(nil) }
+                exitFullScreen(window) { [weak self] in self?.toggleMode() }
                 return
             }
             releaseWindow()
@@ -297,13 +319,15 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
-        if wantsPanel { wantsPanel = false; toggleMode() }
+        let action = afterFullScreen
+        afterFullScreen = nil
+        action?()
     }
 
-    func windowDidFailToExitFullScreen(_ window: NSWindow) { wantsPanel = false }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { afterFullScreen = nil }
 
     private func releaseWindow() {
-        wantsPanel = false
+        afterFullScreen = nil
         window?.delegate = nil
         window?.makeFirstResponder(nil)
         workspace?.delegate = nil

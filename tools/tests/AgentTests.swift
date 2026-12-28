@@ -782,7 +782,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             for text in ["帮我把这句话写得更自然：会议改到周五了。", "再简短一点"] {
                 chatVM.inputText = text
                 chatVM.session.prepare(chatVM, context: container.mainContext)
-                for _ in 0..<100 where chatVM.session.running { try await Task.sleep(for: .milliseconds(5)) }
+                for _ in 0..<500 where chatVM.session.running { try await Task.sleep(for: .milliseconds(5)) }
+                precondition(!chatVM.session.running && chatVM.session.error == nil, "Test reply not ready")
             }
             chatVM.inputText = ""
             try await snapshot("chat", InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
@@ -791,7 +792,9 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await coordinator.resume(record)
             try await Task.sleep(for: .milliseconds(180))
             guard let warm = coordinator.inputController.viewModel else { fatalError("No panel") }
-            precondition(warm.session.chat.turns.count == 2 && warm.inputText.isEmpty && !warm.session.running)
+            precondition(warm.session.chat.turns.count == 2, "Restored turn count")
+            precondition(warm.inputText.isEmpty, "Restored editor must be empty")
+            precondition(!warm.session.running, "History restore ran a request")
             precondition(warm.session.chat.provider == nil)
             warm.hide()
             coordinator.openInputWindow()
@@ -828,7 +831,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await snapshot("taskNav", InputView(viewModel: draftVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 170)
             let preserved = draftVM.session.chat.id
             let editorHost = sharedPanel.contentView!
-            draftVM.switchWindow()
+            coordinator.openStandardWindow()
             try await Task.sleep(for:.milliseconds(350))
             let standard = coordinator.inputController.window!
             precondition(standard.styleMask.contains(.resizable) && standard.styleMask.contains(.miniaturizable))
@@ -877,10 +880,20 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let dividerPixel = shot.colorAt(x:dividerX,y:shot.pixelsHigh/2)!
             precondition(dividerPixel.alphaComponent > 0.98, "Wallpaper visible through split divider")
             try shot.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:path).deletingLastPathComponent().appendingPathComponent("panel.workspace.png"))
-            coordinator.openHistoryWindow()
+            coordinator.openStandardWindow()
+            let searchKey = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:.command,timestamp:0,
+                windowNumber:standard.windowNumber,context:nil,characters:"p",charactersIgnoringModifiers:"p",
+                isARepeat:false,keyCode:35)!
+            precondition(!HotkeyManager.searchRegisteredGlobally)
+            precondition(standard.performKeyEquivalent(with:searchKey), "Local search shortcut")
             try await Task.sleep(for:.milliseconds(180))
             precondition(coordinator.inputController.window === standard)
             precondition((standard.firstResponder as? NSTextView)?.isFieldEditor == true, "Search focus")
+            coordinator.openStandardWindow()
+            precondition(coordinator.inputController.window === standard && standard.firstResponder === standard.initialFirstResponder)
+            precondition(coordinator.inputController.viewModel === draftVM && draftVM.session.chat.id == preserved)
+            print("PASS: local Command-P focuses search without a global registration")
+            print("PASS: standard window action restores composer focus and reuses the active draft")
             draftVM.toggleSidebar()
             try await Task.sleep(for:.milliseconds(100))
             precondition(editorHost.bounds.width > 900, "Collapsed sidebar")
@@ -901,7 +914,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let activeID = slowSession.chat.id
             slowSession.prepare(pendingVM,context:container.mainContext,clearDraft:true)
             precondition(slowSession.running,slowSession.error ?? "no running session")
-            pendingVM.switchWindow()
+            coordinator.openStandardWindow()
             if let editor = coordinator.inputController.window?.initialFirstResponder as? NSTextView {
                 editor.doCommand(by:#selector(NSResponder.cancelOperation(_:)))
             } else { preconditionFailure("Missing editor while running") }
@@ -951,6 +964,13 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await Task.sleep(for:.milliseconds(200))
             precondition(coordinator.inputController.window != nil && pendingVM.session.chat.id == activeID)
             print("PASS: streaming session survives window and task switches, retains attachment and persists once, close and reopen")
+            pendingVM.inputText = "preserved from standard"
+            coordinator.openFloatingWindow()
+            precondition(coordinator.inputController.window == nil && coordinator.inputController.panel?.isVisible == true)
+            precondition(coordinator.inputController.viewModel?.session.temporary == true)
+            coordinator.inputController.viewModel?.previousTask?()
+            precondition(coordinator.inputController.viewModel === pendingVM && pendingVM.inputText == "preserved from standard")
+            print("PASS: floating action opens a fresh temporary task and preserves the previous standard draft")
             coordinator.stop()
             print("PASS: single panel, previous and next saved session, multiple editable drafts, new and forward boundary")
             print("PASS: resume without sending, fresh default on reopen, no stale messages, separate draft")

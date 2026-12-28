@@ -9,8 +9,6 @@ final class StatusItemController: NSObject {
     private lazy var popover: NSPopover = {
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.contentViewController = NSHostingController(
-            rootView: MenuBarContent().environment(coordinator).modelContainer(container))
         return popover
     }()
 
@@ -38,6 +36,10 @@ final class StatusItemController: NSObject {
         if popover.isShown {
             popover.performClose(nil)
         } else {
+            // Read current bindings when the menu opens, including newly assigned shortcuts.
+            popover.contentViewController = NSHostingController(
+                rootView: MenuBarContent(closeMenu: { [weak popover] in popover?.close() })
+                    .environment(coordinator).modelContainer(container))
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
     }

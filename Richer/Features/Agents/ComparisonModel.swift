@@ -2,8 +2,8 @@ import Foundation
 import Observation
 
 @Observable @MainActor
-final class CardViewModel {
-    let card: ActionCard
+final class ComparisonModel {
+    let card: AgentProfile
     let session: TaskSession
     let store: ProviderStore
     var isExpanded = false
@@ -29,15 +29,17 @@ final class CardViewModel {
         return session.skill.symbol
     }
     var headerLabel: String {
+        if !card.name.isEmpty { return card.name }
         if case .refine = card.action { return refineOptions.label }
         return session.skill.displayName
     }
 
-    init(card: ActionCard, store: ProviderStore, materials: Materials, skill: Skill) {
+    init(card: AgentProfile, store: ProviderStore, materials: Materials, skill: Skill) {
         self.card = card
         self.store = store
         session = TaskSession(materials: materials)
         session.retainsConversation = false
+        session.agent = card
         session.skill = skill
         session.skill.providerID = card.providerID
         if case .refine(let options) = card.action { refineOptions = options }
@@ -58,7 +60,7 @@ final class CardViewModel {
     func collapse() { isExpanded = false }
 }
 
-struct CardBatch: Identifiable {
+struct ComparisonBatch: Identifiable {
     let id = UUID()
-    let entries: [(CardViewModel, TaskPlan)]
+    let entries: [(ComparisonModel, TaskPlan)]
 }

@@ -29,6 +29,7 @@ struct MCPTool: Identifiable {
     let name: String
     let hint: String
     let schema: String
+    let readOnly: Bool
     var id: String { name }
 }
 
@@ -87,7 +88,8 @@ final class MCPClient {
                 guard let name = row["name"] as? String, !name.isEmpty, name.utf8.count <= 256,
                       let schema = row["inputSchema"] as? Object, !found.contains(where: { $0.name == name }),
                       found.count < 500 else { throw TaskIssue("Invalid or oversized MCP catalog.") }
-                found.append(MCPTool(name: name, hint: row["description"] as? String ?? "", schema: try Self.json(schema)))
+                found.append(MCPTool(name: name, hint: row["description"] as? String ?? "", schema: try Self.json(schema),
+                    readOnly: (row["annotations"] as? Object)?["readOnlyHint"] as? Bool == true))
             }
             guard let cursor = page["nextCursor"] as? String, !cursor.isEmpty else {
                 tools = found

@@ -40,7 +40,7 @@ struct MCPSettings: View {
         .sheet(item: $editing) { server in
             MCPServerEditor(server: server, existing: registry.servers) { saved in
                 var list = registry.servers
-                if let i = list.firstIndex(where: { $0.id == saved.id }) { list[i] = saved }
+                if let i = list.firstIndex(where: { $0.id == server.id }) { list[i] = saved }
                 else { list.append(saved) }
                 registry.servers = list
                 error = ""
@@ -117,12 +117,19 @@ struct MCPServerEditor: View {
             }
             let old = existing.first { $0.id == value.id }
             let token = value.local || forget ? "" : secret.trimmingCharacters(in: .whitespacesAndNewlines)
-            value.hasToken = !value.local && !forget && (!token.isEmpty || (old?.hasToken == true && old?.endpoint == value.endpoint))
+            let changed = old.map { $0.endpoint != value.endpoint || $0.local != value.local || $0.arguments != value.arguments } ?? false
+            // Bind grants and credentials to this precise endpoint.
+            if changed { value.id = UUID() }
+            value.hasToken = !value.local && !forget && (!token.isEmpty || (!changed && old?.hasToken == true))
             try value.validate()
             if !token.isEmpty {
                 guard KeychainStore.shared.save(token, account: value.account) else { throw TaskIssue("Keychain save failed.") }
-            } else if old?.hasToken == true && !value.hasToken {
-                guard KeychainStore.shared.delete(account: value.account) else { throw TaskIssue("Keychain delete failed.") }
+            }
+            if let old, old.hasToken && (changed || !value.hasToken) {
+                guard KeychainStore.shared.delete(account: old.account) else {
+                    if changed && value.hasToken { _ = KeychainStore.shared.delete(account: value.account) }
+                    throw TaskIssue("Keychain delete failed.")
+                }
             }
             save(value)
             dismiss()

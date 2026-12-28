@@ -17,10 +17,22 @@ import SwiftData
             let skill = Skill(name: "Release notes", instruction: "Summarize the changes")
             library.save(skill)
             let cards = [
-                ActionCard(providerID: id, action: .skill(skill.id)),
-                ActionCard(providerID: id, action: .refine(.polish), enabled: false),
+                AgentProfile(providerID: id, action: .skill(skill.id)),
+                AgentProfile(providerID: id, action: .refine(.polish), enabled: false),
             ]
-            preferences.set(try JSONEncoder().encode(cards), forKey: "testCards")
+            let encoded = try JSONEncoder().encode(cards)
+            let rows = try JSONSerialization.jsonObject(with: encoded) as! [[String: Any]]
+            let legacy = rows.map { row in row.filter { ["id", "providerID", "action", "enabled"].contains($0.key) } }
+            let backup = try JSONSerialization.data(withJSONObject: legacy)
+            preferences.set(backup, forKey: "richer.cards.v1")
+            let store = AgentStore(defaults: preferences)
+            precondition(store.agents == cards && store.agents.allSatisfy { $0.included && $0.servers.isEmpty })
+            var edited = cards[0]
+            edited.name = "Writer"
+            edited.model = "demo"
+            store.update(edited)
+            precondition(preferences.data(forKey: "richer.cards.v1") == backup)
+            print("PASS: legacy migration preserves order, IDs, enabled flags, actions and rollback bytes")
             preferences.set(try JSONEncoder().encode(shortcut), forKey: "testBinding")
             preferences.synchronize()
             print("PASS: isolated skill, card and shortcut fixture serialization")
@@ -32,10 +44,10 @@ import SwiftData
             guard let skill = library.list.first(where: { $0.name == "Release notes" }) else { fatalError() }
             let recovered = try JSONDecoder().decode(
                 KeyboardShortcuts.Shortcut.self, from: preferences.data(forKey: "testBinding")!)
-            let cards = try JSONDecoder().decode([ActionCard].self, from: preferences.data(forKey: "testCards")!)
+            let cards = AgentStore(defaults: preferences).agents
             precondition(
                 recovered == shortcut && cards.count == 2 && cards.first?.action.skillID == skill.id
-                    && !cards[1].enabled)
+                    && !cards[1].enabled && cards[0].name == "Writer" && cards[0].model == "demo")
             print("PASS: second process loaded skill, card order, disabled flag and shortcut value from isolated suite")
             let container = try ModelContainer(
                 for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))

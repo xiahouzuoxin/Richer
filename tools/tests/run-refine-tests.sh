@@ -9,7 +9,7 @@ swiftc -parse-as-library -module-name RefineMigrationTests -module-cache-path "$
 swiftc -parse-as-library -module-name RefineMigrationTests -module-cache-path "$test_dir/modules" \
   Richer/Core/LLM/LLMClient.swift Richer/Core/Prompting/PromptTemplate.swift \
   Richer/Core/Prompting/DefaultPrompts.swift Richer/Features/Refine/RefineOptions.swift Richer/Features/Refine/RefinePromptStore.swift \
-  Richer/Features/Cards/ActionCard.swift Richer/Features/History/HistoryEntry.swift \
+  Richer/Features/Agents/AgentProfile.swift Richer/Features/History/HistoryEntry.swift \
   Richer/Features/History/HistoryStore.swift tools/tests/RefineTests.swift \
   -o "$test_dir/refine-tests"
 "$test_dir/refine-tests" "$test_dir/history.store"

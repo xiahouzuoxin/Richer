@@ -84,7 +84,7 @@ private struct StreamFixture: LLMClient {
         let controller = InputWindowController()
         func makeVM() -> InputViewModel {
             InputViewModel(
-                providerStore: store, actionCardStore: ActionCardStore(),
+                providerStore: store, agentStore: AgentStore(),
                 library: SkillLibrary(defaults: preferences),
                 session: TaskSession { _, _ in StreamFixture() })
         }

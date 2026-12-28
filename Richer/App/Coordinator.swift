@@ -35,10 +35,11 @@ final class Coordinator {
     private var cleanup: Task<Void, Never>?
     let providerStore: ProviderStore
 
-    init(providerStore: ProviderStore? = nil) {
+    init(providerStore: ProviderStore? = nil, agentStore: AgentStore? = nil) {
+        self.agentStore = agentStore ?? AgentStore()
         self.providerStore = providerStore ?? ProviderStore()
     }
-    let actionCardStore = ActionCardStore()
+    let agentStore: AgentStore
     var modelContainer: ModelContainer?
 
     func start() {
@@ -48,6 +49,7 @@ final class Coordinator {
                 try? await Task.sleep(for: .seconds(3600))
             }
         }
+        agentStore.onChange = { [weak self] in self?.bindShortcuts() }
         skills.onChange = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
         // Prepare the native editor after the menu bar is installed. Do not
@@ -61,13 +63,18 @@ final class Coordinator {
     }
 
     private func registerShortcuts() {
-        for var card in actionCardStore.cards
-        where card.enabled && !skills.list.contains(where: { $0.id == card.action.skillID }) {
+        for var card in agentStore.agents
+        where card.enabled && !card.automatic && !skills.list.contains(where: { $0.id == card.action.skillID }) {
             card.enabled = false
-            actionCardStore.update(card)
+            agentStore.update(card)
         }
+        bindShortcuts()
+    }
+
+    private func bindShortcuts() {
+        let choices = agentStore.available(skills.list).map { $0.choice(skills.list) }
         hotkeys.register(
-            skills: skills.list, invoke: { [weak self] in self?.invoke($0) },
+            skills: skills.list + choices, invoke: { [weak self] in self?.invoke($0) },
             screenshot: { [weak self] in self?.handleScreenshotOCR() },
             captions: { [weak self] in self?.openCaptionBar() },
             input: { [weak self] in self?.invoke(.free) })
@@ -140,7 +147,7 @@ final class Coordinator {
     private func slot(_ vm: InputViewModel) -> TaskSlot {
         let session = vm.session
         if !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
-            || !session.materials.items.isEmpty || vm.isRecording || session.skill.id == "cards"
+            || session.privateTools || session.computer != nil || !session.materials.items.isEmpty || vm.isRecording || session.skill.id == Skill.parallel.id
             || (session.output.isEmpty && !session.notes.isEmpty) { return .draft(vm) }
         if !session.chat.turns.isEmpty { return .saved(session.chat.id) }
         return session.output.isEmpty ? .blank : .draft(vm)
@@ -199,7 +206,7 @@ final class Coordinator {
     private func restoreSlot(_ item: TaskSlot, context: ModelContext) -> InputViewModel? {
         switch item {
         case .blank: return makeInput()
-        case .draft(let vm): return vm
+        case .draft(let vm): vm.refreshAgent(); return vm
         case .saved(let id):
             let request = FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.id == id })
             guard let entry = try? context.fetch(request).first, let turns = try? entry.conversation() else { return nil }
@@ -364,7 +371,7 @@ final class Coordinator {
 
     private func makeInput() -> InputViewModel {
         InputViewModel(
-            providerStore: providerStore, actionCardStore: actionCardStore,
+            providerStore: providerStore, agentStore: agentStore,
             library: skills)
     }
 
@@ -373,7 +380,7 @@ final class Coordinator {
         guard let modelContainer else { return }
         let base = returning ? inputController.viewModel : beginTask()
         let vm = transferred ?? base ?? makeInput()
-        if let skill { vm.session.skill = skill }
+        if let skill { vm.select(skill) }
         if let text = prefilledText { vm.inputText += (vm.inputText.isEmpty ? "" : "\n") + text }
         vm.onScreenshot = { [weak self] in self?.captureAttachment() }
         vm.onCaptions = { [weak self] in self?.openCaptionBar() }

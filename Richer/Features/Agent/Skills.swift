@@ -34,7 +34,7 @@ struct Skill: Codable, Identifiable, Equatable {
     }
     var displayName: String {
         if Self.defaults.contains(where: { $0.id == id && $0.name == name }) || id == "free"
-            || id == "cards"
+            || id == "compare-agents"
         {
             return String(localized: String.LocalizationValue(name))
         }
@@ -74,7 +74,7 @@ struct Skill: Codable, Identifiable, Equatable {
     static let free = Skill(
         id: "free", name: "Ask Richer",
         instruction: "Help with the user's request. Match their language.")
-    static let parallel = Skill(id: "cards", name: "Compare cards", symbol: "rectangle.stack")
+    static let parallel = Skill(id: "compare-agents", name: "Compare agents", symbol: "rectangle.stack")
 }
 
 @Observable @MainActor
@@ -327,7 +327,7 @@ struct SkillsView: View {
             }
         }.sheet(isPresented: $installing) {
             SkillInstaller(library: library) { item = $0 }
-        }.confirmationDialog("Delete skill and disable its linked cards?", isPresented: $deleting) {
+        }.confirmationDialog("Delete skill and disable its linked agents?", isPresented: $deleting) {
             Button("Delete", role: .destructive) {
                 library.remove(item)
                 item = Skill(name: "")
@@ -351,6 +351,7 @@ struct ShortcutRecorder: View {
     let name: KeyboardShortcuts.Name
     let label: LocalizedStringKey
     let library: SkillLibrary
+    var agents: AgentStore? = nil
     @State private var previous: KeyboardShortcuts.Shortcut?
     @State private var conflict = ""
     var body: some View {
@@ -358,7 +359,8 @@ struct ShortcutRecorder: View {
             let extra: [(KeyboardShortcuts.Name, String)] = [
                 (.inputWindow, "Richer"), (.captionBar, "Captions"), (.screenshotOCR, "OCR"),
             ]
-            let names = extra + library.list.map { ($0.shortcut, $0.displayName) }
+            let profiles = (agents?.agents ?? AgentStore().agents).map { $0.choice(library.list) }
+            let names = extra + (library.list + profiles).map { ($0.shortcut, $0.displayName) }
             if let value,
                 let hit = names.first(where: {
                     $0.0 != name && KeyboardShortcuts.getShortcut(for: $0.0) == value

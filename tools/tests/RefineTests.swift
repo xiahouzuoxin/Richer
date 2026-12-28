@@ -2,11 +2,28 @@ import Foundation
 import SwiftData
 
 // Minimal unrelated provider definitions keep these regression tests offline.
-enum ProviderKind { case llm, dictionary
+enum ProviderKind: String { case llm, dictionary
     var isLLMKind: Bool { self == .llm }
     var isDictionaryKind: Bool { self == .dictionary }
 }
-struct ProviderConfig { let label: String; let defaultModel: String }
+struct ProviderConfig {
+    let label: String
+    let defaultModel: String
+    let id = UUID()
+    let kind = ProviderKind.llm
+    let keychainKeyId: String? = nil
+    let baseURL = ""
+}
+struct ChatSession {
+    struct Turn: Codable {
+        let id: UUID
+        let question: String
+        let attachments: [String]
+        let skill, skillID, model, target, notes, answer: String
+    }
+    let turns: [Turn]
+    let id: UUID
+}
 
 @main struct RefineTests {
     @MainActor static func main() throws {
@@ -29,7 +46,7 @@ struct ProviderConfig { let label: String; let defaultModel: String }
         let cardJSON = """
         {"id":"00000000-0000-0000-0000-000000000001","providerID":"00000000-0000-0000-0000-000000000002","action":{"refine":{"_0":"professional"}},"enabled":false}
         """
-        let card = try decoder.decode(ActionCard.self, from: Data(cardJSON.utf8))
+        let card = try decoder.decode(AgentProfile.self, from: Data(cardJSON.utf8))
         precondition(!card.enabled && card.action.label.contains(RefineTone.professional.label))
         for tone in RefineTone.allCases {
             for length in RefineLength.allCases {
@@ -66,8 +83,8 @@ struct ProviderConfig { let label: String; let defaultModel: String }
                              replyContext: "Ask what time")
         let replies = try context.fetch(FetchDescriptor<HistoryEntry>()).filter { $0.kind == .reply }
         precondition(replies.count == 1 && replies[0].replyContext == "Ask what time")
-        let replyCard = ActionCard(providerID: UUID(), action: .reply)
-        let decodedReply = try decoder.decode(ActionCard.self, from: encoder.encode(replyCard))
+        let replyCard = AgentProfile(providerID: UUID(), action: .reply)
+        let decodedReply = try decoder.decode(AgentProfile.self, from: encoder.encode(replyCard))
         precondition(decodedReply == replyCard && decodedReply.action.historyKind == .reply)
         precondition(decodedReply.action.compatibleProviderKinds(.llm) && !decodedReply.action.compatibleProviderKinds(.dictionary))
         let legacy = HistoryEntry(kind: .refine, originalText: "Old", resultText: "Old result",

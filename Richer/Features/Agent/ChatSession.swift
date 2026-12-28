@@ -20,6 +20,7 @@ struct ChatSession {
         let model: String
         let target: String
         let notes: String
+        var agentID: UUID?
         var answer = ""
         var pictures: [Data]?
         var textParts: [String]?
@@ -52,7 +53,7 @@ struct ChatSession {
         pending = Turn(id: plan.id, question: plan.input, attachments: attachments,
                        skill: plan.skill.displayName, skillID: plan.skill.id, model: plan.provider.defaultModel,
                        target: plan.target, notes: plan.skill.id == "reply" ? plan.notes : "",
-                       inputs: inputs.isEmpty ? nil : inputs)
+                       agentID: plan.agentID, inputs: inputs.isEmpty ? nil : inputs)
     }
 
     mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil) {

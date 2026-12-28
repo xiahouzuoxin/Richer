@@ -48,18 +48,18 @@ final class InputViewModel {
     private var sttCommittedSuffix: String = ""
 
     let providerStore: ProviderStore
-    let actionCardStore: ActionCardStore
+    let agentStore: AgentStore
 
-    private(set) var cardViewModels: [UUID: CardViewModel] = [:]
+    private(set) var comparisons: [UUID: ComparisonModel] = [:]
 
     init(
         providerStore: ProviderStore,
-        actionCardStore: ActionCardStore, library: SkillLibrary, session: TaskSession? = nil
+        agentStore: AgentStore, library: SkillLibrary, session: TaskSession? = nil
     ) {
         self.session = session ?? TaskSession()
         self.library = library
         self.providerStore = providerStore
-        self.actionCardStore = actionCardStore
+        self.agentStore = agentStore
     }
 
     var isRecording: Bool { speechRecognizer.isRecording }
@@ -196,38 +196,67 @@ final class InputViewModel {
         }
     }
 
+    var agentChoices: [Skill] {
+        agentStore.available(library.list).map { $0.choice(library.list) }
+    }
+
+    func select(_ choice: Skill) {
+        let agent = agentStore.agents.first { $0.shortcutID == choice.id }
+        if session.agent != nil || agent != nil {
+            session.override = nil
+            session.options = .polish
+        }
+        session.agent = agent
+        if let agent, let resolved = agent.resolve(library.list) {
+            session.skill = resolved
+            if case .refine(let options) = agent.action { session.options = options }
+        } else {
+            session.skill = choice.id.hasPrefix("agent.") ? .free : choice
+        }
+        session.retry = nil
+        session.pending = nil
+    }
+
+    func refreshAgent() {
+        guard let profile = session.agent else { return }
+        let current = agentStore.agents.first { $0.id == profile.id }
+        if current != profile || current?.resolve(library.list) != session.skill {
+            session.stop()
+            select(current?.resolve(library.list) == nil ? .free : profile.choice(library.list))
+        }
+    }
+
     func rebuildViewModels() {
-        var next: [UUID: CardViewModel] = [:]
-        for card in enabledCards {
+        var next: [UUID: ComparisonModel] = [:]
+        for card in comparisonAgents {
             // Reuse the existing view model only if the card's content hasn't changed.
-            // CardViewModel snapshots `card` at init, so any edit (action, provider,
+            // ComparisonModel snapshots `card` at init, so any edit (action, provider,
             // refine mode) needs a fresh view model to render correctly.
-            guard var skill = library.list.first(where: { $0.id == card.action.skillID }) else { continue }
-            skill.providerID = card.providerID
-            if let existing = cardViewModels[card.id], existing.card == card, existing.session.skill == skill {
+            guard let skill = card.resolve(library.list) else { continue }
+            if let existing = comparisons[card.id], existing.card == card, existing.session.skill == skill {
                 next[card.id] = existing
             } else {
-                next[card.id] = CardViewModel(
+                next[card.id] = ComparisonModel(
                     card: card, store: providerStore, materials: session.materials, skill: skill)
             }
         }
-        for (id, old) in cardViewModels where next[id] !== old { old.cancel() }
-        cardViewModels = next
+        for (id, old) in comparisons where next[id] !== old { old.cancel() }
+        comparisons = next
     }
 
-    var enabledCards: [ActionCard] {
-        actionCardStore.cards.filter { card in
-            card.enabled && library.list.contains { $0.id == card.action.skillID && $0.enabled }
-        }
+    var comparisonAgents: [AgentProfile] {
+        agentStore.available(library.list).filter(\.included)
     }
 
     func cancelAll() {
-        for vm in cardViewModels.values { vm.cancel() }
+        for vm in comparisons.values { vm.cancel() }
     }
 
     func resetForFreshInput() {
         session.invalidate()
         session.materials.clear()
+        session.agent = nil
+        session.computer = nil
         session.skill = .free
         session.override = nil
         session.notes = ""
@@ -245,14 +274,14 @@ final class InputViewModel {
     }
 
     func resetAllResults() {
-        for vm in cardViewModels.values {
+        for vm in comparisons.values {
             vm.collapse()
             vm.reset()
         }
     }
 
-    var hasTranslateCard: Bool {
-        enabledCards.contains { card in
+    var hasTranslationAgent: Bool {
+        comparisonAgents.contains { card in
             if case .translate = card.action { return true } else { return false }
         }
     }

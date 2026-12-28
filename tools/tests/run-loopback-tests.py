@@ -5,10 +5,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
 import sys
-from threading import Thread
+from threading import Thread, Barrier
 import time
 
 requests = []
+parallel = Barrier(2, timeout=5)
 
 
 def mcp(data):
@@ -24,7 +25,7 @@ def mcp(data):
             result = {"tools": [], "nextCursor": "page2"}
         else:
             assert data["params"]["cursor"] == "page2"
-            result = {"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}
+            result = {"tools": [{"name": "echo", "annotations": {"readOnlyHint": True}, "inputSchema": {"type": "object"}}]}
     else:
         assert method == "tools/call" and data["params"]["name"] == "echo"
         value = data["params"]["arguments"]["value"]
@@ -66,6 +67,9 @@ class Endpoint(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/x-ndjson")
         self.end_headers()
         parts = ["第一段", "第二段"]
+        if model in ("side-a", "side-b"):
+            parallel.wait()
+            parts = [model]
         if model == "dialog":
             turn = requests.count("dialog")
             expected = ["Start", "Part 1", "Continue", "Part 2", "Shorten it"][:turn*2-1]
@@ -98,5 +102,5 @@ if __name__ == "__main__":
                            env=env, check=True, timeout=90)
         finally:
             server.shutdown()
-    assert sorted(requests) == ["dialog"] * 3 + ["slow", "success", "unavailable"], requests
-    print("PASS: loopback received exactly six explicit requests")
+    assert sorted(requests) == ["dialog"] * 3 + ["side-a", "side-b", "slow", "success", "unavailable"], requests
+    print("PASS: loopback received exactly eight explicit model requests")

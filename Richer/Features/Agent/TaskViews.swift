@@ -247,6 +247,10 @@ struct TaskResultView: View {
                     } label: { Image(systemName: "doc.on.doc") }.help("Copy result")
                 }
             }
+            if !session.steps.isEmpty {
+                Text(verbatim: session.steps.joined(separator: " → ")).font(.caption).lineLimit(2).foregroundStyle(.secondary)
+            }
+            if let grant = session.grant { AgentGrantView(session: session, grant: grant) }
             if let error = session.error { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
             if let entry = session.entry {
                 ScrollView { DictionaryEntryView(entry: entry, onAddToWordbook: wordbookHandler) }

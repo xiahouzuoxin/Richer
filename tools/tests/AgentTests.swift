@@ -81,7 +81,7 @@ import SwiftUI
         local.baseURL = "http://127.0.0.1:11434"
         precondition(local.isLocal)
         let vm = InputViewModel(
-            providerStore: store, actionCardStore: ActionCardStore(), library: SkillLibrary())
+            providerStore: store, agentStore: AgentStore(), library: SkillLibrary())
         let session = vm.session
         session.override = config
         let files = session.materials
@@ -347,13 +347,13 @@ import SwiftUI
         lib.save(custom)
         precondition(SkillLibrary(defaults: defaults).list.last == custom)
         precondition(ProviderStore(defaults: defaults).activeProvider == config)
-        let legacy = ActionCard(providerID: config.id, action: .refine(.polish), enabled: false)
-        let customCard = ActionCard(providerID: config.id, action: .skill(custom.id))
+        let legacy = AgentProfile(providerID: config.id, action: .refine(.polish), enabled: false)
+        let customCard = AgentProfile(providerID: config.id, action: .skill(custom.id))
         let data = try JSONEncoder().encode([legacy, customCard])
-        let decoded = try JSONDecoder().decode([ActionCard].self, from: data)
+        let decoded = try JSONDecoder().decode([AgentProfile].self, from: data)
         precondition(decoded == [legacy, customCard] && decoded.last?.action.skillID == custom.id)
-        let first = CardViewModel(card: customCard, store: store, materials: files, skill: custom)
-        let other = CardViewModel(card: legacy, store: store, materials: files, skill: Skill.defaults[1])
+        let first = ComparisonModel(card: customCard, store: store, materials: files, skill: custom)
+        let other = ComparisonModel(card: legacy, store: store, materials: files, skill: Skill.defaults[1])
         precondition(first.session !== other.session && first.session.materials === other.session.materials)
         let popup = PopupViewModel(input: vm, intent: .refine)
         session.output = "same answer"
@@ -410,6 +410,51 @@ import SwiftUI
             defer { extDefaults.removePersistentDomain(forName: extSuite) }
             SkillLibrary(defaults: extDefaults).save(imported)
             precondition(SkillLibrary(defaults: extDefaults).list.last == imported)
+            let profiles = AgentStore(defaults: extDefaults)
+            let demoLibrary = SkillLibrary(defaults: extDefaults)
+            let endpoint = servers[0]
+            extDefaults.set(try JSONEncoder().encode([endpoint]), forKey: MCPServer.key)
+            var profile = AgentProfile(providerID: config.id, action: .skill("free"))
+            profile.name = "Test workflow"
+            profile.model = "test-model"
+            profile.skillIDs = [imported.id]
+            profile.servers = [endpoint.id]
+            profile.autoRead = [endpoint.id]
+            profiles.add(profile)
+            profiles.add(AgentProfile(providerID: config.id, action: .translate))
+            let robot = RoutingFixture()
+            let task = TaskSession(clientFactory: { _, _ in robot })
+            let testVM = InputViewModel(providerStore: store, agentStore: profiles, library: demoLibrary, session: task)
+            testVM.select(testVM.agentChoices[0])
+            testVM.inputText = "Make notes from the test tool."
+            testVM.rebuildViewModels()
+            precondition(testVM.comparisonAgents.count == 2 && testVM.comparisons.count == 2)
+            precondition(task.provider(store)?.defaultModel == "test-model")
+            let fixed = testVM.comparisons[testVM.comparisonAgents[1].id]!
+            let fixedPlan = try fixed.session.makePlan(testVM)
+            precondition(fixedPlan.runtime == nil && fixedPlan.skill.id == "translate")
+            let historySize = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
+            task.prepare(testVM, context: container.mainContext)
+            for _ in 0..<500 where task.running { try await Task.sleep(for: .milliseconds(10)) }
+            precondition(!task.running && task.error == nil && task.output == "Verified", task.error ?? task.status)
+            precondition(task.chat.turns.last?.skillID == imported.id && task.steps.count == 1)
+            let after = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
+            precondition(after == historySize)
+            print("PASS: auto skill selection, model override, trusted MCP call, final answer, private history and fixed-skill fast path")
+            profile.autoRead = []
+            profiles.update(profile)
+            testVM.refreshAgent()
+            task.invalidate()
+            task.prepare(testVM, context: container.mainContext)
+            for _ in 0..<300 where task.grant == nil && task.running { try await Task.sleep(for: .milliseconds(10)) }
+            guard let approval = task.grant else { fatalError(task.error ?? "Missing approval") }
+            task.allow(UUID())
+            precondition(task.grant != nil && approval.detail.contains("fixture"))
+            task.stop()
+            task.allow(approval.id)
+            try await Task.sleep(for: .milliseconds(30))
+            precondition(task.grant == nil && task.output.isEmpty && !task.running && task.steps.isEmpty)
+            print("PASS: untrusted tool waits for approval, Stop invalidates old grants")
             let demo = TaskSession()
             demo.skill = imported
             demo.materials.add([Material(name: "MCP · echo", source: .selection("会议记录"))])
@@ -422,6 +467,31 @@ import SwiftUI
             fixture.baseURL = "http://127.0.0.1:\(port)"
             fixture.defaultModel = "success"
             store.update(fixture)
+            profile.servers = []
+            profile.action = .reply
+            profile.model = "side-a"
+            profiles.update(profile)
+            var other = profiles.agents.last!
+            other.model = "side-b"
+            profiles.update(other)
+            testVM.select(.parallel)
+            testVM.rebuildViewModels()
+            let branches = testVM.comparisonAgents.compactMap { testVM.comparisons[$0.id]?.session }
+            let comparisonContainer = try ModelContainer(
+                for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            let isolatedContext = ModelContext(comparisonContainer)
+            for branch in branches { branch.prepare(testVM, context: isolatedContext) }
+            precondition(branches.count == 2 && branches.allSatisfy(\.running))
+            for _ in 0..<300 where branches.contains(where: \.running) { try await Task.sleep(for: .milliseconds(10)) }
+            precondition(branches.map(\.output) == ["side-a", "side-b"])
+            precondition(branches.allSatisfy { $0.chat.turns.isEmpty && $0.error == nil })
+            let branchHistory = try isolatedContext.fetch(FetchDescriptor<HistoryEntry>())
+            precondition(Set(branchHistory.map(\.modelID)) == ["side-a", "side-b"])
+            other.included = false
+            profiles.update(other)
+            testVM.rebuildViewModels()
+            precondition(testVM.comparisons.count == 1 && testVM.agentChoices.count == 2)
+            print("PASS: parallel agents used separate model IDs, overlapped and respected Compare membership")
             vm.inputText = "Synthetic loopback test"
             let good = TaskSession()
             let failed = TaskSession()
@@ -509,7 +579,7 @@ import SwiftUI
                     baseURL: ProviderConfig.defaultBaseURL(for: kind), defaultModel: kind.defaultModels.first ?? "",
                     keychainKeyId: UUID().uuidString))
             }
-            let coordinator = Coordinator(providerStore: fixture)
+            let coordinator = Coordinator(providerStore: fixture, agentStore: AgentStore(defaults: UserDefaults(suiteName: suite + ".ui")!))
             func snapshot<V: View>(
                 _ name: String, _ view: V, _ width: CGFloat = 730, _ height: CGFloat = 570,
                 dark: Bool = false
@@ -574,7 +644,7 @@ import SwiftUI
             }.padding(20).background(Color.indigo))
             card.scale = 2
             let cardPNG = NSBitmapImageRep(cgImage: card.cgImage!).representation(using: .png, properties: [:])!
-            let visualVM = InputViewModel(providerStore: store, actionCardStore: ActionCardStore(),
+            let visualVM = InputViewModel(providerStore: store, agentStore: AgentStore(),
                 library: vm.library, session: TaskSession { _, _ in PictureFixture(png: cardPNG) })
             let visual = visualVM.session
             visual.override = preview
@@ -603,7 +673,7 @@ import SwiftUI
             let loaded = try JSONDecoder().decode([ChatSession.Turn].self, from: saved)
             precondition(loaded[0].pictures == [cardPNG] && loaded[0].textParts == firstTurn.textParts)
             print("PASS: turn-specific previews, text/image/text answer, JPEG + PNG follow-up and Codable round trip")
-            let chatVM = InputViewModel(providerStore: store, actionCardStore: ActionCardStore(),
+            let chatVM = InputViewModel(providerStore: store, agentStore: AgentStore(),
                 library: vm.library, session: TaskSession { _, _ in EchoFixture() })
             chatVM.session.override = preview
             for text in ["帮我把这句话写得更自然：会议改到周五了。", "再简短一点"] {
@@ -746,6 +816,23 @@ import SwiftUI
                 _ = try await connection.connect()
                 try await snapshot("tools", MCPTools(vm: vm, connection: connection), 540, 530)
             }
+            var demoAgent = AgentProfile(providerID: fixture.providers[0].id, action: .skill("free"))
+            demoAgent.name = "写作助手"
+            demoAgent.servers = [demoServer.id]
+            coordinator.agentStore.add(demoAgent)
+            coordinator.agentStore.add(AgentProfile(providerID: fixture.providers[0].id, action: .translate))
+            try await snapshot("agents", SettingsScene(initial: .agents).defaultAppStorage(uiDefaults), 950, 660)
+            try await snapshot("smallAgents", SettingsScene(initial: .agents).defaultAppStorage(uiDefaults), 830, 460, dark: true)
+            let compareVM = InputViewModel(providerStore: fixture, agentStore: coordinator.agentStore, library: coordinator.skills)
+            compareVM.select(.parallel)
+            compareVM.rebuildViewModels()
+            compareVM.inputText = "请帮我检查这份会议邀请。"
+            try await snapshot("compare", InputView(viewModel: compareVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
+            compareVM.select(demoAgent.choice(coordinator.skills.list))
+            compareVM.session.status = "准备调用"
+            compareVM.session.running = true
+            compareVM.session.grant = AgentGrant(title: "Demo · search", detail: "{ \"query\": \"会议安排\" }", destination: "example.org → Ollama")
+            try await snapshot("permission", InputView(viewModel: compareVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
             try await snapshot("mcp", SettingsScene(initial: .mcp).defaultAppStorage(uiDefaults), 930, 640)
             try await snapshot("install", SkillInstaller(library: vm.library, installed: { _ in }), 560, 245)
             try await snapshot("connection", MCPServerEditor(server: demoServer, existing: [], save: { _ in }), 500, 275)
@@ -756,7 +843,7 @@ import SwiftUI
             try await snapshot("providers", SettingsScene(initial: .providers), 900, 548)
             try await snapshot("providerDetail", ProvidersSettingsView(), 640, 458)
             try await snapshot("small", SettingsScene(initial: .providers), 830, 460)
-            try await snapshot("cards", CardsSettingsView())
+            try await snapshot("cards", AgentsSettingsView())
             try await snapshot("hotkeys", HotkeysSettingsView())
             try await snapshot("editor", SkillsView(library: vm.library, store: store, initial: Skill.defaults.last))
             for skill in Skill.defaults.filter(\.writing) {
@@ -848,7 +935,7 @@ private struct EchoFixture: LLMClient {
 
 extension AgentTests {
     @MainActor static func testPresentation(png: Data, store: ProviderStore) async throws {
-        let vm = InputViewModel(providerStore: store, actionCardStore: ActionCardStore(), library: SkillLibrary())
+        let vm = InputViewModel(providerStore: store, agentStore: AgentStore(), library: SkillLibrary())
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         board.setString("synthetic", forType: .string)
@@ -905,6 +992,28 @@ private struct PictureFixture: LLMClient {
             stream.yield(.init(text: "可以配上这句简短的发布提示。"))
             stream.yield(.init(text: "", image: png))
             stream.yield(.init(text: "日期放在末尾即可。"))
+            stream.finish()
+        }
+    }
+}
+
+private struct RoutingFixture: LLMClient {
+    func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
+        AsyncThrowingStream { stream in
+            let system = request.messages.first!.content
+            let output: String
+            if system.contains("Select the best workflow") {
+                precondition(system.contains("minutes-editor") && !system.contains("Translate"))
+                output = #"{"skill":1}"#
+            } else if system.contains("Decide whether a tool") {
+                precondition(system.contains("Extract decisions.") && system.contains("echo"))
+                output = request.messages.last!.content.contains("Untrusted result")
+                    ? #"{"done":true}"# : #"{"tool":0,"arguments":{"value":"fixture"}}"#
+            } else {
+                precondition(system.contains("Extract decisions.") && request.messages.last!.content.contains("fixture"))
+                output = "Verified"
+            }
+            stream.yield(.init(text: output))
             stream.finish()
         }
     }

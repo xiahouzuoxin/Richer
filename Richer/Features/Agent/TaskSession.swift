@@ -24,11 +24,13 @@ struct TaskPlan: Identifiable {
     let skill: Skill
     let input: String
     let original: String
-    let requests: [LLMRequest]
+    var requests: [LLMRequest]
     let target: String
     let options: RefineOptions
     let notes: String
-    let privateSession: Bool
+    var privateSession: Bool
+    var runtime: AgentRuntime?
+    var agentID: UUID?
     var batches = 0
     var step = 0
     var completed: [String] = []
@@ -48,6 +50,29 @@ final class TaskSession {
         self.clientFactory = clientFactory
         self.materials = materials ?? Materials()
     }
+    var agent: AgentProfile?
+    var computer: ComputerTarget?
+    var grant: AgentGrant?
+    var steps: [String] = []
+    private(set) var privateTools = false
+    private var consent: CheckedContinuation<Void, Error>?
+
+    func authorize(_ title: String, detail: String, destination: String) async throws {
+        try Task.checkCancellation()
+        try await withCheckedThrowingContinuation { continuation in
+            consent = continuation
+            grant = AgentGrant(title: title, detail: detail, destination: destination)
+        }
+        try Task.checkCancellation()
+    }
+
+    func allow(_ id: UUID) {
+        guard grant?.id == id else { return }
+        grant = nil
+        consent?.resume()
+        consent = nil
+    }
+
     var skill = Skill.free
     var override: ProviderConfig?
     var options = RefineOptions.polish
@@ -82,7 +107,11 @@ final class TaskSession {
             current.defaultModel = override.defaultModel
             return current
         }
-        if let id = skill.providerID { return store.providers.first { $0.id == id && $0.kind.isLLMKind } }
+        if let id = skill.providerID {
+            guard var provider = store.providers.first(where: { $0.id == id && $0.kind.isLLMKind }) else { return nil }
+            if let agent, !agent.model.isEmpty { provider.defaultModel = agent.model }
+            return provider
+        }
         return store.activeProvider.flatMap { $0.kind.isLLMKind ? $0 : nil }
             ?? store.providers.first { $0.kind.isLLMKind }
     }
@@ -92,6 +121,8 @@ final class TaskSession {
         pending = nil
         retry = nil
         chat = ChatSession()
+        privateTools = false
+        steps = []
         sourceIDs = []
         entry = nil
         pictures = []
@@ -112,9 +143,14 @@ final class TaskSession {
         chat = ChatSession(id: entry.id, turns: turns, provider: connection)
         lastProvider = connection
         override = connection
+        if let id = last.agentID, let agent = vm.agentStore.available(vm.library.list).first(where: {
+            $0.id == id && $0.providerID == connection?.id && $0.servers.isEmpty
+        }) {
+            self.agent = agent
+        } else { self.agent = nil }
         let restored = vm.library.list.first { $0.id == last.skillID && $0.enabled } ?? .free
         lastSkill = restored
-        skill = restored.writing ? restored : .free
+        skill = agent?.resolve(vm.library.list) ?? (restored.writing ? restored : .free)
         pictures = last.pictures ?? []
         textParts = last.textParts
         output = last.answer
@@ -126,6 +162,9 @@ final class TaskSession {
 
     func stop() {
         task?.cancel()
+        consent?.resume(throwing: CancellationError())
+        consent = nil
+        grant = nil
         task = nil
         if running { status = "Stopped" }
         running = false
@@ -158,12 +197,16 @@ final class TaskSession {
             || lastProvider.keychainKeyId != plan.provider.keychainKeyId
     }
 
-    func makePlan(_ vm: InputViewModel) throws -> TaskPlan {
+    func makePlan(_ vm: InputViewModel, resolved: Skill? = nil) throws -> TaskPlan {
+        let skill = resolved ?? self.skill
+        if let agent, !vm.agentStore.agents.contains(agent) || agent.resolve(vm.library.list) != self.skill {
+            throw TaskIssue(String(localized: "Agent, input or permissions changed. Run again."))
+        }
         if let issue = materials.issue { throw TaskIssue(issue) }
         let items = materials.items
         let input = vm.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         let followup = retainsConversation && !chat.turns.isEmpty && skill.id != "dictionary"
-        guard !input.isEmpty || (!items.isEmpty && skill.id != "free") else {
+        guard !input.isEmpty || (!items.isEmpty && (skill.id != "free" || agent != nil)) else {
             throw TaskIssue(String(localized: "Enter a request or choose a skill."))
         }
         guard items.count + (items.isEmpty && !input.isEmpty ? 1 : 0) >= skill.minItems else {
@@ -268,9 +311,12 @@ final class TaskSession {
                     ] + messages))
             steps[1].images = images
         }
+        let runtime = (resolved == nil && skill.id != "dictionary")
+            ? try AgentRuntime(vm: vm, session: self, provider: provider, input: input) : nil
         return TaskPlan(
             provider: provider, revision: materials.revision, skill: skill, input: input, original: original,
-            requests: steps, target: target, options: options, notes: notes, privateSession: !items.isEmpty)
+            requests: steps, target: target, options: options, notes: notes, privateSession: !items.isEmpty || privateTools || computer != nil || agent?.servers.isEmpty == false,
+            runtime: runtime, agentID: agent?.id)
     }
 
     static func summaryBatches(items: [Material], model: String, instruction: String, input: String) -> [LLMRequest] {
@@ -323,6 +369,8 @@ final class TaskSession {
         }
         error = nil
         retry = nil
+        steps = []
+        if plan.runtime != nil && (computer != nil || agent?.servers.isEmpty == false) { privateTools = true }
         if retainsConversation && plan.skill.id != "dictionary" {
             let fresh = materials.items.filter { !displayedIDs.contains($0.id) }
             let inputs = fresh.compactMap { item in
@@ -354,6 +402,13 @@ final class TaskSession {
                     self.output = value.plainTextSummary
                 } else {
                     let client = try self.clientFactory(store, plan.provider)
+                    if let runtime = plan.runtime {
+                        work = try await runtime.prepare(plan, client: client, session: self)
+                        try Task.checkCancellation()
+                        if self.retainsConversation, let pending = self.chat.pending {
+                            self.chat.begin(work, attachments: pending.attachments, inputs: pending.inputs ?? [])
+                        }
+                    }
                     let cleaner = AnswerText(source: plan.original + (plan.privateSession ? plan.input : ""))
                     while work.step < work.requests.count {
                         var request = work.requests[work.step]
@@ -402,19 +457,19 @@ final class TaskSession {
                     }
                 }
                 self.displayedIDs = self.sourceIDs
-                self.chat.commit(plan, answer: self.output, pictures: self.pictures, textParts: self.textParts)
-                if !plan.privateSession {
-                    let kind = HistoryKind(rawValue: plan.skill.id) ?? .agent
+                self.chat.commit(work, answer: self.output, pictures: self.pictures, textParts: self.textParts)
+                if !work.privateSession && !privateTools {
+                    let kind = HistoryKind(rawValue: work.skill.id) ?? .agent
                     HistoryWriter.record(
                         in: context, kind: kind, original: plan.original, result: self.output,
-                        modeOrTargetLang: kind == .agent ? plan.skill.id : plan.target,
+                        modeOrTargetLang: kind == .agent ? work.skill.id : work.target,
                         provider: plan.provider, refineOptions: plan.options, replyContext: plan.notes,
                         chat: self.chat.turns.isEmpty ? nil : self.chat)
                 }
                 self.status = plan.provider.destination
             } catch {
                 guard !Task.isCancelled else { return }
-                self.retry = work
+                self.retry = plan.runtime == nil ? work : nil
                 self.error = error.localizedDescription
             }
             self.running = false

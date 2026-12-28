@@ -23,6 +23,16 @@ struct HotkeysSettingsView: View {
                     }
                 }
             }
+            let agents = coordinator.agentStore.available(coordinator.skills.list)
+            if !agents.isEmpty {
+                Section("Agents") {
+                    ForEach(agents) { agent in
+                        let choice = agent.choice(coordinator.skills.list)
+                        ShortcutRecorder(name: choice.shortcut, label: LocalizedStringKey(choice.name),
+                                         library: coordinator.skills, agents: coordinator.agentStore)
+                    }
+                }
+            }
             Section("Screen") {
                 ShortcutRecorder(name: .screenshotOCR, label: "Capture & lookup region", library: coordinator.skills)
             }

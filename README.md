@@ -4,7 +4,7 @@ A native macOS task panel for text, images and documents. Richer uses SwiftUI, A
 
 ## 0.4 preview
 
-- **Skills → Translate, Refine, Reply** edits the prompts used by the task panel, selection shortcuts and cards. Translate supports `{{targetLanguage}}` and primary/secondary languages. Refine has optional tone and length prompts. Use the sliders in the input window for one-time options, including reply notes. Previous Writing preferences are imported when the skill library loads.
+- **Skills → Translate, Refine, Reply** edits the prompts used by the task panel, selection shortcuts and agents. Translate supports `{{targetLanguage}}` and primary/secondary languages. Refine has optional tone and length prompts. Use the sliders in the input window for one-time options, including reply notes. Previous Writing preferences are imported when the skill library loads.
 - Change a model for one task in the model menu, or save a default in **Providers**. Type an ID or use the list from **Refresh models** (ChatGPT) or **Test connection** (API or Ollama). Refreshing a saved connection caches model IDs for the same account and endpoint. Save to change the default model. The circular arrow in the task panel refreshes ChatGPT models without sending a prompt. Opening an editor or changing a label or model leaves Keychain alone. An empty key field keeps the saved key for the same endpoint. Connecting, testing or sending can require Keychain access.
 
 The input window opens directly with model, skill, microphone and attachment controls. Press Down Arrow to see skills. Suggested actions below attachments never start a request on their own. Only one copy of this version can own the menu bar and global shortcuts per user.
@@ -18,7 +18,7 @@ The input window opens directly with model, skill, microphone and attachment con
 - Use **⌘V** for text, files and screenshots. The camera button captures an area into the current task. New image attachments include the image and OCR text by default. Change this in **General** or in the image preview. Clipboard prefill is off by default. If enabled it only runs on an empty Ask Richer invocation and skips marked concealed or transient data.
 - **Automatic** recognizes plain text, Markdown, simple tables, JSON, code and supported inline raster images. Switch to **Source** to see the original text. Copy preserves source text. Images appear inside their original turn. Click to enlarge or use the context menu to copy or save the picture. Image results depend on provider support. HTTPS image links show the origin and load only on click. Local SVG drawings can appear in the answer and history. Unsupported SVG falls back to source. Vision connections receive the most recent visual answer alongside current attachments, up to eight images total.
 - Stock Summarize and Compare documents templates are retired. Customized copies remain editable.
-- Create skills in **Skills**, save, then record a global shortcut. **Compare cards** retains the previous input-window workflow. Each card can also run a custom skill. Existing language, writing, shortcut, provider and card settings are reused.
+- Create skills in **Skills**, save, then record a global shortcut. **Compare agents** runs profiles marked **Include in Compare** in parallel. Existing language, writing, shortcut, provider and agent settings are reused.
 - Long summaries use separate text batches followed by a merge. Failed steps can resume without regenerating completed steps.
 - Run or Return sends the current attachments directly to the selected connection, including cloud providers. Long batched summaries and sharing existing conversation history with a different connection still ask for confirmation. Attachment sessions skip SwiftData history. Plain-text sessions stay in local history. Dictation and captions default to on-device recognition. Optional network fallback for unsupported languages requires an explicit opt-in under General.
 
@@ -35,24 +35,28 @@ Use **Settings → MCP → Add MCP server** to register a trusted [MCP](https://
 - Streamable HTTP supports HTTPS or loopback HTTP with JSON and SSE responses. Use the dedicated Keychain-backed bearer token field. URLs with query strings and redirects are rejected.
 - For stdio, enter the absolute executable path and one argument per line, without shell quoting. Connecting starts the program with your local account. Arguments are stored as plain text. Keep secrets out of them.
 - In the input window choose **… → MCP Tools → Connect**. Pick a tool, enter JSON or ask the selected model to draft it from the current input and tool schema. Check the arguments before **Run tool**. A tool can change external state immediately. **Attach result** adds text or JSON to your task. Send the task separately to share it with the current provider.
-- Discovery and calls are user initiated. This client supports tools, without OAuth login, automatic orchestration, resources or prompts. Existing context and attachment limits apply.
+- MCP supports tool discovery and calls. OAuth login, resources and prompts are not implemented. Existing context and attachment limits apply.
 
 ## Features
 
 - **Translate** — auto-detect source, configurable primary/secondary languages
-- **Refine** — Polish includes grammar, spelling, and punctuation fixes; combine Professional/Casual tone with Concise or Expand length. The input panel and cards share the same options.
-- **Reply** — select a question or message and draft a ready-to-send answer, with optional reply notes. Available in the task panel, input cards, OCR actions, and the `⌥⇧P` selection shortcut. Customize its concise, polite, accurate default prompt in **Settings → Skills → Reply**.
+- **Refine** — Polish includes grammar, spelling, and punctuation fixes; combine Professional/Casual tone with Concise or Expand length. The input panel and agents share the same options.
+- **Reply** — select a question or message and draft a ready-to-send answer, with optional reply notes. Available in the task panel, agent comparisons, OCR actions, and the `⌥⇧P` selection shortcut. Customize its concise, polite, accurate default prompt in **Settings → Skills → Reply**.
 - **Dictionary** — Eudic + macOS dictionary, with one-click "add to wordbook"
 - **Read aloud (TTS)** — Apple's system voices on any input or result
 - **Dictate (STT)** — live on-device speech-to-text in the input window
 - **Live captions** — floating subtitle bar that transcribes mic audio in real-time, you can use anywhere
 - **Screen OCR** — capture any region, OCR with Vision, then route to refine/translate/dictionary
 
-### Card paradigm
+### Agents and comparisons
 
-The input window pins one **provider** to one **action** per card (e.g. *Polish · Claude*, *Translate · GLM*). Run multiple cards in parallel and compare results.
+Open **Settings → Agents** to create a profile. The first launch copies previous Cards into the agent store and keeps the old data for rollback. Migrated profiles preserve ordering, provider IDs, enabled flags, skill links and refine options. They keep a fixed skill and participate in Compare. The model follows its provider unless the profile pins a model ID.
 
-![Task panel](image/task-panel.png)
+- Choose a profile from the input window’s task menu, type / to filter or use the profile shortcut. **Automatic** asks the selected model to choose one compatible skill or general assistance. Limit candidates in the profile. Plain Ask Richer and fixed skills without tools keep the original single request path.
+- Enable only trusted MCP servers. Running a profile starts its selected local processes and shares tool definitions with its model. A tool call shows its destination and arguments for approval. An explicit **Trust read-only tools** grant skips this prompt for that server’s read-only hints. These hints are claims made by the server. Tool results return to the model. Choose **Stop** to abandon further steps. Completed operations remain in effect. Each run permits at most six actions.
+- **Compare agents** starts the included enabled profiles independently on the same input. Each uses its own provider and tool permissions. The input and attachments can reach multiple providers.
+- **… → Computer Use** selects a running app for the current single task. Allow Accessibility if requested. The agent reads a bounded native accessibility tree on demand. Review the window text before it goes to your model. Confirm individual button presses, supported scroll or value changes, and field replacements. Richer checks the target window and control again before acting. Secure text fields are excluded. Custom canvases and apps without an accessibility tree may be unavailable. Use **Disconnect** to clear the target.
+- The runtime keeps tool runs in memory and excludes those turns from persistent history. Auto routing and tool planning require a model that follows structured JSON instructions. Each planning step can use additional model quota. Agent tools never run solely because a skill was installed.
 
 ### Selection popup
 
@@ -77,13 +81,13 @@ All rebindable in *Settings → Hotkeys*.
 
 ### Reconnect after a signing change
 
-Choose **Providers → ChatGPT → Reconnect ChatGPT**. Complete browser authorization, check the account and model, then **Save**. This creates a fresh Keychain item and retains the provider ID used by skills and cards. The old entry is untouched. Cancel before saving to keep the previous connection. Use **Refresh models** to update the list without running a task.
+Choose **Providers → ChatGPT → Reconnect ChatGPT**. Complete browser authorization, check the account and model, then **Save**. This creates a fresh Keychain item and retains the provider ID used by skills and agents. The old entry is untouched. Cancel before saving to keep the previous connection. Use **Refresh models** to update the list without running a task.
 
 For local Release builds, put `CODE_SIGN_STYLE = Manual`, `DEVELOPMENT_TEAM = <team ID>` and `CODE_SIGN_IDENTITY = <Apple Development SHA-1 fingerprint>` on separate lines in the ignored `Config/LocalSigning.xcconfig`. Generate the Xcode project again and build Release without overriding signing on the command line. Keep the same bundle ID and app location. Use a separate distribution configuration for public releases.
 
 ### Use your ChatGPT subscription (no API key)
 
-In the panel’s model menu, choose **Sign in with ChatGPT…**. Click **Continue with ChatGPT**, approve plan usage in your browser, select an available model, then **Save**. Cards can also select this provider directly.
+In the panel’s model menu, choose **Sign in with ChatGPT…**. Click **Continue with ChatGPT**, approve plan usage in your browser, select an available model, then **Save**. Agents can also select this provider directly.
 
 This uses the official [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) flow and Responses API. Your account must be eligible for ChatGPT plan usage; plan and app limits apply. Credentials stay in macOS Keychain and refresh automatically. Each provider keeps its own account registration. **Sign out** clears local tokens and attempts to revoke the renewable session; you can also manage access in ChatGPT Settings. An existing OpenAI API provider still requires its own API key.
 
@@ -113,7 +117,7 @@ Richer supports API keys, local Ollama, and ChatGPT subscription sign-in. A few 
 1. Press **⌥A** and select a model in the input window. Typing, pasting and attaching files require no Accessibility, Screen Recording or audio access.
 2. Open **Settings → Privacy** to enable only the features you need. Accessibility reads selected content, Screen Recording supports region capture, and Microphone plus Speech Recognition power dictation and captions.
 3. After allowing a permission, return to Richer or click **Re-check**. If macOS asks you to restart, save your draft first. **Test for 5 seconds** uses local speech recognition only and does not save audio.
-4. Optionally use **Settings → Cards → Suggested** to create parallel actions.
+4. Optionally use **Settings → Agents → Suggested** to create parallel actions.
 
 ### During upgrades
 
@@ -200,9 +204,9 @@ Richer/
   Features/
     Popup/             # selection-hotkey panel
     Agent/           # skills, materials, task planning, execution and confirmation
-    InputWindow/       # input window with cards + dictation
+    InputWindow/       # input window with comparisons + dictation
     Caption/           # floating live-caption bar
-    Cards/             # ActionCard model + view models
+    Agents/            # profiles, routing, comparisons and scoped Computer Use
     Refine/ Translate/ Dictionary/
     Screenshot/        # region picker + post-OCR action bar
     History/ Settings/

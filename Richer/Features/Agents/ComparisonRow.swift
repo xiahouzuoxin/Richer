@@ -1,8 +1,8 @@
 import SwiftUI
 import AppKit
 
-struct CardRow: View {
-    @Bindable var viewModel: CardViewModel
+struct ComparisonRow: View {
+    @Bindable var viewModel: ComparisonModel
     var onTap: () -> Void
     var onRerun: () -> Void
 
@@ -63,8 +63,10 @@ struct CardRow: View {
 
     @ViewBuilder
     private var expandedBody: some View {
-        if viewModel.isProviderMissing {
-            errorLabel(String(localized: "Provider missing — edit in Settings → Cards."))
+        if let grant = viewModel.session.grant {
+            AgentGrantView(session: viewModel.session, grant: grant)
+        } else if viewModel.isProviderMissing {
+            errorLabel(String(localized: "Provider missing — edit in Settings → Agents."))
         } else if let error = viewModel.errorMessage {
             errorLabel(error)
         } else if case .dictionary(let entry) = viewModel.result {
@@ -76,6 +78,8 @@ struct CardRow: View {
 
     private var textBody: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if viewModel.isStreaming { Text(viewModel.session.status).font(.caption) }
+            if !viewModel.session.steps.isEmpty { Text(verbatim: viewModel.session.steps.joined(separator: " → ")).font(.caption) }
             if case .refine = viewModel.card.action {
                 RefineOptionsView(options: Binding(
                     get: { viewModel.refineOptions },

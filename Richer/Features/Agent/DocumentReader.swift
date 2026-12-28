@@ -87,7 +87,7 @@ enum DocumentReader {
 
     // Only read known XML members in memory. Never extract paths, attachments or macros.
     private static func office(_ data: Data) throws -> Content {
-        guard let archive = try? Archive(data: data, accessMode: .read) else { throw invalid }
+        guard let archive = try? Archive(data: data, accessMode: .read, pathEncoding: nil) else { throw invalid }
         var entries: [String: Entry] = [:]
         for entry in archive {
             try Task.checkCancellation()

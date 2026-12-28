@@ -102,7 +102,7 @@ class Endpoint(BaseHTTPRequestHandler):
                     result = {"structuredContent":{"run_id":"fixture","status":"queued"}}
                 else:
                     assert data["params"]["arguments"] == {"run_id":"fixture"}
-                    result = {"structuredContent":{"run_id":"fixture","status":"running" if remote.count(name)==1 else "completed","answer":"daily data","progress":[{"kind":"command","text":"private trace"}]}}
+                    result = {"structuredContent":{"run_id":"fixture","status":"running" if remote.count(name)==1 else "complete","answer":"daily data","progress":[{"kind":"command","text":"private trace"}]}}
             self.fixture(200,{"jsonrpc":"2.0","id":data["id"],"result":result})
             return
         if self.path == "/register":

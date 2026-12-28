@@ -75,7 +75,7 @@ struct ToolFailure: LocalizedError {
             try runtime.verify()
             let status = (state["status"] as? String ?? "").lowercased()
             switch status {
-            case "completed", "succeeded", "success", "done", "finished":
+            case "complete", "completed", "succeeded", "success", "done", "finished":
                 if polls > 0, let last = session.steps.indices.last {
                     session.steps[last] += " · " + String(localized:"Status checks: \(polls)")
                 }

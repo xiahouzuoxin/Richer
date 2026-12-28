@@ -659,7 +659,8 @@ final class TaskSession {
                 guard !Task.isCancelled else { return }
                 // A completed tool exchange is a checkpoint. Retrying synthesis must
                 // not replay the initial submission or re-run automatic selection.
-                if work.loop != nil, !work.requests[0].exchanges.isEmpty, work.skill == self.skill,
+                if work.loop != nil, work.skill == self.skill,
+                   work.requests[0].exchanges.contains(where: { !$0.failed && !$0.call.name.hasPrefix("inspect_service_") }),
                    plan.runtime?.current() == true {
                     work.runtime = nil
                     work.loop = nil

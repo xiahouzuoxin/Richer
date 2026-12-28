@@ -24,6 +24,10 @@ settings:
     INFOPLIST_FILE: Richer/Resources/Info.plist
     ENABLE_HARDENED_RUNTIME: YES
     COMBINE_HIDPI_IMAGES: YES
+  configs:
+    Debug:
+      # Keep test builds out of the release app's TCC and LaunchServices identity.
+      PRODUCT_BUNDLE_IDENTIFIER: com.zuoxin.Richer.debug
 
 targets:
   Richer:

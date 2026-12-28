@@ -90,7 +90,7 @@ Richer supports API keys, local Ollama, and ChatGPT subscription sign-in. A few 
 
 ### During upgrades
 
-Keep one installed copy and quit prior versions. Ad hoc builds can have different signing requirements even with an unchanged bundle identifier. If a privacy entry is enabled but Richer still lacks access, verify that the entry is for the running build. Remove only the stale Richer entry and add the intended copy again. See [Apple’s instructions for resetting a single app’s access during development](https://developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos). Richer does not reset macOS permissions automatically.
+Keep one installed copy and quit prior versions. Debug uses `com.zuoxin.Richer.debug` for LaunchServices, preferences and permissions. Release keeps `com.zuoxin.Richer`. Both builds retain the same single-instance lock to avoid competing shortcuts. Ad hoc builds can have different signing requirements even with an unchanged bundle identifier. If a privacy entry is enabled but Richer still lacks access, verify that the entry is for the running build. Remove only the stale Richer entry and add the intended copy again. See [Apple’s instructions for resetting a single app’s access during development](https://developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos). Richer does not reset macOS permissions automatically.
 
 ## Develop
 

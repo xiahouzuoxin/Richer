@@ -18,7 +18,7 @@ import Foundation
     private let runtime: TaskRuntime
     private unowned let session: TaskSession
     private let destination: String
-    private let executor = ToolExecutor()
+    private let executor: ToolExecutor
     private var discovered: Set<Int> = []
     private var tools: [(MCPClient, MCPTool, FunctionSpec)] = []
     private var reads: Set<String> = []
@@ -27,7 +27,8 @@ import Foundation
     private var ids: Set<String> = []
     private let deadline = ContinuousClock.now.advanced(by: .seconds(1200))
     var isEmpty: Bool { discovered.isEmpty && reads.isEmpty }
-    init(runtime: TaskRuntime, session: TaskSession, destination: String) {
+    init(runtime: TaskRuntime, session: TaskSession, destination: String, reviewer: LLMClient) {
+        executor = ToolExecutor(reviewer: reviewer)
         self.runtime = runtime
         self.session = session
         self.destination = destination

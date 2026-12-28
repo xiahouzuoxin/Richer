@@ -164,15 +164,6 @@ final class RicherInputTextView: NSTextView {
         if panel.isKeyWindow { panel.focusEditor() }
     }
 
-    override func becomeFirstResponder() -> Bool {
-        guard super.becomeFirstResponder() else { return false }
-        if window is ChatEditorWindow {
-            inputContext?.activate()
-            inputContext?.invalidateCharacterCoordinates()
-        }
-        return true
-    }
-
     var accept: ((NSPasteboard) -> Bool)?
     override func paste(_ sender: Any?) {
         if accept?(.general) != true { super.paste(sender) }
@@ -182,6 +173,17 @@ final class RicherInputTextView: NSTextView {
         return super.performDragOperation(sender)
     }
     override var needsPanelToBecomeKey: Bool { true }
+
+    override func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        var rect = super.firstRect(forCharacterRange: range, actualRange: actualRange)
+        guard window is ChatEditorWindow, let screen = window?.screen,
+              !NSScreen.screens.contains(where: { $0.frame.contains(rect.origin) }) else { return rect }
+        // An editor in a partially offscreen window can still have key focus.
+        let visible = screen.visibleFrame.insetBy(dx: 4, dy: 4)
+        rect.origin.x = max(visible.minX, min(rect.minX, visible.maxX - 1))
+        rect.origin.y = max(visible.minY, min(rect.minY, visible.maxY - rect.height))
+        return rect
+    }
 
     override func windowLevel() -> Int {
         if let panel = window as? InputPanel { return panel.level.rawValue }

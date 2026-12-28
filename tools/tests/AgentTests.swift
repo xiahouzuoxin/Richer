@@ -850,10 +850,16 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(!ime.hasMarkedText() && ime.string == "edited draft")
             let preferences = NSWindow(contentRect:NSRect(x:100,y:100,width:400,height:300),styleMask:[.titled,.closable],backing:.buffered,defer:false)
             preferences.isReleasedWhenClosed = false
+            if let screen = standard.screen {
+                preferences.setFrameOrigin(NSPoint(x:screen.visibleFrame.minX - 220, y:screen.visibleFrame.midY))
+            }
             preferences.orderBack(nil)
             SettingsNavigator.shared.attach(preferences)
             try await Task.sleep(for:.milliseconds(100))
             precondition(preferences.isKeyWindow && preferences.level == .normal, "Settings should take key focus")
+            if NSScreen.screens.count == 1 {
+                precondition(NSScreen.screens[0].visibleFrame.contains(preferences.frame))
+            }
             preferences.close()
             print("PASS: normal IME geometry during composition and Settings takes focus")
             print("PASS: resizable sidebar and bottom composer")
@@ -1958,6 +1964,17 @@ extension AgentTests {
     }
 }
 
+private struct ApprovalFixture: LLMClient {
+    let reply: String
+    func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
+        precondition(request.messages.count == 2 && request.tools.isEmpty && request.images.isEmpty)
+        return AsyncThrowingStream { stream in
+            stream.yield(.init(text:reply))
+            stream.finish()
+        }
+    }
+}
+
 private struct NativeLoopFixture: LLMClient {
     let supportsTools = true
     func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
@@ -1980,6 +1997,29 @@ private struct NativeLoopFixture: LLMClient {
 
 extension AgentTests {
     @MainActor static func testAgentLoop(_ source:InputViewModel, _ config:ProviderConfig, _ port:UInt16) async throws {
+        let check = TaskSession()
+        check.lastProvider = config
+        check.lastInput = "分析最近一个礼拜的转化率，画成图给我"
+        for query in [check.lastInput,"查看过去14天的销量趋势","Plot conversion rate over the last 7 days"] {
+            precondition(ToolExecutor.directMetric(query))
+        }
+        for query in ["保存转化率报表","销售额，发送给我","export sales","sales https://example.com","图表","查订单明细"] {
+            precondition(!ToolExecutor.directMetric(query))
+        }
+        print("PASS: direct aggregate query grammar excludes external actions and raw rows")
+        let candidate = ["message":"过去七天的转化率趋势"]
+        let allow = ToolExecutor(reviewer:ApprovalFixture(reply:"ALLOW"))
+        let accepted = await allow.reviewAnalysis(candidate,session:check)
+        precondition(accepted)
+        for args in [["message":"创建仪表盘"],["message":"export users"],["message":"chart","session_id":"other"]] {
+            let ok = await allow.reviewAnalysis(args,session:check)
+            precondition(!ok)
+        }
+        for reply in ["ASK","ALLOW because","","allow"] {
+            let ok = await ToolExecutor(reviewer:ApprovalFixture(reply:reply)).reviewAnalysis(candidate,session:check)
+            precondition(!ok)
+        }
+        print("PASS: isolated analytics review, persistent actions and ambiguous decisions require approval")
         let suite = "richer.loop."+UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
         defer { prefs.removePersistentDomain(forName:suite) }

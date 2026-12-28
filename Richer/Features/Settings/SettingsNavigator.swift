@@ -47,6 +47,7 @@ import SwiftUI
             guard let settings, settings === self.window, settings.isVisible || settings.isMiniaturized else { return }
             if settings.isMiniaturized { settings.deminiaturize(nil) }
             NSApp.activate(ignoringOtherApps: true)
+            settings.restoreVisibleFrame()
             settings.makeKeyAndOrderFront(nil)
         }
     }

@@ -20,6 +20,22 @@ private final class ChatSplitView: NSSplitView {
     }
 }
 
+extension NSWindow {
+    // AppKit restores saved frames even when the display layout has changed.
+    // Avoid moving a window the user intentionally spans across two displays.
+    func restoreVisibleFrame() {
+        guard !styleMask.contains(.fullScreen), let display = screen ?? NSScreen.main else { return }
+        let area = display.visibleFrame
+        if NSScreen.screens.filter({ $0.frame.intersects(frame) }).count > 1 { return }
+        var rect = frame
+        rect.size.width = min(rect.width, area.width)
+        rect.size.height = min(rect.height, area.height)
+        rect.origin.x = max(area.minX, min(rect.minX, area.maxX - rect.width))
+        rect.origin.y = max(area.minY, min(rect.minY, area.maxY - rect.height))
+        if frame != rect { setFrame(rect, display: false) }
+    }
+}
+
 final class ChatWindow: NSWindow, ChatEditorWindow {
     weak var owner: InputWindowController?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -240,6 +256,8 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             panel?.contentView = nil
             panel?.close()
             panel = nil
+            // Create the document window only after leaving accessory mode.
+            if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
             vm.standard = true
             let win = ChatWindow(contentRect: NSRect(x:0,y:0,width:1000,height:720),
                 styleMask:[.titled,.closable,.miniaturizable,.resizable], backing:.buffered, defer:false)
@@ -249,10 +267,11 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             win.isOpaque = false
             win.backgroundColor = .clear
             win.isReleasedWhenClosed = false
-            win.collectionBehavior = [.fullScreenPrimary]
+            win.collectionBehavior = [.managed, .participatesInCycle, .fullScreenPrimary]
             win.contentMinSize = NSSize(width:810,height:440)
             win.center()
             win.setFrameAutosaveName("RicherWorkspace")
+            win.restoreVisibleFrame()
             let list = NSHostingView(rootView: SessionSidebar(state:browser).environment(coordinator).modelContainer(container))
             list.sizingOptions = []
             let split = ChatSplitView(frame:win.contentView!.bounds)

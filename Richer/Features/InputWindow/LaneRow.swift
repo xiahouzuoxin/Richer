@@ -42,6 +42,7 @@ struct LaneRow: View {
                     Button(action: rerun) { Label("Re-run", systemImage: "arrow.clockwise") }.help("Re-run")
                 }
             }.buttonStyle(.borderless).labelStyle(.iconOnly)
+            AgentProgress(session: task)
             if let grant = task.grant {
                 ToolGrantView(session: task, grant: grant)
             } else if lane.expanded {

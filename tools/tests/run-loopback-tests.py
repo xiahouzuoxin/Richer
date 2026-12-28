@@ -12,6 +12,7 @@ from threading import Thread, Barrier
 import time
 
 requests = []
+remote = []
 parallel = Barrier(2, timeout=5)
 
 
@@ -75,6 +76,35 @@ class Endpoint(BaseHTTPRequestHandler):
                 self.fixture(200,dict(access_token="fresh",refresh_token="next",token_type="bearer",expires_in=3600))
             return
         data = json.loads(raw)
+        if self.path == "/async":
+            method = data["method"]
+            if method == "notifications/initialized":
+                self.fixture(202, {})
+                return
+            if method == "initialize":
+                result = {"protocolVersion":"2025-11-25","capabilities":{"tools":{},"tasks":{"requests":{"tools":{"call":{}}}}}}
+            elif method == "tools/list":
+                result = {"tools":[dict(name=name, inputSchema={"type":"object"},annotations={"readOnlyHint":True},
+                           execution={"taskSupport":"optional" if name=="batch" else "forbidden"})
+                            for name in ("ask_data_copilot","get_run","batch")]}
+            elif method == "tasks/get":
+                assert data["params"]["taskId"] == "test"
+                result = {"taskId":"test","status":"completed"}
+            elif method == "tasks/result":
+                result = {"content":[{"type":"text","text":"standard result"}]}
+            else:
+                name = data["params"]["name"]
+                remote.append(name)
+                if name == "batch":
+                    assert "task" in data["params"]
+                    result = {"task":{"taskId":"test","status":"working","pollInterval":1000}}
+                elif name == "ask_data_copilot":
+                    result = {"structuredContent":{"run_id":"fixture","status":"queued"}}
+                else:
+                    assert data["params"]["arguments"] == {"run_id":"fixture"}
+                    result = {"structuredContent":{"run_id":"fixture","status":"running" if remote.count(name)==1 else "completed","answer":"daily data"}}
+            self.fixture(200,{"jsonrpc":"2.0","id":data["id"],"result":result})
+            return
         if self.path == "/register":
             assert data["redirect_uris"][0].startswith("http://127.0.0.1:")
             assert data["token_endpoint_auth_method"] == "none"
@@ -149,5 +179,7 @@ if __name__ == "__main__":
                            env=env, check=True, timeout=90)
         finally:
             server.shutdown()
+    assert remote == ["ask_data_copilot", "get_run", "get_run", "batch"], remote
+    print("PASS: one submission, two polls, one standard async task")
     assert sorted(requests) == ["dialog"] * 3 + ["side-a", "side-a", "side-b", "side-b", "slow", "success", "unavailable"], requests
     print("PASS: loopback received exactly ten explicit model requests")

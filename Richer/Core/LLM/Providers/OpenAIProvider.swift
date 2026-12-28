@@ -1,6 +1,7 @@
 import Foundation
 
 struct OpenAIProvider: LLMClient {
+    var supportsTools: Bool { true }
     let apiKey: String
     private let inner: OpenAICompatibleProvider
 

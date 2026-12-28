@@ -11,6 +11,8 @@ struct LLMRequest: Sendable {
     var messages: [ChatMessage]
     let temperature: Double
     var images: [Data] = []
+    var tools: [FunctionSpec] = []
+    var exchanges: [ToolExchange] = []
     let maxTokens: Int?
 
     init(model: String, messages: [ChatMessage], temperature: Double = 0.3, maxTokens: Int? = 2048) {
@@ -24,11 +26,31 @@ struct LLMRequest: Sendable {
 struct TextDelta: Sendable, Equatable {
     let text: String
     var image: Data?
+    var call: FunctionCall?
+}
+
+struct FunctionSpec: Sendable {
+    let name: String
+    let hint: String
+    let schema: String
+}
+struct FunctionCall: Sendable, Equatable {
+    let id: String
+    let name: String
+    let arguments: String
+}
+struct ToolExchange: Sendable {
+    let call: FunctionCall
+    var output: String
+    var failed = false
 }
 
 protocol LLMClient: Sendable {
+    var supportsTools: Bool { get }
     func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error>
 }
+
+extension LLMClient { var supportsTools: Bool { false } }
 
 enum LLMError: LocalizedError {
     case missingAPIKey
@@ -53,7 +75,7 @@ extension LLMRequest {
 
     func wireMessages(_ format: WireFormat) -> [[String: Any]] {
         let last = messages.lastIndex { $0.role == .user }
-        return messages.enumerated().compactMap { i, message in
+        let rows: [[String: Any]] = messages.enumerated().compactMap { i, message in
             if message.role == .system && (format == .claude || format == .responses) { return nil }
             var row: [String: Any] = ["role": message.role.rawValue, "content": message.content]
             guard i == last, !images.isEmpty else { return row }
@@ -76,5 +98,46 @@ extension LLMRequest {
             row["content"] = parts
             return row
         }
+        return exchanges.isEmpty ? rows : rows + toolMessages(format)
+    }
+
+    func wireTools(_ format: WireFormat) throws -> [[String: Any]] {
+        try tools.map { spec in
+            let schema = try JSONSerialization.jsonObject(with: Data(spec.schema.utf8))
+            var fn: [String: Any] = ["name": spec.name, "description": spec.hint]
+            fn[format == .claude ? "input_schema" : "parameters"] = schema
+            switch format {
+            case .claude: return fn
+            case .responses:
+                fn["type"] = "function"
+                fn["strict"] = false
+                return fn
+            case .chat, .ollama: return ["type": "function", "function": fn]
+            }
+        }
+    }
+
+    private func toolMessages(_ format: WireFormat) -> [[String: Any]] {
+        var rows = [[String: Any]]()
+        for exchange in exchanges {
+            let call = exchange.call
+            let args = (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8))) ?? [:]
+            switch format {
+            case .responses:
+                rows.append(["type":"function_call","call_id":call.id,"name":call.name,"arguments":call.arguments])
+                rows.append(["type":"function_call_output","call_id":call.id,"output":exchange.output])
+            case .claude:
+                rows.append(["role":"assistant","content":[["type":"tool_use","id":call.id,"name":call.name,"input":args]]])
+                rows.append(["role":"user","content":[["type":"tool_result","tool_use_id":call.id,"content":exchange.output,"is_error":exchange.failed]]])
+            case .chat, .ollama:
+                let arguments: Any = format == .ollama ? args : call.arguments
+                let function: [String:Any] = ["name":call.name, "arguments":arguments]
+                rows.append(["role":"assistant","content":"","tool_calls":[["id":call.id,"type":"function","function":function]]])
+                var result: [String:Any] = ["role":"tool","content":exchange.output]
+                result[format == .ollama ? "tool_name" : "tool_call_id"] = format == .ollama ? call.name : call.id
+                rows.append(result)
+            }
+        }
+        return rows
     }
 }

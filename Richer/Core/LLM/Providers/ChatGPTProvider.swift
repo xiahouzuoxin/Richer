@@ -1,6 +1,7 @@
 import Foundation
 
 struct ChatGPTProvider: LLMClient {
+    var supportsTools: Bool { true }
     let account: String
 
     func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
@@ -16,6 +17,10 @@ struct ChatGPTProvider: LLMClient {
                     let instructions = request.messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
                     let input = request.wireMessages(.responses)
                     var body: [String: Any] = ["model": request.model, "input": input, "store": false, "stream": true]
+                    if !request.tools.isEmpty {
+                        body["tools"] = try request.wireTools(.responses)
+                        body["parallel_tool_calls"] = false
+                    }
                     if !instructions.isEmpty { body["instructions"] = instructions }
                     http.httpBody = try JSONSerialization.data(withJSONObject: body)
                     var completed = false
@@ -29,6 +34,11 @@ struct ChatGPTProvider: LLMClient {
                         case "response.output_text.delta":
                             if let delta = event["delta"] as? String { continuation.yield(TextDelta(text: delta)) }
                         case "response.output_item.done":
+                            if let item = event["item"] as? [String:Any], item["type"] as? String == "function_call",
+                               let id = item["call_id"] as? String, let name = item["name"] as? String,
+                               let arguments = item["arguments"] as? String {
+                                continuation.yield(.init(text:"",call:.init(id:id,name:name,arguments:arguments)))
+                            }
                             if let item = event["item"] as? [String: Any], item["type"] as? String == "image_generation_call",
                                let result = item["result"] as? String, let image = OutputPicture.decode(result) {
                                 continuation.yield(TextDelta(text: "", image: image))

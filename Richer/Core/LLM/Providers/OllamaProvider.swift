@@ -1,6 +1,7 @@
 import Foundation
 
 struct OllamaProvider: LLMClient {
+    var supportsTools: Bool { true }
     var baseURL: URL = URL(string: "http://127.0.0.1:11434")!
     private let streaming = StreamingClient()
 
@@ -10,17 +11,21 @@ struct OllamaProvider: LLMClient {
                 do {
                     let urlReq = try buildRequest(from: request)
                     let lines = streaming.bytes(for: urlReq, format: .ndjson)
+                    var calls = FunctionBuffer()
+                    var complete = false
                     for try await line in lines {
                         if Task.isCancelled { break }
                         guard case .raw(let json) = line else { continue }
                         guard let data = json.data(using: .utf8) else { continue }
+                        if !request.tools.isEmpty { try calls.read(data, format: .ollama) }
                         if let chunk = try? JSONDecoder().decode(OllamaChatChunk.self, from: data) {
                             if let text = chunk.message?.content, !text.isEmpty {
                                 continuation.yield(TextDelta(text: text))
                             }
-                            if chunk.done == true { break }
+                            if chunk.done == true { complete = true; break }
                         }
                     }
+                    for call in try calls.finish(complete: complete) { continuation.yield(call) }
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
@@ -36,12 +41,13 @@ struct OllamaProvider: LLMClient {
         urlReq.httpMethod = "POST"
         urlReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": req.model,
             "messages": req.wireMessages(.ollama),
             "stream": true,
             "options": ["temperature": req.temperature]
         ]
+        if !req.tools.isEmpty { body["tools"] = try req.wireTools(.ollama) }
         urlReq.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
         return urlReq
     }

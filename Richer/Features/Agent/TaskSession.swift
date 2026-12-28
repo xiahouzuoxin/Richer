@@ -32,6 +32,7 @@ struct TaskPlan: Identifiable {
     var privateSession: Bool
     var codex: CodexExecution?
     var cli: CLIExecution?
+    var loop: AgentLoop?
     var runtime: TaskRuntime?
     var routing: TaskRouting?
     var batches = 0
@@ -44,9 +45,7 @@ struct TaskPlan: Identifiable {
             let title = batches == 0 ? "Draft" : "Cumulative notes"
             request.messages.append(ChatMessage(role:.user,content:title + ":\n" + last))
         }
-        guard request.messages.reduce(0,{ $0 + $1.content.utf8.count }) <= 120_000 else {
-            throw TaskIssue(String(localized:"Context exceeds 120 KB. Select fewer pages or start a new task."))
-        }
+        try AgentContext.fit(&request, protected: request.messages.count)
         return request
     }
 }
@@ -72,6 +71,7 @@ final class TaskSession {
     var routing = TaskRouting()
     var grant: ToolGrant?
     var steps: [String] = []
+    var progressDetail = ""
     private(set) var privateTools = false
     private var consent: CheckedContinuation<Void, Error>?
 
@@ -214,6 +214,7 @@ final class TaskSession {
         chat = ChatSession()
         privateTools = false
         steps = []
+        progressDetail = ""
         sourceIDs = []
         entry = nil
         pictures = []
@@ -423,7 +424,11 @@ final class TaskSession {
                                 codex:codex,cli:cli,routing:routing,batches:batches.count-1)
             }
             messages = [ChatMessage(role: .system, content: instruction)]
-            if followup && codex?.resume == nil && cli?.resume == nil { messages += chat.messages }
+            if followup && codex?.resume == nil && cli?.resume == nil {
+                let remaining = AgentContext.budget(provider.defaultModel) - AgentContext.estimate(input)
+                    - AgentContext.estimate(sources) - AgentContext.estimate(instruction) - 6000 - images.count * 1024
+                messages += AgentContext.history(chat.messages, remaining: remaining)
+            }
             if !items.isEmpty {
                 messages.append(ChatMessage(role: .user, content: sharedText?.reference ?? ("Reference material:\n" + sources)))
             }
@@ -431,10 +436,6 @@ final class TaskSession {
                 messages.append(ChatMessage(role: .user, content: "Reply notes: " + notes))
             }
             if !input.isEmpty { messages.append(ChatMessage(role: .user, content: input)) }
-        }
-        let bytes = messages.reduce(0) { $0 + $1.content.utf8.count }
-        guard bytes <= 120_000 else {
-            throw TaskIssue(String(localized: "Context exceeds 120 KB. Select fewer pages or start a new task."))
         }
         var request = LLMRequest(
             model: provider.defaultModel, messages: messages, temperature: 0.3)
@@ -509,6 +510,7 @@ final class TaskSession {
         error = nil
         retry = nil
         steps = []
+        progressDetail = ""
         if let codex = plan.codex, codex.options != codexOptions { error = String(localized: "Input or permissions changed. Run again."); return }
         if plan.runtime != nil && materials.items.contains(where: { $0.folder != nil }) { privateTools = true }
         if plan.skill.id != "dictionary" {
@@ -573,31 +575,56 @@ final class TaskSession {
                     }
                     let cleaner = AnswerText(source: plan.original + (plan.privateSession ? plan.input : ""))
                     while work.step < work.requests.count {
-                        let request = try work.currentRequest()
-                        self.status = "\(work.step + 1)/\(work.requests.count) · " + plan.provider.destination
+                        var request = try work.currentRequest()
+                        if let loop = work.loop, work.step == 0 { loop.thinking() }
+                        else { self.status = "\(work.step + 1)/\(work.requests.count) · " + plan.provider.destination }
                         self.pictures = []
                         self.textParts = nil
                         var answer = ""
                         var last: ContinuousClock.Instant?
                         var embeddedImage = false
-                        for try await delta in client.stream(request) {
-                            try Task.checkCancellation()
-                            if let image = delta.image, self.pictures.count < 4 {
-                                answer += VisualAnswer.marker
-                                self.pictures.append(image)
+                        var calls: [FunctionCall] = []
+                        do {
+                            for try await delta in client.stream(request) {
+                                if let call = delta.call {
+                                    guard calls.count < 16, call.arguments.utf8.count < 64000 else { throw TaskIssue("Tool call too large.") }
+                                    calls.append(call)
+                                    continue
+                                }
+                                try Task.checkCancellation()
+                                if let image = delta.image, self.pictures.count < 4 {
+                                    answer += VisualAnswer.marker
+                                    self.pictures.append(image)
+                                }
+                                if answer.isEmpty && !delta.text.isEmpty && work.loop != nil { self.status = String(localized:"Writing answer…") }
+                                answer += delta.text
+                                // A data URL has no more visible preview until final parsing.
+                                guard !embeddedImage else { continue }
+                                let interval: Duration = answer.utf8.count > 12_000 ? .milliseconds(125) : .milliseconds(50)
+                                if last == nil || last!.duration(to: .now) >= interval {
+                                    let value = cleaner.clean(answer, streaming: true)
+                                    embeddedImage = value.contains("data:image/")
+                                    self.output = embeddedImage || !self.pictures.isEmpty ? VisualAnswer.preview(value) : value
+                                    last = .now
+                                }
                             }
-                            answer += delta.text
-                            // A data URL has no more visible preview until final parsing.
-                            guard !embeddedImage else { continue }
-                            let interval: Duration = answer.utf8.count > 12_000 ? .milliseconds(125) : .milliseconds(50)
-                            if last == nil || last!.duration(to: .now) >= interval {
-                                let value = cleaner.clean(answer, streaming: true)
-                                embeddedImage = value.contains("data:image/")
-                                self.output = embeddedImage || !self.pictures.isEmpty ? VisualAnswer.preview(value) : value
-                                last = .now
-                            }
+                        } catch LLMError.http(let code, let body) where [400,422].contains(code) && body.localizedCaseInsensitiveContains("tool") {
+                            guard let loop = work.loop, let runtime = plan.runtime, loop.isEmpty, work.step == 0,
+                                  request.exchanges.isEmpty && !request.tools.isEmpty else { throw LLMError.http(status:code,body:body) }
+                            work = try await runtime.compatible(work,loop:loop,client:client)
+                            continue
                         }
                         try Task.checkCancellation()
+                        if !calls.isEmpty {
+                            guard let loop = work.loop, work.step == 0 else { throw TaskIssue("Unexpected tool request.") }
+                            self.output = ""
+                            try await loop.advance(calls,request:&request)
+                            work.requests[0] = request
+                            continue
+                        }
+                        if work.step == 0, work.requests.count == 2, !request.exchanges.isEmpty {
+                            work.requests[1].exchanges = request.exchanges
+                        }
                         answer = cleaner.clean(answer)
                         let visual = await VisualAnswer.parse(answer, events: self.pictures)
                         try Task.checkCancellation()
@@ -630,7 +657,17 @@ final class TaskSession {
                 self.status = plan.provider.destination
             } catch {
                 guard !Task.isCancelled else { return }
-                self.retry = plan.runtime == nil && plan.provider.kind.engine == nil ? work : nil
+                // A completed tool exchange is a checkpoint. Retrying synthesis must
+                // not replay the initial submission or re-run automatic selection.
+                if work.loop != nil, !work.requests[0].exchanges.isEmpty, work.skill == self.skill,
+                   plan.runtime?.current() == true {
+                    work.runtime = nil
+                    work.loop = nil
+                    work.requests[0].tools = []
+                    self.retry = work
+                } else {
+                    self.retry = plan.runtime == nil && plan.provider.kind.engine == nil ? work : nil
+                }
                 if plan.provider.kind.engine != nil { self.output = "" }
                 self.error = error.localizedDescription
             }

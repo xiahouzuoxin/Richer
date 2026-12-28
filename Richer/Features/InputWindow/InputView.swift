@@ -496,7 +496,7 @@ struct InputView: View {
                 .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 8))
         }.buttonStyle(.plain)
         .disabled(viewModel.parallelBusy || (session.running && parallel))
-        .popover(isPresented: $choosingSkill) { skillPicker }
+        .popover(isPresented: $choosingSkill, arrowEdge: .bottom) { skillPicker }
     }
 
     var skillPicker: some View {

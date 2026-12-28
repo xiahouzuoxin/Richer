@@ -33,6 +33,7 @@ struct MCPTool: Identifiable {
     let hint: String
     let schema: String
     let readOnly: Bool
+    var taskSupport: String?
     var id: String { name }
 }
 
@@ -46,6 +47,7 @@ final class MCPClient {
     private var version: String?
     private var token: String?
     private var sequence = 0
+    private var supportsTasks = false
     private(set) var tools: [MCPTool] = []
     private let tokens:MCPTokenStore
     init(_ server:MCPServer, tokens:MCPTokenStore = .shared) {
@@ -92,6 +94,9 @@ final class MCPClient {
             throw TaskIssue(String(localized: "This server does not support a compatible MCP tools session."))
         }
         version = selected
+        let tasks = (hello["capabilities"] as? Object)?["tasks"] as? Object
+        let requests = tasks?["requests"] as? Object
+        supportsTasks = selected == "2025-11-25" && (requests?["tools"] as? Object)?["call"] is Object
         _ = try await rpc("notifications/initialized", [:], notify: true)
         var params: Object = [:]
         var found: [MCPTool] = []
@@ -103,7 +108,8 @@ final class MCPClient {
                       let schema = row["inputSchema"] as? Object, !found.contains(where: { $0.name == name }),
                       found.count < 500 else { throw TaskIssue("Invalid or oversized MCP catalog.") }
                 found.append(MCPTool(name: name, hint: row["description"] as? String ?? "", schema: try Self.json(schema),
-                    readOnly: (row["annotations"] as? Object)?["readOnlyHint"] as? Bool == true))
+                    readOnly: (row["annotations"] as? Object)?["readOnlyHint"] as? Bool == true,
+                    taskSupport: (row["execution"] as? Object)?["taskSupport"] as? String))
             }
             guard let cursor = page["nextCursor"] as? String, !cursor.isEmpty else {
                 tools = found
@@ -115,12 +121,27 @@ final class MCPClient {
     }
 
     func call(_ name: String, arguments: String) async throws -> String {
-        guard tools.contains(where: { $0.name == name }) else { throw TaskIssue("Unknown MCP tool.") }
-        let reply = try await rpc("tools/call", ["name": name, "arguments": try Self.arguments(arguments)])
+        try Self.content(await begin(name, arguments: arguments, allowTask: false))
+    }
+
+    func begin(_ name: String, arguments: String, allowTask: Bool = true) async throws -> Object {
+        guard let tool = tools.first(where: { $0.name == name }) else { throw TaskIssue("Unknown MCP tool.") }
+        var params: Object = ["name": name, "arguments": try Self.arguments(arguments)]
+        if allowTask && supportsTasks && ["required", "optional"].contains(tool.taskSupport ?? "") {
+            params["task"] = Object()
+        }
+        return try await rpc("tools/call", params)
+    }
+
+    func task(_ id: String, result: Bool) async throws -> Object {
+        try await rpc(result ? "tasks/result" : "tasks/get", ["taskId":id])
+    }
+
+    static func content(_ reply: Object) throws -> String {
         let blocks = reply["content"] as? [Object] ?? []
         var text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
         if let structured = reply["structuredContent"] as? Object { text = try Self.json(structured) }
-        if reply["isError"] as? Bool == true { throw TaskIssue(String((text.isEmpty ? "MCP tool failed." : text).prefix(1000))) }
+        if reply["isError"] as? Bool == true { throw ToolFailure(String((text.isEmpty ? "MCP tool failed." : text).prefix(1000))) }
         guard !text.isEmpty else { throw TaskIssue(String(localized: "This tool returned no text or JSON.")) }
         return text
     }

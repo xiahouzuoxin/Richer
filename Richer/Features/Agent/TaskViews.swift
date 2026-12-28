@@ -293,10 +293,7 @@ struct TaskResultView: View {
                     } label: { Image(systemName: "doc.on.doc") }.help("Copy result")
                 }
             }
-            if !session.steps.isEmpty {
-                Text(verbatim: session.steps.joined(separator: " → ")).font(.caption).lineLimit(2).foregroundStyle(.secondary)
-                    .help(session.steps.joined(separator: "\n"))
-            }
+            AgentProgress(session: session)
             if let grant = session.grant { ToolGrantView(session: session, grant: grant) }
             if let error = session.error { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
             if let entry = session.entry {
@@ -358,5 +355,26 @@ struct SendReview: View {
                 Button("Send and run", action: send).buttonStyle(.borderedProminent)
             }
         }.padding(22).frame(width: 540, height: 430).richerSurface()
+    }
+}
+
+struct AgentProgress: View {
+    let session: TaskSession
+    @State private var expanded = false
+    var body: some View {
+        if !session.steps.isEmpty {
+            DisclosureGroup(isExpanded: $expanded) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(session.steps.indices, id: \.self) { index in
+                            Text(verbatim: "\(index + 1). " + session.steps[index])
+                        }
+                    }.frame(maxWidth: .infinity, alignment:.leading)
+                }.frame(maxHeight: 88)
+            } label: {
+                Text(session.progressDetail.isEmpty ? String(localized: "Tool activity (\(session.steps.count))") : session.progressDetail)
+                    .lineLimit(2).help(session.progressDetail)
+            }.font(.caption).foregroundStyle(.secondary)
+        }
     }
 }

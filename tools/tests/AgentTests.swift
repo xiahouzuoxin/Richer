@@ -426,7 +426,7 @@ import SwiftUI
                 do {
                     _ = try await mcp.call("echo", arguments: #"{"value":"reject"}"#)
                     fatalError("Expected tool error")
-                } catch let issue as TaskIssue { precondition(issue.message == "reject") }
+                } catch let issue as ToolFailure { precondition(issue.localizedDescription == "reject") }
                 print("PASS: MCP \(server.name) initialization, pagination, call, Unicode and tool error")
             }
             precondition((try? MCPClient.arguments("[]")) == nil)
@@ -449,6 +449,7 @@ import SwiftUI
             task.override = config
             testVM.inputText = "Make notes from the test tool."
             try await testDirectWriting(testVM,config,extDefaults)
+            try await testAgentLoop(testVM,config,port)
             let historySize = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
             task.prepare(testVM, context: container.mainContext)
             for _ in 0..<500 where task.running { try await Task.sleep(for: .milliseconds(10)) }
@@ -1655,5 +1656,73 @@ extension AgentTests {
         vm.resetForFreshInput()
         precondition(!vm.multipleModels && !vm.multipleSkills && vm.session.chat.turns.isEmpty && vm.runCount == 1)
         print("PASS: 2×2 skill/model execution, three active slots, one history, isolated follow-ups and reset")
+    }
+}
+
+private struct NativeLoopFixture: LLMClient {
+    let supportsTools = true
+    func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
+        AsyncThrowingStream { stream in
+            let index = request.exchanges.count
+            if index < 3 {
+                let tool = ["inspect_service_0","t0_ask_data_copilot","t2_batch"][index]
+                precondition(request.tools.contains { $0.name == tool })
+                stream.yield(.init(text:"",call:.init(id:"id\(index)", name:tool,arguments:"{}")))
+            } else {
+                precondition(request.exchanges[1].output.contains("daily data") && request.exchanges[2].output == "standard result")
+                stream.yield(.init(text:"verified"))
+            }
+            stream.finish()
+        }
+    }
+}
+
+extension AgentTests {
+    @MainActor static func testAgentLoop(_ source:InputViewModel, _ config:ProviderConfig, _ port:UInt16) async throws {
+        let suite = "richer.loop."+UUID().uuidString
+        let prefs = UserDefaults(suiteName:suite)!
+        defer { prefs.removePersistentDomain(forName:suite) }
+        let server = MCPServer(name:"fixture",endpoint:"http://127.0.0.1:\(port)/async",trustReadOnly:true)
+        prefs.set(try JSONEncoder().encode([server]),forKey:MCPServer.key)
+        let db = try ModelContainer(for:HistoryEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        let task = TaskSession(clientFactory:{ _,_ in NativeLoopFixture() })
+        let vm = InputViewModel(providerStore:source.providerStore,library:source.library,session:task,toolDefaults:prefs)
+        task.override = config
+        vm.inputText = "Chart"
+        task.prepare(vm,context:db.mainContext,clearDraft:true)
+        for _ in 0..<1000 where task.running { try await Task.sleep(for:.milliseconds(10)) }
+        precondition(task.output == "verified" && task.steps.count == 2 && task.privateTools, task.error ?? task.status)
+        let count = try db.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
+        precondition(count == 0 && task.progressDetail.isEmpty)
+        print("PASS: native loop checks async results and keeps MCP data out of history")
+        var req = LLMRequest(model:"demo",messages:[.init(role:.user,content:"Q")])
+        req.tools = [.init(name:"lookup",hint:"lookup",schema:#"{"type":"object"}"#)]
+        req.exchanges = [.init(call:.init(id:"call",name:"lookup",arguments:"{}"),output:"answer")]
+        for format in [LLMRequest.WireFormat.responses,.claude,.chat,.ollama] {
+            let wire = req.wireMessages(format)
+            let functions = try req.wireTools(format)
+            precondition(wire.count == 3 && JSONSerialization.isValidJSONObject(wire) && functions.count == 1)
+        }
+        var buffer = FunctionBuffer()
+        try buffer.read(Data(#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"x","function":{"name":"fn","arguments":"{"}}]}}]}"#.utf8),format:.chat)
+        precondition((try? buffer.finish(complete:false)) == nil)
+        try buffer.read(Data(#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]}}]}"#.utf8),format:.chat)
+        let decoded = try buffer.finish(complete:true)
+        precondition(decoded.first?.call?.arguments == "{}")
+        let rows = (0..<100).map { ChatMessage(role: $0 % 2 == 0 ? .user : .assistant,content:String(repeating:"a",count:900)+String($0)) }
+        let trimmed = AgentContext.history(rows,remaining:4000)
+        precondition(trimmed.count < rows.count && trimmed.suffix(2) == rows.suffix(2))
+        print("PASS: four native tool formats, fragment safety and context compaction")
+        let label = NSTextField(labelWithString:"分析最近一个礼拜的转化率，画成图给我。Data Copilot 测试 Richer 2026")
+        label.font = .systemFont(ofSize:12)
+        label.textColor = .black
+        label.backgroundColor = .white
+        label.drawsBackground = true
+        label.frame = CGRect(x:0,y:0,width:550,height:38)
+        let rep = label.bitmapImageRepForCachingDisplay(in:label.bounds)!
+        label.cacheDisplay(in:label.bounds,to:rep)
+        let result = try await OCRService.recognize(rep.cgImage!)
+        precondition(result.contains("转化率") && result.contains("Richer") && result.contains("Data Copilot"), result)
+        print("PASS: mixed Chinese and English small screenshot text through actual OCR helper")
     }
 }

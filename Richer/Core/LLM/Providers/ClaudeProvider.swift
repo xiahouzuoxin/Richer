@@ -1,6 +1,7 @@
 import Foundation
 
 struct ClaudeProvider: LLMClient {
+    var supportsTools: Bool { true }
     let apiKey: String
     var baseURL: URL = URL(string: "https://api.anthropic.com/v1")!
     var apiVersion: String = "2023-06-01"
@@ -13,12 +14,15 @@ struct ClaudeProvider: LLMClient {
                     let urlReq = try buildRequest(from: request)
                     let lines = streaming.bytes(for: urlReq, format: .sse)
                     var currentEvent: String = ""
+                    var calls = FunctionBuffer()
+                    var complete = false
                     for try await line in lines {
                         if Task.isCancelled { break }
                         switch line {
                         case .event(let name):
                             currentEvent = name
                         case .data(let payload):
+                            if !request.tools.isEmpty { try calls.read(Data(payload.utf8), format: .claude) }
                             if currentEvent == "content_block_delta" {
                                 if let data = payload.data(using: .utf8),
                                    let evt = try? JSONDecoder().decode(ContentBlockDelta.self, from: data),
@@ -26,13 +30,15 @@ struct ClaudeProvider: LLMClient {
                                     continuation.yield(TextDelta(text: text))
                                 }
                             } else if currentEvent == "message_stop" {
-                                continuation.finish()
-                                return
+                                complete = true
+                                break
                             }
                         case .raw:
                             continue
                         }
+                        if complete { break }
                     }
+                    for call in try calls.finish(complete: complete) { continuation.yield(call) }
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
@@ -65,6 +71,7 @@ struct ClaudeProvider: LLMClient {
         }
         if !systemMessages.isEmpty { body["system"] = systemMessages }
 
+        if !req.tools.isEmpty { body["tools"] = try req.wireTools(.claude) }
         urlReq.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
         return urlReq
     }

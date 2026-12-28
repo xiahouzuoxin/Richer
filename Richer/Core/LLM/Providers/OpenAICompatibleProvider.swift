@@ -1,6 +1,7 @@
 import Foundation
 
 struct OpenAICompatibleProvider: LLMClient {
+    var supportsTools: Bool { true }
     let baseURL: URL
     let apiKey: String
     let streaming = StreamingClient()
@@ -11,13 +12,17 @@ struct OpenAICompatibleProvider: LLMClient {
                 do {
                     let urlReq = try buildRequest(from: request)
                     let lines = streaming.bytes(for: urlReq, format: .sse)
+                    var calls = FunctionBuffer()
+                    var complete = false
                     for try await line in lines {
                         if Task.isCancelled { break }
                         guard case .data(let payload) = line else { continue }
-                        if payload == "[DONE]" { break }
+                        if payload == "[DONE]" { complete = true; break }
                         guard let data = payload.data(using: .utf8) else { continue }
+                        if !request.tools.isEmpty { try calls.read(data, format: .chat) }
                         for part in Self.parts(data) { continuation.yield(part) }
                     }
+                    for call in try calls.finish(complete: complete) { continuation.yield(call) }
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
@@ -35,7 +40,7 @@ struct OpenAICompatibleProvider: LLMClient {
         urlReq.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         urlReq.setValue("text/event-stream", forHTTPHeaderField: "Accept")
 
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": req.model,
             "messages": req.wireMessages(.chat),
             "temperature": req.temperature,
@@ -43,6 +48,7 @@ struct OpenAICompatibleProvider: LLMClient {
             "max_tokens": req.maxTokens as Any
         ].compactMapValues { $0 is NSNull ? nil : $0 }
 
+        if !req.tools.isEmpty { body["tools"] = try req.wireTools(.chat) }
         urlReq.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
         return urlReq
     }

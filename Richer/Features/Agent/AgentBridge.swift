@@ -9,14 +9,13 @@ import Network
     private let destination: String
     private var catalog = [Object]()
     private var tools = [String:(MCPClient,MCPTool)]()
-    private var calls = Set<String>()
+    private let executor = ToolExecutor()
     private let directory = URL(fileURLWithPath:"/tmp/richer-" + UUID().uuidString)
     var path: String { directory.appendingPathComponent("m").path }
     private var listener: NWListener?
     // Codex can inspect the tool catalog on a second connection during a turn.
     private var workers = [ObjectIdentifier:(NWConnection,Task<Void,Never>)]()
     private var busy = false
-    private var pendingGrant: UUID?
 
     private init(_ runtime: TaskRuntime, session: TaskSession, destination: String) {
         self.runtime = runtime
@@ -99,23 +98,8 @@ import Network
         if name == "richer_discover", let index = args["server"] as? Int { return try await discover(index) }
         guard name == "richer_call", let key = args["name"] as? String, let arguments = args["arguments"] as? Object,
               let (client,tool) = tools[key] else { throw TaskIssue("Unknown tool.") }
-        let detail = try MCPClient.json(arguments)
-        guard detail.utf8.count < 64000, calls.count < 6, calls.insert(key + ":" + detail).inserted else {
-            throw TaskIssue("Repeated or oversized tool request, or task limit reached.")
-        }
-        let server = client.server
-        if !tool.readOnly || server.trustReadOnly != true || !runtime.folders.isEmpty {
-            let id = UUID()
-            pendingGrant = id
-            defer { pendingGrant = nil }
-            try await session.authorize(server.name + " / " + tool.name,detail:detail,destination:server.endpoint + " → " + destination,id:id)
-        }
-        try check()
-        session.markToolUse()
-        session.steps.append(server.name + " · " + tool.name)
-        let value = try await client.call(tool.name,arguments:detail)
-        try check()
-        return value
+        return try await executor.invoke(tool, client:client, arguments:arguments, session:session,
+                                         destination:destination, runtime:runtime)
     }
 
     private func reply(_ request:Object) async throws -> Data? {
@@ -202,7 +186,7 @@ import Network
         listener = nil
         for (client,worker) in workers.values { worker.cancel(); client.cancel() }
         workers.removeAll()
-        if let pendingGrant { session.cancelGrant(pendingGrant) }
+        if let id = executor.pendingGrant { session.cancelGrant(id) }
         try? FileManager.default.removeItem(at:directory)
     }
 }

@@ -615,6 +615,7 @@ import SwiftUI
             let cliCatalog = CodexCatalog(models:["test-model","another"], skills:[
                 CodexSkill(name:"project-notes", path:"local"), CodexSkill(name:"review",path:"review")],
                 servers:["Tools"], login:"chatgpt")
+            try await snapshot("agentSettings", AgentsSettingsView(store:store,catalog:cliCatalog), 746, 560)
             try await snapshot("codex", CodexSettings(session:cliTask,catalog:cliCatalog), 350, 505)
             var preview = config
             preview.label = "Ollama"
@@ -861,6 +862,8 @@ import SwiftUI
             pickerAccount.availableModels = ["other-model"]
             single.add(pickerAccount)
             try await snapshot("cliMenu",ConnectionMenu(store:single, selected:cliTask.override, codexSession:cliTask, canSetCodexDefault:true, select:{ _ in }).pickerContent,310,295)
+            single.codexDefaultModel = "codex-test"
+            precondition(ProviderStore(defaults:onePrefs).codexDefaultModel == "codex-test" && !single.useCodex)
             single.inputCodexModel = ""
             precondition(ProviderStore(defaults:onePrefs).inputCodexModel == "")
             single.setActive(pickerAccount.id)

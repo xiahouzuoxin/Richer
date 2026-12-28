@@ -172,7 +172,7 @@ struct ConnectionMenu: View {
                 HStack {
                     Button {
                         if active { choosing = false; codexDetails = true }
-                        else { choose(.codex(store.inputCodexModel ?? "")) }
+                        else { choose(.codex(store.codexDefaultModel)) }
                     } label: {
                         HStack(spacing:8) {
                             Image(systemName:active ? "checkmark" : "terminal").foregroundStyle(.tint).frame(width:18)
@@ -185,7 +185,7 @@ struct ConnectionMenu: View {
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     Button {
-                        if !active { select(.codex(store.inputCodexModel ?? "")) }
+                        if !active { select(.codex(store.codexDefaultModel)) }
                         choosing = false
                         codexDetails = true
                     } label: { Image(systemName:"slider.horizontal.3") }

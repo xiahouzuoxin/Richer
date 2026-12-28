@@ -112,14 +112,26 @@ final class ProviderStore {
 
     private let defaults: UserDefaults
 
+    var useCodex: Bool {
+        didSet { defaults.set(useCodex, forKey:"richer.useCodex") }
+    }
+    var codexDefaultModel: String {
+        didSet { defaults.set(codexDefaultModel, forKey:"richer.codexModel") }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        self.useCodex = defaults.bool(forKey:"richer.useCodex")
+        self.codexDefaultModel = defaults.string(forKey:"richer.codexModel") ?? ""
         load()
     }
 
     var inputCodexModel: String? {
-        get { defaults.string(forKey: "richer.inputCodexModel") }
-        set { defaults.set(newValue, forKey: "richer.inputCodexModel") }
+        get { useCodex ? codexDefaultModel : nil }
+        set {
+            if let newValue { codexDefaultModel = newValue }
+            useCodex = newValue != nil
+        }
     }
 
     var activeProvider: ProviderConfig? {

@@ -57,7 +57,7 @@ struct CodexSettings: View {
             if let folder {
                 Toggle(isOn:Binding(get:{ session.codexOptions.writableFolder == folder.id },
                     set:{ session.codexOptions.writableFolder = $0 ? folder.id : nil })) {
-                    Text("Allow workspace edits") + Text(verbatim:" · " + folder.name)
+                    Text(verbatim: String(localized:"Allow workspace edits") + " · " + folder.name).lineLimit(2).truncationMode(.middle)
                 }.toggleStyle(.switch)
             } else {
                 Label("Read-only · Attach a folder to enable edits", systemImage:"lock")

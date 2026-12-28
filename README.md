@@ -24,7 +24,7 @@ The input window opens directly with model, skill, microphone and attachment con
 
 ### Codex on this Mac
 
-Install the Codex CLI, run `codex login` once, then open the input window and select **Codex** in the connection menu. Click the terminal button to select a CLI model, search native skills and inspect configured MCP server names. You can also use Richer’s writing prompts. Choose **Use as default** only if new general tasks should use Codex. Choosing another default restores direct requests.
+Install the Codex CLI, run `codex login` once, then open **Settings → Agents** to check CLI detection, sign-in, models, skills and MCP servers. Select **Codex** in the input window’s connection menu. Click the terminal button to select a CLI model, search native skills and inspect configured MCP server names. You can also use Richer’s writing prompts. Choose **Use as default** only if new general tasks should use Codex. Choosing another default restores direct requests.
 
 Richer launches `codex app-server` over private stdio pipes on demand, with no listening port. It uses the CLI’s existing login and tool configuration. Model inference may run remotely. No OAuth tokens are imported into Richer. Supported executable locations are ~/.local/bin, /opt/homebrew/bin, /usr/local/bin and the Codex application bundle. The menu is available at launch when an executable is detected.
 

@@ -1,6 +1,13 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Codex keeps separate thread history. Removing a conversation from Richer does not delete it from Codex. Attachment tasks use temporary threads.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Codex 单独保留会话记录。从 Richer 删除会话不会同步删除 Codex 中的记录。带附件的任务使用临时会话。"}}}},
+    "New tasks start read-only. To allow edits, attach a folder and open Codex settings in the input window.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "新任务默认只读。如需编辑，请添加文件夹，点按输入窗中的终端图标开启工作区编辑。"}}}},
+    "Codex tools": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Codex 工具"}}}},
+    "Use Codex for new tasks": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "新任务默认使用 Codex"}}}},
+    "Not signed in": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未登录"}}}},
+    "Refresh": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "刷新"}}}},
+    "Agents": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "智能体"}}}},
     "Codex uses this folder as its working directory. Richer’s file filters do not apply. Codex can read other paths and call configured tools.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Codex 会以此文件夹为工作目录。Richer 的文件过滤规则不适用，Codex 可以读取其他路径并调用已配置的工具。"}}}},
     "Workspace edits enabled": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已允许编辑工作区"}}}},
     "Web search": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "网页搜索"}}}},

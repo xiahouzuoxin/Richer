@@ -7,12 +7,13 @@ struct SettingsScene: View {
     init(initial: Pane = .general) { _pane = State(initialValue: initial) }
 
     enum Pane: String, CaseIterable, Identifiable {
-        case general, appearance, skills, providers, mcp, hotkeys, privacy, history
+        case general, appearance, agents, skills, providers, mcp, hotkeys, privacy, history
         var id: Self { self }
         var title: LocalizedStringKey {
             switch self {
             case .general: "General"
             case .appearance: "Appearance"
+            case .agents: "Agents"
             case .skills: "Skills"
             case .providers: "Providers"
             case .mcp: "MCP"
@@ -25,6 +26,7 @@ struct SettingsScene: View {
             switch self {
             case .general: "gearshape"
             case .appearance: "circle.lefthalf.filled"
+            case .agents: "terminal"
             case .skills: "sparkles"
             case .providers: "server.rack"
             case .mcp: "wrench.and.screwdriver"
@@ -50,6 +52,7 @@ struct SettingsScene: View {
                 switch pane ?? .general {
                 case .general: GeneralSettingsView()
                 case .appearance: AppearanceSettingsView()
+                case .agents: AgentsSettingsView(store:coordinator.providerStore)
                 case .skills: SkillsView(library: coordinator.skills, store: coordinator.providerStore, comparisons: coordinator.comparisonStore)
                 case .providers: ProvidersSettingsView()
                 case .mcp: MCPSettings()

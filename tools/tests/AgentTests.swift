@@ -675,7 +675,19 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await snapshot("tableNarrow", AnswerView(source: tableSample, streaming:true).padding(), 340, 300, dark:true)
             let wide = "| 日期 | Count | Cost | Rate | Region | Orders | Average | Score |\n| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |\n"
                 + (1...12).map { "| 12/\($0) | 1,238 | 144 | 13% | 华东地区 | 301 | 3.84 | 98 |" }.joined(separator:"\n")
-            try await snapshot("dense",AnswerView(source:wide),860,515)
+            let emphasis = wide.replacingOccurrences(of:"| 98 |",with:"| **98** |")
+            guard case .table(let metrics) = AnswerTable.blocks(emphasis)?.first,
+                  let sheet = TabularText(table:metrics,rows:metrics.rows,size:16,alignments:metrics.headers.indices.map(metrics.alignment))
+            else { fatalError("Bold totals should use TextKit") }
+            let total = (sheet.body.string as NSString).range(of:"98")
+            precondition(total.location != NSNotFound && !sheet.body.string.contains("**"))
+            let font = sheet.body.attribute(.font,at:total.location,effectiveRange:nil) as! NSFont
+            precondition(font.fontDescriptor.symbolicTraits.contains(.bold))
+            var mixed = metrics.rows
+            mixed[0][0] = "Test **bold**"
+            precondition(TabularText(table:metrics,rows:mixed,size:16,alignments:metrics.headers.indices.map(metrics.alignment)) == nil)
+            print("PASS: dense tables retain bold totals and mixed styles keep wrapping layout")
+            try await snapshot("dense",AnswerView(source:emphasis),860,515)
             try await snapshot("denseDark",AnswerView(source:wide),480,515,dark:true)
             let cliTask = TaskSession()
             cliTask.override = .codex("test-model")
@@ -997,6 +1009,13 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await latest.value
             precondition(coordinator.inputController.viewModel?.session.chat.id == record.id)
             print("PASS: latest history selection wins overlapping decodes")
+            weak var departed = coordinator.inputController.viewModel
+            coordinator.inputController.panel?.orderOut(nil)
+            try await coordinator.resume(older)
+            coordinator.inputController.panel?.orderOut(nil)
+            for _ in 0..<60 where departed != nil { try await Task.sleep(for:.milliseconds(50)) }
+            precondition(departed == nil, "Previous saved chat still retained")
+            print("PASS: previous saved conversation is released after switching")
             coordinator.stop()
             print("PASS: single panel, previous and next saved session, multiple editable drafts, new and forward boundary")
             print("PASS: resume without sending, fresh default on reopen, no stale messages, separate draft")

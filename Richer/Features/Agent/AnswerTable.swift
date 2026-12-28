@@ -243,18 +243,46 @@ struct TabularText {
         let headerFont = NSFont.monospacedDigitSystemFont(ofSize:CGFloat(size), weight:.semibold)
         var widths = Array(repeating:CGFloat.zero, count:table.headers.count)
         var measured = [String:CGFloat]()
+        var boldCells = [String:String]()
+        var boldRanges = [NSRange]()
+        var text = ""
+        var utf16Offset = 0
+        let boldFont = NSFont.monospacedDigitSystemFont(ofSize:CGFloat(size), weight:.bold)
         for (i, row) in lines.enumerated() {
-            for (c, value) in row.enumerated() {
-                guard value.utf8.count <= 120, !value.contains("*"), !value.contains("`"),
-                      !value.contains("]("), !value.contains("\t") else { return nil }
-                let length: CGFloat
-                if i > 0, let cached = measured[value] { length = cached }
+            if i > 0 { text.append("\n"); utf16Offset += 1 }
+            for (c, raw) in row.enumerated() {
+                guard raw.utf8.count <= 120, !raw.contains("`"),
+                      !raw.contains("]("), !raw.contains("\t") else { return nil }
+                // A bold total should not force hundreds of individual SwiftUI
+                // cells. Leave mixed styles, links and wrapping to the grid.
+                let value: String
+                let bold = raw.contains("*")
+                if !bold { value = raw }
+                else if let cached = boldCells[raw] { value = cached }
                 else {
-                    length = ceil((value as NSString).size(withAttributes:[.font:i == 0 ? headerFont : bodyFont]).width)
-                    if i > 0 { measured[value] = length }
+                    guard raw.hasPrefix("**"), raw.hasSuffix("**"), !raw.contains("!["),
+                          let styled = try? AttributedString(markdown: raw,
+                              options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)),
+                          styled.runs.count == 1, styled.runs.first?.inlinePresentationIntent == .stronglyEmphasized,
+                          styled.runs.first?.link == nil else { return nil }
+                    value = String(styled.characters)
+                    guard !value.contains(where: \.isNewline), !value.contains("\t") else { return nil }
+                    boldCells[raw] = value
+                }
+                let length: CGFloat
+                if i > 0, let cached = measured[raw] { length = cached }
+                else {
+                    let font = bold ? boldFont : (i == 0 ? headerFont : bodyFont)
+                    length = ceil((value as NSString).size(withAttributes:[.font:font]).width)
+                    if i > 0 { measured[raw] = length }
                 }
                 guard length <= CGFloat(size * 16) else { return nil }
                 widths[c] = max(widths[c], length + 26, CGFloat(size * 3 + 20))
+                text.append("\t")
+                let count = value.utf16.count
+                if bold { boldRanges.append(NSRange(location:utf16Offset + 1, length:count)) }
+                utf16Offset += 1 + count
+                text.append(value)
             }
         }
         var x: CGFloat = 0
@@ -270,11 +298,11 @@ struct TabularText {
         let stride = ceil(bodyFont.ascender - bodyFont.descender + bodyFont.leading) + 16
         style.minimumLineHeight = stride
         style.maximumLineHeight = stride
-        let text = lines.map { "\t" + $0.joined(separator:"\t") }.joined(separator:"\n")
         let result = NSMutableAttributedString(string:text, attributes:[
             .font:bodyFont, .foregroundColor:NSColor.labelColor, .paragraphStyle:style, .baselineOffset:7
         ])
         result.addAttribute(.font, value:headerFont, range:(text as NSString).lineRange(for:NSRange(location:0,length:0)))
+        for range in boldRanges { result.addAttribute(.font, value:boldFont, range:range) }
         body = result
     }
 }

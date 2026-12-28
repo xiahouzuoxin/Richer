@@ -76,6 +76,14 @@ struct ProviderConfig: Codable, Identifiable, Equatable, Sendable {
     var baseURL: String
     var defaultModel: String
     var keychainKeyId: String?
+    // Only model identifiers. Never copy credentials or account details to defaults.
+    var availableModels: [String]? = nil
+
+    var modelChoices: [String] {
+        var seen = Set<String>()
+        return ([defaultModel] + (availableModels ?? []) + kind.defaultModels)
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
 
     static func defaultBaseURL(for kind: ProviderKind) -> String {
         switch kind {

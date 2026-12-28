@@ -1,6 +1,15 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "The base prompt is shared with Skills. Tone and length are optional." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "基础提示词与技能同步，语气和长度按需添加。"}}}},
+    "Enter a token for this endpoint." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请为此地址输入密钥。"}}}},
+    "Leave blank to keep the saved key." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "留空保留已保存的密钥。"}}}},
+    "Use {{targetLanguage}} for the selected or detected target." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "用 {{targetLanguage}} 引用已选或自动判断的目标语言。"}}}},
+    "Edit prompt…" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "编辑提示词…"}}}},
+    "Prompt" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "提示词"}}}},
+    "Writing options" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "写作选项"}}}},
+    "Model ID" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "模型 ID"}}}},
+    "Use" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "使用"}}}},
     "%lld request(s) · %lld image(s)" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 次请求 · %lld 张图片"}}}},
     "This will share earlier messages with a different connection." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "本次将把之前的对话发送到另一个连接。"}}}},
     "This summary needs multiple requests." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "这份摘要需要分批发送。"}}}},

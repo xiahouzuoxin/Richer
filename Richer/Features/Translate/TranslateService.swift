@@ -1,36 +1,9 @@
 import Foundation
 import NaturalLanguage
-import Observation
 
-@Observable
-@MainActor
-final class TranslateSettings {
-    var primaryTarget: String
-    var secondaryTarget: String
-
-    private let primaryKey = "richer.translate.primary"
-    private let secondaryKey = "richer.translate.secondary"
-
-    init() {
-        let defaults = UserDefaults.standard
-        self.primaryTarget = defaults.string(forKey: primaryKey) ?? "en"
-        self.secondaryTarget = defaults.string(forKey: secondaryKey) ?? "zh"
-    }
-
-    func setPrimary(_ code: String) {
-        primaryTarget = code
-        UserDefaults.standard.set(code, forKey: primaryKey)
-    }
-    func setSecondary(_ code: String) {
-        secondaryTarget = code
-        UserDefaults.standard.set(code, forKey: secondaryKey)
-    }
-}
-
-@MainActor
 struct TranslateService {
-    let providerStore: ProviderStore
-    let settings: TranslateSettings
+    let primaryTarget: String
+    let secondaryTarget: String
 
     /// Resolve the target language considering explicit overrides.
     /// `targetOverride` of nil means "auto" (use primary/secondary fallback against detected source).
@@ -39,21 +12,21 @@ struct TranslateService {
         if let targetOverride { return targetOverride }
         let detected: String? = sourceOverride ?? LanguageDetector.detect(text)?.rawValue
         guard let detected else {
-            return settings.primaryTarget
+            return primaryTarget
         }
         // Compare on the base code so Vision-style "zh-Hans" / "zh-Hant" both match a
         // bare "zh" target. Otherwise Chinese input with primary="zh" loops back to "zh"
         // (translating Chinese to Chinese — the bug this guard fixes).
         let detectedBase = LanguageDetector.baseLanguageCode(detected)
-        let primaryBase = LanguageDetector.baseLanguageCode(settings.primaryTarget)
-        let secondaryBase = LanguageDetector.baseLanguageCode(settings.secondaryTarget)
+        let primaryBase = LanguageDetector.baseLanguageCode(primaryTarget)
+        let secondaryBase = LanguageDetector.baseLanguageCode(secondaryTarget)
 
         if detectedBase == primaryBase {
-            return settings.secondaryTarget
+            return secondaryTarget
         }
         if detectedBase == secondaryBase {
-            return settings.primaryTarget
+            return primaryTarget
         }
-        return settings.primaryTarget
+        return primaryTarget
     }
 }

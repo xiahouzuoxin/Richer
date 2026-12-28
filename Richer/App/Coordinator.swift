@@ -24,10 +24,11 @@ final class Coordinator {
     private let actionBarController = ActionBarController()
     let skills = SkillLibrary()
     private var previous: [InputWindowController] = []
-    let providerStore = ProviderStore()
-    let refinePromptStore = RefinePromptStore()
-    let translateSettings = TranslateSettings()
-    let replySettings = ReplySettings()
+    let providerStore: ProviderStore
+
+    init(providerStore: ProviderStore? = nil) {
+        self.providerStore = providerStore ?? ProviderStore()
+    }
     let actionCardStore = ActionCardStore()
     var modelContainer: ModelContainer?
 
@@ -91,9 +92,9 @@ final class Coordinator {
                 return
             }
             if captured.count == 1, case .selection(let text) = captured[0].source, skill.direct,
-                let intent = WriteIntent(rawValue: skill.id)
+                skill.id == "dictionary"
             {
-                openPopup(with: text, intent: intent, providerID: skill.providerID)
+                openPopup(with: text, intent: .dictionary, providerID: skill.providerID)
                 return
             }
             if !captured.isEmpty || skill.id != "free" { preserveDraft() }
@@ -195,6 +196,15 @@ final class Coordinator {
             NSLog("[Richer] openPopup aborted: modelContainer not set")
             return
         }
+        if intent != .dictionary, let skill = skills.list.first(where: { $0.id == intent.rawValue }) {
+            preserveDraft()
+            openInputWindow(skill: skill, prefilledText: text)
+            guard let vm = inputController.viewModel else { return }
+            vm.session.options = refineOptions
+            vm.session.notes = replyContext
+            if !text.isEmpty { vm.session.prepare(vm, context: modelContainer.mainContext) }
+            return
+        }
         let input = makeInput()
         input.inputText = text
         let viewModel = PopupViewModel(input: input, intent: intent)
@@ -216,8 +226,7 @@ final class Coordinator {
 
     private func makeInput() -> InputViewModel {
         InputViewModel(
-            providerStore: providerStore, refinePromptStore: refinePromptStore,
-            translateSettings: translateSettings, replySettings: replySettings, actionCardStore: actionCardStore,
+            providerStore: providerStore, actionCardStore: actionCardStore,
             library: skills)
     }
 

@@ -42,11 +42,18 @@ final class RefinePromptStore {
     }
 
     func template(for options: RefineOptions) -> PromptTemplate {
-        var components: [RefinePromptComponent] = [.polish]
-        if options.tone == .professional { components.append(.professional) }
-        if options.tone == .casual { components.append(.casual) }
-        if options.length == .concise { components.append(.concise) }
-        if options.length == .expand { components.append(.expand) }
-        return DefaultPrompts.composedRefine(instructions: components.map { instruction(for: $0) })
+        DefaultPrompts.composedRefine(instructions: [instruction(for: .polish)] + options.components.map { instruction(for: $0) })
     }
+}
+
+extension RefineOptions {
+    var components: [RefinePromptComponent] {
+        var components: [RefinePromptComponent] = []
+        if tone == .professional { components.append(.professional) }
+        if tone == .casual { components.append(.casual) }
+        if length == .concise { components.append(.concise) }
+        if length == .expand { components.append(.expand) }
+        return components
+    }
+
 }

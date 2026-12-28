@@ -18,17 +18,19 @@ struct ConnectionMenu: View {
 
     @State private var choosing = false
     @State private var query = ""
+    @State private var modelID = ""
     private var filtered: [ProviderConfig] {
         store.providers.filter {
             $0.kind.isDictionaryKind == dictionary
                 && (query.isEmpty
-                    || ([$0.label, $0.kind.displayName, $0.defaultModel] + $0.kind.defaultModels)
+                    || ([$0.label, $0.kind.displayName] + $0.modelChoices)
                         .joined(separator: " ").localizedCaseInsensitiveContains(query))
         }
     }
     var body: some View {
         Button {
             query = ""
+            modelID = selected?.defaultModel ?? ""
             choosing = true
         } label: {
             AccentMenuLabel(title: title, limit: 210)
@@ -48,7 +50,8 @@ struct ConnectionMenu: View {
             .sheet(isPresented: $showing) {
                 VStack {
                     ProviderForm(
-                        draft: $draft, isEditing: editing, onSave: save, onSetActive: { store.setActive(draft.id) })
+                        draft: $draft, isEditing: editing, onSave: save,
+                        onSetActive: { store.setActive(draft.id) })
                     HStack {
                         Text(failure).foregroundStyle(.red)
                         Spacer()
@@ -61,6 +64,28 @@ struct ConnectionMenu: View {
     var pickerContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             TextField("Search models or accounts", text: $query).textFieldStyle(.roundedBorder)
+            if let selected, !dictionary,
+                let config = store.providers.first(where: { $0.id == selected.id })
+            {
+                HStack {
+                    TextField("Model ID", text: $modelID).textFieldStyle(.roundedBorder)
+                        .onSubmit { useModel(config) }
+                    Button("Use") { useModel(config) }
+                        .disabled(modelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                HStack {
+                    Menu("Available models") {
+                        ForEach(config.modelChoices, id: \.self) { model in
+                            Button(model) {
+                                modelID = model
+                                useModel(config)
+                            }
+                        }
+                    }.menuStyle(.borderlessButton)
+                    Button("Edit connection…") { edit(config) }
+                }
+                Divider()
+            }
             if filtered.isEmpty {
                 Text("No matching connections").foregroundStyle(.secondary).padding(.vertical, 6)
             } else {
@@ -92,8 +117,7 @@ struct ConnectionMenu: View {
                                 Menu {
                                     if !dictionary {
                                         ForEach(
-                                            [config.defaultModel]
-                                                + config.kind.defaultModels.filter { $0 != config.defaultModel },
+                                            config.modelChoices,
                                             id: \.self
                                         ) { model in
                                             Button(model) {
@@ -105,11 +129,7 @@ struct ConnectionMenu: View {
                                         Divider()
                                     }
                                     Button("Edit connection…") {
-                                        choosing = false
-                                        failure = ""
-                                        draft = ProviderDraft(from: config)
-                                        editing = true
-                                        showing = true
+                                        edit(config)
                                     }
                                     Button("Remove connection…", role: .destructive) {
                                         choosing = false
@@ -149,12 +169,19 @@ struct ConnectionMenu: View {
             if let selected, !dictionary {
                 Divider()
                 Button("Use as default") {
-                    store.update(selected)
-                    store.setActive(selected.id)
+                    guard var current = store.providers.first(where: { $0.id == selected.id }) else { return }
+                    if current.defaultModel != selected.defaultModel, !current.defaultModel.isEmpty,
+                        !(current.availableModels ?? []).contains(current.defaultModel)
+                    {
+                        current.availableModels = (current.availableModels ?? []) + [current.defaultModel]
+                    }
+                    current.defaultModel = selected.defaultModel
+                    store.update(current)
+                    store.setActive(current.id)
                     choosing = false
                 }
             }
-        }.buttonStyle(.link).padding(16).frame(width: 310)
+        }.buttonStyle(.link).padding(16).frame(width: 310).fixedSize(horizontal: false, vertical: true)
     }
 
     private func choose(_ config: ProviderConfig) {
@@ -174,33 +201,29 @@ struct ConnectionMenu: View {
         failure = ""
     }
 
+    private func useModel(_ config: ProviderConfig) {
+        let id = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return }
+        var choice = config
+        choice.defaultModel = id
+        choose(choice)
+    }
+
+    private func edit(_ config: ProviderConfig) {
+        choosing = false
+        failure = ""
+        draft = ProviderDraft(from: config)
+        editing = true
+        showing = true
+    }
+
     private func save(_ d: ProviderDraft) {
-        let config = d.toConfig()
-        if d.kind.requiresAPIKey || d.kind == .ollama {
-            guard let url = URL(string: config.baseURL), let host = url.host,
-                url.scheme == "https" || (url.scheme == "http" && ["127.0.0.1", "localhost", "[::1]"].contains(host))
-            else {
-                failure = "Use HTTPS or localhost."
-                return
-            }
-        }
-        if d.kind.isLLMKind && d.defaultModel.isEmpty {
-            failure = "Choose a model."
-            return
-        }
-        if d.kind.requiresAPIKey && (d.apiKey ?? "").isEmpty {
-            failure = "Enter a token."
-            return
-        }
-        if let key = d.apiKey, !key.isEmpty, let account = d.keychainKeyId,
-            !KeychainStore.shared.save(key, account: account)
-        {
-            failure = "Cannot save to Keychain."
-            return
-        }
-        if editing { store.update(config) } else { store.add(config) }
-        if dictionary == d.kind.isDictionaryKind { select(config) }
-        showing = false
+        do {
+            let config = try d.persist(in: store)
+            draft = ProviderDraft(from: config)
+            if dictionary == d.kind.isDictionaryKind { select(config) }
+            showing = false
+        } catch { failure = error.localizedDescription }
     }
 }
 

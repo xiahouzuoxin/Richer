@@ -2,10 +2,12 @@ import SwiftUI
 
 struct SettingsScene: View {
     @Environment(Coordinator.self) private var coordinator
-    @State private var pane: Pane? = .general
+    @State private var pane: Pane?
 
-    private enum Pane: String, CaseIterable, Identifiable {
-        case general, skills, providers, cards, writing, hotkeys, privacy, history
+    init(initial: Pane = .general) { _pane = State(initialValue: initial) }
+
+    enum Pane: String, CaseIterable, Identifiable {
+        case general, skills, providers, cards, hotkeys, privacy, history
         var id: Self { self }
         var title: LocalizedStringKey {
             switch self {
@@ -13,7 +15,6 @@ struct SettingsScene: View {
             case .skills: "Skills"
             case .providers: "Providers"
             case .cards: "Cards"
-            case .writing: "Writing"
             case .hotkeys: "Hotkeys"
             case .privacy: "Privacy"
             case .history: "History"
@@ -25,7 +26,6 @@ struct SettingsScene: View {
             case .skills: "sparkles"
             case .providers: "server.rack"
             case .cards: "rectangle.stack"
-            case .writing: "text.bubble"
             case .hotkeys: "keyboard"
             case .privacy: "hand.raised"
             case .history: "clock.arrow.circlepath"
@@ -46,12 +46,12 @@ struct SettingsScene: View {
                 case .skills: SkillsView(library: coordinator.skills, store: coordinator.providerStore)
                 case .providers: ProvidersSettingsView()
                 case .cards: CardsSettingsView()
-                case .writing: WritingSettingsView()
                 case .hotkeys: HotkeysSettingsView()
                 case .privacy: PrivacySettingsView()
                 case .history: HistoryView()
                 }
-            }.navigationTitle((pane ?? .general).title).padding(.horizontal, 6).padding(.bottom, 8)
-        }.frame(minWidth: 830, idealWidth: 960, minHeight: 570, idealHeight: 660)
+            }.navigationTitle((pane ?? .general).title)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }.navigationSplitViewStyle(.balanced).frame(minWidth: 830, idealWidth: 960, minHeight: 460, idealHeight: 660)
     }
 }

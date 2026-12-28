@@ -4,6 +4,9 @@ A native macOS task panel for text, images and documents. Richer uses SwiftUI, A
 
 ## 0.4 preview
 
+- **Skills → Translate, Refine, Reply** edits the prompts used by the task panel, selection shortcuts and cards. Translate supports `{{targetLanguage}}` and primary/secondary languages. Refine has optional tone and length prompts. Use the sliders in the input window for one-time options, including reply notes. Previous Writing preferences are imported when the skill library loads.
+- Change a model for one task in the model menu, or save a default in **Providers**. Type an ID or use the list from **Refresh models** (ChatGPT) or **Test connection** (API or Ollama). Save to keep the list. Opening an editor or changing a label or model leaves Keychain alone. An empty key field keeps the saved key for the same endpoint. Connecting, testing or sending can require Keychain access.
+
 The input window opens directly with model, skill, microphone and attachment controls. Press Down Arrow to see skills. Suggested actions below attachments never start a request on their own. Only one copy of this version can own the menu bar and global shortcuts per user.
 
 - Press **⌥A** to open Richer. Supported applications expose selected text via Accessibility. Finder selection and dedicated action shortcuts can use the copy fallback. Enable **General → Open without selection** for an empty launch.
@@ -19,8 +22,8 @@ Limits per task are 8 items, 20 MiB per file, 50 MiB combined and 100 PDF pages.
 ## Features
 
 - **Translate** — auto-detect source, configurable primary/secondary languages
-- **Refine** — Polish includes grammar, spelling, and punctuation fixes; combine Professional/Casual tone with Concise or Expand length. Popup and input cards share the same controls.
-- **Reply** — select a question or message and draft a ready-to-send answer, with optional reply notes. Available in the popup, input cards, OCR actions, and the `⌥⇧P` selection shortcut. Customize its concise, polite, accurate default prompt in **Settings → Writing → Reply**.
+- **Refine** — Polish includes grammar, spelling, and punctuation fixes; combine Professional/Casual tone with Concise or Expand length. The input panel and cards share the same options.
+- **Reply** — select a question or message and draft a ready-to-send answer, with optional reply notes. Available in the task panel, input cards, OCR actions, and the `⌥⇧P` selection shortcut. Customize its concise, polite, accurate default prompt in **Settings → Skills → Reply**.
 - **Dictionary** — Eudic + macOS dictionary, with one-click "add to wordbook"
 - **Read aloud (TTS)** — Apple's system voices on any input or result
 - **Dictate (STT)** — live on-device speech-to-text in the input window
@@ -35,7 +38,7 @@ The input window pins one **provider** to one **action** per card (e.g. *Polish 
 
 ### Selection popup
 
-Highlight text in any app, hit a hotkey, and a popup appears next to the selection — without stealing focus from the source app.
+Dictionary lookup opens a compact popup. Writing shortcuts open the same task panel as Ask Richer. Disable immediate execution in Skills to attach files before running.
 
 ![Selection popup](image/selection-popup.png)
 ![Dictionary](image/dictionary.png)
@@ -44,9 +47,9 @@ Highlight text in any app, hit a hotkey, and a popup appears next to the selecti
 
 | Hotkey | Action |
 |---|---|
-| `⌥⇧T` | Translate selection (popup) |
-| `⌥⇧R` | Refine selection (popup) |
-| `⌥⇧P` | Reply to selection (popup) |
+| `⌥⇧T` | Translate selection (task panel) |
+| `⌥⇧R` | Refine selection (task panel) |
+| `⌥⇧P` | Reply to selection (task panel) |
 | `⌥⇧D` | Look up selection (popup) |
 | `⌥⇧S` | Capture a screen region, OCR, then pick an action |
 | `⌥⇧C` | Toggle live captions |

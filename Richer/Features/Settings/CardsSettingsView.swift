@@ -27,7 +27,8 @@ struct CardsSettingsView: View {
                         cardStore.move(fromOffsets: from, toOffset: to)
                     }
                 }
-                .listStyle(.sidebar).frame(width: 230)
+                .listStyle(.inset).scrollContentBackground(.hidden)
+                Divider()
 
                 HStack(spacing: 8) {
                     Button {
@@ -51,9 +52,8 @@ struct CardsSettingsView: View {
                     }
                     .disabled(providerStore.providers.isEmpty)
                 }
-                .padding(8)
-                .background(.thinMaterial)
-            }
+                .padding(.horizontal, 8).frame(height: 52)
+            }.frame(width: 220)
 
             Divider()
 

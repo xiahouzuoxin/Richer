@@ -60,6 +60,7 @@ final class TaskSession {
     var retry: TaskPlan?
     var sourceIDs: Set<UUID> = []
     var lastInput = ""
+    var retainsConversation = true
     var conversation: [ChatMessage] = []
     var lastProvider: ProviderConfig?
     var lastSkill: Skill?
@@ -123,16 +124,19 @@ final class TaskSession {
     // multiple requests needs an additional decision.
     func requiresReview(_ plan: TaskPlan) -> Bool {
         if plan.batches > 0 { return true }
-        guard plan.skill.id == "free", !conversation.isEmpty, let lastProvider else { return false }
+        guard retainsConversation, plan.skill.id != "dictionary", !conversation.isEmpty, let lastProvider else {
+            return false
+        }
         return lastProvider.id != plan.provider.id || lastProvider.kind != plan.provider.kind
-            || lastProvider.baseURL != plan.provider.baseURL || lastProvider.keychainKeyId != plan.provider.keychainKeyId
+            || lastProvider.baseURL != plan.provider.baseURL
+            || lastProvider.keychainKeyId != plan.provider.keychainKeyId
     }
 
     func makePlan(_ vm: InputViewModel) throws -> TaskPlan {
         if let issue = materials.issue { throw TaskIssue(issue) }
         let items = materials.items
         let input = vm.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let followup = !conversation.isEmpty && skill.id == "free"
+        let followup = !conversation.isEmpty && retainsConversation && skill.id != "dictionary"
         guard !input.isEmpty || (!items.isEmpty && skill.id != "free") else {
             throw TaskIssue(String(localized: "Enter a request or choose a skill."))
         }
@@ -169,31 +173,40 @@ final class TaskSession {
         let extra = items.isEmpty ? "" : input
         var target = skill.name
         var messages: [ChatMessage]
-        switch skill.id {
-        case "translate":
-            target = TranslateService(providerStore: vm.providerStore, settings: vm.translateSettings)
-                .resolveTargetLanguage(
-                    for: String(original.prefix(4000)), targetOverride: vm.targetOverride,
-                    sourceOverride: vm.sourceOverride)
-            messages = DefaultPrompts.translate.messages(
-                for: original, additionalContext: ["targetLanguage": LanguageDetector.displayName(for: target)])
-        case "refine":
-            messages = vm.refinePromptStore.template(for: options).messages(for: original)
-        case "reply":
-            messages = ReplyService.messages(
-                message: original, context: notes, instruction: vm.replySettings.instruction)
-        case "dictionary":
+        if skill.id == "dictionary" {
             guard items.isEmpty else { throw TaskIssue(String(localized: "Enter a word without files.")) }
             messages = []
-        default:
-            let instruction = skill.instruction.replacingOccurrences(of: "{{input}}", with: "the <input> field")
+        } else {
+            var instruction = skill.instruction.replacingOccurrences(of: "{{input}}", with: "the <input> field")
                 .replacingOccurrences(of: "{{materials}}", with: "the <materials> field")
+            if instruction.contains("{{targetLanguage}}") || skill.id == "translate" {
+                let sample = items.isEmpty ? input : items.map(\.text).joined(separator: "\n")
+                target = TranslateService(
+                    primaryTarget: skill.primaryTarget ?? "en", secondaryTarget: skill.secondaryTarget ?? "zh"
+                )
+                .resolveTargetLanguage(
+                    for: String(sample.prefix(4000)), targetOverride: vm.targetOverride,
+                    sourceOverride: vm.sourceOverride)
+                instruction = instruction.replacingOccurrences(
+                    of: "{{targetLanguage}}", with: LanguageDetector.displayName(for: target))
+            }
+            if skill.id == "translate", !skill.instruction.contains("{{targetLanguage}}"),
+                let explicit = vm.targetOverride
+            {
+                instruction += "\nTarget language: " + LanguageDetector.displayName(for: explicit)
+            }
+            if skill.id == "refine" {
+                instruction = ([instruction] + options.components.map { skill.adjustment($0) }).joined(separator: "\n")
+            }
             messages = [
                 ChatMessage(
                     role: .system,
                     content: instruction + (skill.format == "Automatic" ? "" : "\nOutput format: \(skill.format)"))
             ]
             if followup { messages += conversation }
+            if skill.id == "reply", !notes.isEmpty {
+                messages.append(ChatMessage(role: .user, content: "Reply notes: " + notes))
+            }
             let body = items.isEmpty ? "<input>\(input)</input>" : "<materials>\(sources)</materials>"
             messages.append(ChatMessage(role: .user, content: body))
         }
@@ -211,7 +224,7 @@ final class TaskSession {
             throw TaskIssue(String(localized: "Context exceeds 120 KB. Select fewer pages or start a new task."))
         }
         var request = LLMRequest(
-            model: provider.defaultModel, messages: messages, temperature: skill.id == "translate" ? 0.2 : 0.3)
+            model: provider.defaultModel, messages: messages, temperature: 0.3)
         request.images = images
         var steps = [request]
         if review && skill.id != "dictionary" {
@@ -337,7 +350,7 @@ final class TaskSession {
                         work.step += 1
                     }
                 }
-                if plan.skill.id != "free" { self.conversation = [] }
+                if !self.retainsConversation || plan.skill.id == "dictionary" { self.conversation = [] }
                 self.conversation += [
                     .init(role: .user, content: plan.input.isEmpty ? plan.skill.name : plan.input),
                     .init(role: .assistant, content: self.output),

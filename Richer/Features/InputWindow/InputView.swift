@@ -21,6 +21,7 @@ struct InputView: View {
     @State private var pendingDrops = 0
     @State private var highlighted = 0
     @State private var showPalette = false
+    @State private var writingOptions = false
     @State private var pausedCaption = false
     private var session: TaskSession { viewModel.session }
     private var parallel: Bool { session.skill.id == "cards" }
@@ -52,7 +53,6 @@ struct InputView: View {
         if session.materials.notice != nil { height += 38 }
         if session.materials.items.contains(where: { $0.error != nil || ($0.ready && !$0.usable) }) { height += 28 }
         if session.error != nil { height += 42 }
-        if ["translate", "refine", "reply"].contains(session.skill.id) { height += 68 }
         if !suggestions.isEmpty { height += CGFloat(54 + suggestions.count * 38) }
         return height
     }
@@ -80,9 +80,7 @@ struct InputView: View {
                     Button("OK") { session.error = nil }
                 }
             }
-            if session.skill.id == "translate" || (parallel && viewModel.hasTranslateCard) { languageRow }
-            if session.skill.id == "refine" { RefineOptionsView(options: $session.options, compact: true) }
-            if session.skill.id == "reply" { ReplyContextView(context: $session.notes, onGenerate: submit) }
+            if parallel && viewModel.hasTranslateCard { languageRow }
             if parallel {
                 if let error = session.error { Text(error).foregroundStyle(.orange) }
                 cardsList
@@ -179,14 +177,22 @@ struct InputView: View {
             }
             viewModel.rebuildViewModels()
         }
+        .onChange(of: viewModel.providerStore.providers) { old, new in
+            guard let choice = session.override, let before = old.first(where: { $0.id == choice.id }),
+                let after = new.first(where: { $0.id == choice.id }),
+                before.defaultModel != after.defaultModel && choice.defaultModel == before.defaultModel else { return }
+            session.override = after
+        }
         .onChange(of: viewModel.actionCardStore.cards) { _, _ in viewModel.rebuildViewModels() }
         .onChange(of: session.running) { wasRunning, running in
             if wasRunning && !running && session.error == nil && !session.output.isEmpty && session.status != "Stopped"
             {
                 if viewModel.inputText == session.lastInput { viewModel.inputText = "" }
                 if session.skill.id != "dictionary" {
-                    session.override = session.lastProvider
-                    session.skill = .free
+                    if !session.skill.writing && session.skill.id != "free" {
+                        session.override = session.lastProvider
+                        session.skill = .free
+                    }
                 }
             }
         }
@@ -291,7 +297,7 @@ struct InputView: View {
             }
             Divider()
             Button("Edit skills…") {
-                initialSkill = nil
+                initialSkill = viewModel.library.list.first { $0.id == session.skill.id }
                 showSkills = true
             }
         } label: {
@@ -331,6 +337,24 @@ struct InputView: View {
             Spacer()
             if hasResult && !session.running {
                 Button("Save as skill…", action: saveSkill).buttonStyle(.link)
+            }
+            if session.skill.writing {
+                iconButton(systemName: "slider.horizontal.3", help: "Writing options") { writingOptions = true }
+                    .popover(isPresented: $writingOptions) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(session.skill.displayName).font(.headline)
+                            switch session.skill.id {
+                            case "translate": languageRow
+                            case "refine": RefineOptionsView(options: $session.options, compact: true)
+                            default: ReplyContextView(context: $session.notes) { writingOptions = false; submit() }
+                            }
+                            Button("Edit prompt…") {
+                                writingOptions = false
+                                initialSkill = session.skill
+                                showSkills = true
+                            }.buttonStyle(.link)
+                        }.padding().frame(width: 390)
+                    }.disabled(session.running)
             }
             iconButton(systemName: "clock.arrow.circlepath", help: "History", action: onOpenHistory)
             iconButton(systemName: viewModel.pinned ? "pin.fill" : "pin", help: "Keep window on top") {

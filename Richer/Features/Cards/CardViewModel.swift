@@ -37,6 +37,7 @@ final class CardViewModel {
         self.card = card
         self.store = store
         session = TaskSession(materials: materials)
+        session.retainsConversation = false
         session.skill = skill
         session.skill.providerID = card.providerID
         if case .refine(let options) = card.action { refineOptions = options }

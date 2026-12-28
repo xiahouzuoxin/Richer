@@ -54,8 +54,7 @@ import SwiftUI
         local.baseURL = "http://127.0.0.1:11434"
         precondition(local.isLocal)
         let vm = InputViewModel(
-            providerStore: store, refinePromptStore: RefinePromptStore(), translateSettings: TranslateSettings(),
-            replySettings: ReplySettings(), actionCardStore: ActionCardStore(), library: SkillLibrary())
+            providerStore: store, actionCardStore: ActionCardStore(), library: SkillLibrary())
         let session = vm.session
         session.override = config
         let files = session.materials
@@ -188,7 +187,61 @@ import SwiftUI
         let privateCount = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
         precondition(privateCount == 0)
         print("PASS: first remote PDF, image and selection, follow-up, same-account model do not prompt, cross-account history does")
+        defaults.set("Previous reply", forKey: "richer.replyInstruction.v1")
+        defaults.set("fr", forKey: "richer.translate.primary")
+        let previous = RefinePromptStore(defaults: defaults)
+        previous.setInstruction("Earlier prompt", for: .polish)
+        previous.setInstruction("Earlier tone", for: .casual)
         let lib = SkillLibrary(defaults: defaults)
+        precondition(lib.list[0].primaryTarget == "fr" && lib.list[1].instruction.hasPrefix("Earlier prompt"))
+        precondition(lib.list[1].adjustment(.casual) == "Earlier tone" && lib.list[2].instruction.hasPrefix("Previous reply"))
+        for var skill in lib.list.filter(\.writing) {
+            skill.instruction = "Custom \(skill.id) {{materials}} {{input}}"
+            skill.format = "JSON"
+            lib.save(skill)
+            let test = TaskSession(materials: direct.materials)
+            test.skill = skill
+            test.conversation = [.init(role: .assistant, content: "Previous answer")]
+            test.lastProvider = config
+            let plan = try test.makePlan(vm)
+            let request = plan.requests[0]
+            let content = request.messages.map(\.content).joined(separator: "\n")
+            precondition(request.images.count == 1 && !test.requiresReview(plan) && plan.privateSession)
+            precondition(content.contains("Custom " + skill.id) && content.contains("Previous answer"))
+            precondition(content.contains("plan.pdf") && content.contains("Selected text") && content.contains("Output format: JSON"))
+            precondition(!content.contains("{{") && !content.contains("Earlier prompt") && !content.contains("Previous reply"))
+            vm.inputText = ""
+            let filesOnly = try test.makePlan(vm)
+            precondition(filesOnly.requests[0].images.count == 1)
+            vm.inputText = "Follow-up"
+            precondition(SkillLibrary(defaults: defaults).list.contains(skill))
+        }
+        print("PASS: migrated Writing preferences and editable prompts, PDF, image, selection, file-only, follow-up across three skills")
+        let parsed = ChatGPTAuth.parseModels(["models": [["slug": "one", "visibility": "list"], ["slug": "hidden", "visibility": "hide"]]])
+        precondition(parsed.map(\.id) == ["one"] && ChatGPTAuth.parseModels(["data": [["id": "two"]]]).first?.id == "two")
+        for kind in ProviderKind.allCases {
+            let old = ProviderConfig(id: UUID(), kind: kind, label: "Fixture", baseURL: "https://example.invalid",
+                defaultModel: "original", keychainKeyId: UUID().uuidString)
+            store.add(old)
+            var draft = ProviderDraft(from: old)
+            precondition(draft.apiKey == nil)
+            draft.label = "Edited"
+            draft.availableModels = ["next", "other"]
+            draft.defaultModel = "next"
+            let saved = try draft.persist(in: store) { _, _ in fatalError("unexpected credential write") }
+            precondition(saved.keychainKeyId == old.keychainKeyId && saved.modelChoices.contains("other"))
+            let loaded = ProviderStore(defaults: defaults).providers.first { $0.id == old.id }
+            precondition(loaded == saved && saved.defaultModel == "next")
+            if kind.requiresAPIKey {
+                draft.baseURL = "https://other.invalid"
+                precondition((try? draft.persist(in: store) { _, _ in fatalError() }) == nil)
+                draft.apiKey = "fixture"
+                precondition((try? draft.persist(in: store) { _, _ in false }) == nil)
+                precondition(store.providers.first { $0.id == old.id } == saved)
+            }
+        }
+        print("PASS: nine provider kinds, metadata-only save, model persistence, endpoint isolation and failed credential save")
+
         let custom = Skill(
             name: "Meeting notes", instruction: "Summarize {{materials}} for {{input}}.", providerID: config.id)
         lib.save(custom)
@@ -285,7 +338,14 @@ import SwiftUI
                 let file = URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension(suffix + "png")
                 try bitmap.representation(using: .png, properties: [:])!.write(to: file)
             }
-            let coordinator = Coordinator()
+            let fixture = ProviderStore(defaults: UserDefaults(suiteName: suite + ".ui")!)
+            defer { UserDefaults.standard.removePersistentDomain(forName: suite + ".ui") }
+            for kind in [ProviderKind.zhipu, .eudic, .deepseek, .chatgpt] {
+                fixture.add(ProviderConfig(id: UUID(), kind: kind, label: kind.displayName,
+                    baseURL: ProviderConfig.defaultBaseURL(for: kind), defaultModel: kind.defaultModels.first ?? "",
+                    keychainKeyId: UUID().uuidString))
+            }
+            let coordinator = Coordinator(providerStore: fixture)
             func snapshot<V: View>(
                 _ name: String, _ view: V, _ width: CGFloat = 730, _ height: CGFloat = 570,
                 dark: Bool = false
@@ -368,14 +428,23 @@ import SwiftUI
             try await snapshot("general", GeneralSettingsView())
             try await snapshot("settings", SettingsScene(), 930, 640)
             try await snapshot(
-                "models", ConnectionMenu(store: store, selected: preview, select: { _ in }).pickerContent, 310, 270)
-            try await snapshot("providers", ProvidersSettingsView())
+                "models", ConnectionMenu(store: fixture, selected: fixture.activeProvider, select: { _ in }).pickerContent, 310, 465)
+            try await snapshot("providers", SettingsScene(initial: .providers), 900, 548)
+            try await snapshot("providerDetail", ProvidersSettingsView(), 640, 458)
+            try await snapshot("small", SettingsScene(initial: .providers), 830, 460)
             try await snapshot("cards", CardsSettingsView())
             try await snapshot("hotkeys", HotkeysSettingsView())
             try await snapshot("editor", SkillsView(library: vm.library, store: store, initial: Skill.defaults.last))
-            try await snapshot("writing", WritingSettingsView())
-            try await snapshot("refine", RefineSettingsView())
-            try await snapshot("reply", ReplySettingsView())
+            for skill in Skill.defaults.filter(\.writing) {
+                try await snapshot(skill.id, SkillsView(library: vm.library, store: store, initial: skill), 680, 458)
+            }
+            for kind in [ProviderKind.zhipu, .chatgpt] {
+                let cfg = ProviderConfig(id: UUID(), kind: kind, label: kind.displayName,
+                    baseURL: ProviderConfig.defaultBaseURL(for: kind), defaultModel: kind.defaultModels.first ?? "fixture",
+                    keychainKeyId: nil)
+                try await snapshot(kind.rawValue, ProviderForm(draft: .constant(ProviderDraft(from: cfg)), isEditing: true,
+                    onSave: { _ in }, onSetActive: {}), 345, 458)
+            }
             container.mainContext.insert(
                 HistoryEntry(
                     kind: .refine, originalText: vm.inputText, resultText: session.output,

@@ -34,26 +34,17 @@ final class InputViewModel {
     private var sttCommittedSuffix: String = ""
 
     let providerStore: ProviderStore
-    let refinePromptStore: RefinePromptStore
-    let translateSettings: TranslateSettings
-    let replySettings: ReplySettings
     let actionCardStore: ActionCardStore
 
     private(set) var cardViewModels: [UUID: CardViewModel] = [:]
 
     init(
         providerStore: ProviderStore,
-        refinePromptStore: RefinePromptStore,
-        translateSettings: TranslateSettings,
-        replySettings: ReplySettings,
         actionCardStore: ActionCardStore, library: SkillLibrary, session: TaskSession? = nil
     ) {
         self.session = session ?? TaskSession()
         self.library = library
         self.providerStore = providerStore
-        self.refinePromptStore = refinePromptStore
-        self.translateSettings = translateSettings
-        self.replySettings = replySettings
         self.actionCardStore = actionCardStore
     }
 

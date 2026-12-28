@@ -3,35 +3,36 @@ import SwiftUI
 struct ProvidersSettingsView: View {
     @Environment(Coordinator.self) private var coordinator
     @State private var selectedID: UUID?
-    @State private var saveFailed = false
+    @State private var failure = ""
     @State private var draft: ProviderDraft = .new()
 
     var body: some View {
         @Bindable var providerStore = coordinator.providerStore
 
-        HStack(alignment: .top, spacing: 0) {
-            VStack {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
                 List(selection: $selectedID) {
                     ForEach(providerStore.providers) { p in
                         HStack {
                             Image(
-                                systemName: providerStore.activeProviderID == p.id ? "checkmark.circle.fill" : "circle"
+                                systemName: providerStore.activeProviderID == p.id
+                                    ? "checkmark.circle.fill" : "circle"
                             )
                             .foregroundStyle(providerStore.activeProviderID == p.id ? .green : .secondary)
                             VStack(alignment: .leading) {
-                                Text(p.label)
-                                Text(p.kind.displayName)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                Text(p.label).lineLimit(1).truncationMode(.tail).help(p.label)
+                                Text(p.defaultModel.isEmpty ? p.kind.displayName : p.defaultModel)
+                                    .font(.caption).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                             }
                         }
                         .tag(p.id as UUID?)
                     }
                 }
-                .listStyle(.sidebar).frame(width: 192).overlay {
+                .listStyle(.inset).scrollContentBackground(.hidden).overlay {
                     if providerStore.providers.isEmpty { Text("No connections").foregroundStyle(.secondary) }
                 }
 
+                Divider()
                 HStack {
                     Button {
                         let new = ProviderDraft.new()
@@ -44,6 +45,7 @@ struct ProvidersSettingsView: View {
                         if let id = selectedID {
                             providerStore.remove(id)
                             selectedID = nil
+                            draft = .new()
                         }
                     } label: {
                         Image(systemName: "minus")
@@ -51,8 +53,8 @@ struct ProvidersSettingsView: View {
                     .disabled(selectedID == nil)
                     Spacer()
                 }
-                .padding(10)
-            }
+                .padding(.horizontal, 12).frame(height: 52)
+            }.frame(width: 175)
 
             Divider()
 
@@ -66,7 +68,7 @@ struct ProvidersSettingsView: View {
                     if let id = selectedID { providerStore.setActive(id) }
                 }
             )
-            .frame(maxWidth: .infinity)
+            .id(draft.id).frame(maxWidth: .infinity)
         }
         .onAppear {
             if selectedID == nil, let active = providerStore.activeProvider {
@@ -74,7 +76,9 @@ struct ProvidersSettingsView: View {
                 draft = ProviderDraft(from: active)
             }
         }
-        .alert("Cannot save to Keychain.", isPresented: $saveFailed) { Button("OK") {} }
+        .alert(
+            failure, isPresented: Binding(get: { !failure.isEmpty }, set: { if !$0 { failure = "" } })
+        ) { Button("OK") {} }
         .onChange(of: selectedID) { _, newID in
             if let id = newID, let provider = providerStore.providers.first(where: { $0.id == id }) {
                 draft = ProviderDraft(from: provider)
@@ -83,19 +87,11 @@ struct ProvidersSettingsView: View {
     }
 
     private func saveDraft(_ d: ProviderDraft, providerStore: ProviderStore) {
-        let cfg = d.toConfig()
-        if let key = d.apiKey, !key.isEmpty, let keyId = cfg.keychainKeyId {
-            guard KeychainStore.shared.save(key, account: keyId) else {
-                saveFailed = true
-                return
-            }
-        }
-        if providerStore.providers.contains(where: { $0.id == cfg.id }) {
-            providerStore.update(cfg)
-        } else {
-            providerStore.add(cfg)
+        do {
+            let cfg = try d.persist(in: providerStore)
             selectedID = cfg.id
-        }
+            draft = ProviderDraft(from: cfg)
+        } catch { failure = error.localizedDescription }
     }
 }
 
@@ -107,6 +103,10 @@ struct ProviderDraft {
     var defaultModel: String
     var apiKey: String?
     var keychainKeyId: String?
+    var availableModels: [String]?
+    private var savedURL: String?
+    var canReuseKey: Bool { savedURL == baseURL && keychainKeyId != nil }
+    var replacement: String { (apiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
 
     static func new() -> ProviderDraft {
         ProviderDraft(
@@ -121,7 +121,8 @@ struct ProviderDraft {
     }
 
     init(
-        id: UUID, kind: ProviderKind, label: String, baseURL: String, defaultModel: String, apiKey: String?,
+        id: UUID, kind: ProviderKind, label: String, baseURL: String, defaultModel: String,
+        apiKey: String?,
         keychainKeyId: String?
     ) {
         self.id = id
@@ -140,9 +141,9 @@ struct ProviderDraft {
         self.baseURL = cfg.baseURL
         self.defaultModel = cfg.defaultModel
         self.keychainKeyId = cfg.keychainKeyId
-        if cfg.kind != .chatgpt, let keyId = cfg.keychainKeyId {
-            self.apiKey = KeychainStore.shared.read(account: keyId)
-        }
+        savedURL = cfg.baseURL
+        availableModels = cfg.availableModels
+        apiKey = nil
     }
 
     func toConfig() -> ProviderConfig {
@@ -151,9 +152,59 @@ struct ProviderDraft {
             kind: kind,
             label: label,
             baseURL: baseURL,
-            defaultModel: defaultModel,
-            keychainKeyId: keychainKeyId
+            defaultModel: defaultModel.trimmingCharacters(in: .whitespacesAndNewlines),
+            keychainKeyId: keychainKeyId, availableModels: availableModels
         )
+    }
+
+    @MainActor
+    func persist(
+        in store: ProviderStore,
+        write: (String, String) -> Bool = {
+            KeychainStore.shared.save($0, account: $1)
+        }
+    ) throws -> ProviderConfig {
+        var config = toConfig()
+        if kind.isLLMKind && config.defaultModel.isEmpty {
+            throw TaskIssue(String(localized: "Choose a model."))
+        }
+        if kind.requiresAPIKey || kind == .ollama { _ = try endpoint() }
+        if kind.requiresAPIKey && replacement.isEmpty && !canReuseKey {
+            throw TaskIssue(String(localized: "Enter a token for this endpoint."))
+        }
+        if (kind.requiresAPIKey || kind == .eudic) && !replacement.isEmpty {
+            let account = keychainKeyId ?? UUID().uuidString
+            guard write(replacement, account) else {
+                throw TaskIssue(String(localized: "Cannot save to Keychain."))
+            }
+            config.keychainKeyId = account
+        }
+        if let old = store.providers.first(where: { $0.id == id }) {
+            if old.baseURL == baseURL, kind.isLLMKind, old.defaultModel != config.defaultModel,
+                replacement.isEmpty, !old.defaultModel.isEmpty,
+                !(config.availableModels ?? []).contains(old.defaultModel)
+            {
+                config.availableModels = (config.availableModels ?? []) + [old.defaultModel]
+            }
+            store.update(config)
+        } else {
+            store.add(config)
+        }
+        return config
+    }
+
+    func endpoint() throws -> URL {
+        guard let url = URL(string: baseURL), let host = url.host, url.user == nil, url.password == nil,
+            url.scheme == "https"
+                || (url.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host))
+        else { throw TaskIssue("Use HTTPS or localhost.") }
+        return url
+    }
+
+    func tokenForTest() -> String {
+        if !replacement.isEmpty { return replacement }
+        guard canReuseKey, let account = keychainKeyId else { return "" }
+        return KeychainStore.shared.read(account: account) ?? ""
     }
 }
 
@@ -164,125 +215,120 @@ struct ProviderForm: View {
     let onSetActive: () -> Void
 
     var body: some View {
-        Form {
-            Section("Provider") {
-                Picker("Kind", selection: $draft.kind) {
-                    ForEach(ProviderKind.allCases) { kind in
-                        Text(kind.displayName).tag(kind)
+        VStack(spacing: 0) {
+            Form {
+                Section("Provider") {
+                    Picker("Kind", selection: $draft.kind) {
+                        ForEach(ProviderKind.allCases) { kind in
+                            Text(kind.displayName).tag(kind)
+                        }
                     }
-                }
-                .disabled(chatGPTBusy || isEditing)
-                .onChange(of: draft.kind) { _, newKind in
-                    models = []
-                    checkStatus = ""
-                    draft.apiKey = nil
-                    let isDefault = ProviderKind.allCases.contains {
-                        draft.baseURL == ProviderConfig.defaultBaseURL(for: $0)
-                    }
-                    if draft.baseURL.isEmpty || isDefault {
+                    .disabled(chatGPTBusy || isEditing)
+                    .onChange(of: draft.kind) { _, newKind in
+                        draft.availableModels = nil
+                        checkStatus = ""
+                        draft.apiKey = nil
                         draft.baseURL = ProviderConfig.defaultBaseURL(for: newKind)
-                    }
-                    let allKindDefaults = Set(ProviderKind.allCases.flatMap { $0.defaultModels })
-                    if draft.defaultModel.isEmpty || allKindDefaults.contains(draft.defaultModel) {
                         draft.defaultModel = newKind.defaultModels.first ?? ""
+                        draft.keychainKeyId = UUID().uuidString
+                        chatGPTConnected = false
+                        chatGPTEmail = ""
+                        chatGPTStatus = ""
+                        if draft.label.isEmpty || ProviderKind.allCases.map(\.displayName).contains(draft.label) {
+                            draft.label = newKind.displayName
+                        }
                     }
-                    if draft.label.isEmpty || ProviderKind.allCases.map(\.displayName).contains(draft.label) {
-                        draft.label = newKind.displayName
+                    TextField("Label", text: $draft.label)
+                    if draft.kind != .chatgpt {
+                        TextField("Base URL", text: $draft.baseURL).lineLimit(1)
                     }
-                }
-                TextField("Label", text: $draft.label)
-                if draft.kind != .chatgpt {
-                    TextField("Base URL", text: $draft.baseURL)
-                }
-                if draft.kind.isLLMKind {
-                    TextField("Default model", text: $draft.defaultModel)
-                    if !draft.kind.defaultModels.isEmpty {
-                        HStack {
-                            Text("Suggested:")
-                                .font(.caption).foregroundStyle(.secondary)
-                            ForEach(draft.kind.defaultModels, id: \.self) { m in
-                                Button(m) { draft.defaultModel = m }
-                                    .buttonStyle(.link)
+                    if draft.kind.isLLMKind {
+                        TextField("Default model", text: $draft.defaultModel).lineLimit(1)
+                        let choices = draft.toConfig().modelChoices
+                        if choices.count > 1 || (!choices.isEmpty && draft.defaultModel.isEmpty) {
+                            Picker("Available models", selection: $draft.defaultModel) {
+                                if draft.defaultModel.isEmpty { Text("Choose model").tag("") }
+                                ForEach(choices, id: \.self) { Text($0).tag($0) }
                             }
                         }
                     }
-                }
-                if let note = draft.kind.freeTierNote {
-                    Label(note, systemImage: "gift")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            if draft.kind == .chatgpt {
-                chatGPTAuthSection
-            } else if draft.kind == .eudic {
-                eudicAuthSection
-            } else if draft.kind.requiresAPIKey {
-                Section("Authentication") {
-                    SecureField(
-                        "API key",
-                        text: Binding(
-                            get: { draft.apiKey ?? "" },
-                            set: { draft.apiKey = $0 }
-                        ))
-                    Text("Stored in macOS Keychain.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            if draft.kind.requiresAPIKey || draft.kind == .ollama {
-                Section {
-                    HStack {
-                        Button("Test connection") { verify() }.disabled(checking)
-                        if checking { ProgressView().controlSize(.small) }
-                        Text(checkStatus).font(.caption)
+                    if let note = draft.kind.freeTierNote {
+                        Label(note, systemImage: "gift")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    if !models.isEmpty {
-                        Picker("Available models", selection: $draft.defaultModel) {
-                            ForEach(models, id: \.self) { Text($0) }
+                }
+                if draft.kind == .chatgpt {
+                    chatGPTAuthSection
+                } else if draft.kind == .eudic {
+                    eudicAuthSection
+                } else if draft.kind.requiresAPIKey {
+                    Section("Authentication") {
+                        SecureField(
+                            "API key",
+                            text: Binding(
+                                get: { draft.apiKey ?? "" },
+                                set: { draft.apiKey = $0 }
+                            ))
+                        if isEditing && draft.canReuseKey {
+                            Text("Leave blank to keep the saved key.").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text("Stored in macOS Keychain.").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
+            }.formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !checkStatus.isEmpty {
+                Text(checkStatus).font(.caption).lineLimit(2).help(checkStatus)
+                    .padding(.horizontal, 16).padding(.bottom, 6)
             }
+            Divider()
             HStack {
                 if isEditing {
                     Button("Set Active") { onSetActive() }
                 }
-                Spacer()
+                if draft.kind.requiresAPIKey || draft.kind == .ollama {
+                    Button("Test connection") { verify() }.disabled(checking)
+                }
+                Spacer(minLength: 4)
                 Button("Save") { onSave(draft) }
+                    .keyboardShortcut("s", modifiers: .command)
                     .buttonStyle(.borderedProminent)
                     .disabled(
-                        chatGPTBusy
+                        checking || chatGPTBusy
                             || (draft.kind == .chatgpt
                                 && (draft.defaultModel.isEmpty
-                                    || (chatGPTEmail.isEmpty && chatGPTModels.isEmpty && !isEditing)))
+                                    || (!chatGPTConnected && !isEditing)))
                     )
-            }
+            }.padding(.horizontal, 12).frame(height: 52)
         }
-        .formStyle(.grouped)
-        .onChange(of: draft.id) {
-            models = []
+        .onChange(of: draft.baseURL) {
+            draft.availableModels = nil
+            checkStatus = ""
+        }
+        .onChange(of: draft.apiKey) { _, value in
+            if let value, !value.isEmpty { draft.availableModels = nil }
             checkStatus = ""
         }
     }
 
     @State private var checking = false
     @State private var checkStatus = ""
-    @State private var models: [String] = []
 
     private func verify() {
         let kind = draft.kind
-        guard let base = URL(string: draft.baseURL), let host = base.host,
-            base.scheme == "https" || (base.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host))
-        else {
+        guard let base = try? draft.endpoint(), let host = base.host else {
             checkStatus = "Use HTTPS or localhost."
             return
         }
-        let token = draft.apiKey ?? ""
+        let typed = draft.apiKey
+        let token = kind.requiresAPIKey ? draft.tokenForTest() : ""
         guard !kind.requiresAPIKey || !token.isEmpty else {
             checkStatus = "Enter a token."
             return
         }
-        var request = URLRequest(url: base.appendingPathComponent(kind == .ollama ? "api/tags" : "models"))
+        var request = URLRequest(
+            url: base.appendingPathComponent(kind == .ollama ? "api/tags" : "models"))
         request.timeoutInterval = 12
         if kind == .claude {
             request.setValue(token, forHTTPHeaderField: "x-api-key")
@@ -298,7 +344,7 @@ struct ProviderForm: View {
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 guard id == draft.id, kind == draft.kind, base.absoluteString == draft.baseURL,
-                    token == (draft.apiKey ?? "")
+                    typed == draft.apiKey
                 else {
                     checkStatus = ""
                     return
@@ -309,8 +355,10 @@ struct ProviderForm: View {
                 else {
                     throw TaskIssue("Cannot list models. Check credentials or enter the model ID manually.")
                 }
-                models = Array(Set(rows.compactMap { $0[kind == .ollama ? "name" : "id"] as? String })).sorted()
-                if let first = models.first, !models.contains(draft.defaultModel) { draft.defaultModel = first }
+                let models = Array(Set(rows.compactMap { $0[kind == .ollama ? "name" : "id"] as? String }))
+                    .sorted()
+                draft.availableModels = models
+                if let first = models.first, draft.defaultModel.isEmpty { draft.defaultModel = first }
                 checkStatus = "Connected · " + host
             } catch { checkStatus = error.localizedDescription }
         }
@@ -319,43 +367,34 @@ struct ProviderForm: View {
     @State private var chatGPTTask: Task<Void, Never>?
     @State private var chatGPTBusy = false
     @State private var chatGPTStatus = ""
-    @State private var chatGPTModels: [ChatGPTModel] = []
+    @State private var chatGPTConnected = false
     @State private var chatGPTOperationID = UUID()
     @State private var chatGPTEmail = ""
 
     private var chatGPTAuthSection: some View {
         Section("ChatGPT account") {
-            Text("Use your eligible ChatGPT plan. No API key required. Usage is subject to your plan and app limits.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(
+                "Use your eligible ChatGPT plan. No API key required. Usage is subject to your plan and app limits."
+            )
+            .font(.caption).foregroundStyle(.secondary)
             if !chatGPTEmail.isEmpty { Label(chatGPTEmail, systemImage: "person.crop.circle") }
-            HStack {
+            VStack(alignment: .leading, spacing: 8) {
                 Button("Continue with ChatGPT") { runChatGPTAction(signIn: true) }
                     .disabled(chatGPTBusy)
                 if chatGPTBusy {
                     ProgressView().controlSize(.small)
                     Button("Cancel") { chatGPTTask?.cancel() }
-                } else if !chatGPTEmail.isEmpty {
-                    Button("Refresh models") { runChatGPTAction(signIn: false) }
-                    Button("Sign out") { signOutChatGPT() }
-                }
-            }
-            if !chatGPTModels.isEmpty {
-                Picker("Available models", selection: $draft.defaultModel) {
-                    ForEach(chatGPTModels) { Text($0.displayName).tag($0.id) }
+                } else if isEditing || chatGPTConnected {
+                    HStack {
+                        Button("Refresh models") { runChatGPTAction(signIn: false) }
+                        Button("Sign out") { signOutChatGPT() }
+                    }
                 }
             }
             if !chatGPTStatus.isEmpty { Text(chatGPTStatus).font(.caption).textSelection(.enabled) }
-            Link("Manage ChatGPT usage and access", destination: URL(string: "https://chatgpt.com/#settings")!)
-        }
-        .task(id: draft.id) {
-            chatGPTTask?.cancel()
-            chatGPTOperationID = UUID()
-            chatGPTBusy = false
-            chatGPTStatus = ""
-            chatGPTModels = []
-            chatGPTEmail =
-                draft.keychainKeyId.flatMap { ChatGPTAuth.shared.credentials($0) }
-                .flatMap { $0.accessToken == nil ? nil : $0.email } ?? ""
+            Link(
+                "Manage ChatGPT usage and access",
+                destination: URL(string: "https://chatgpt.com/#settings")!)
         }
         .onDisappear { chatGPTTask?.cancel() }
     }
@@ -371,20 +410,26 @@ struct ProviderForm: View {
         chatGPTTask = Task { @MainActor in
             defer { if chatGPTOperationID == operationID { chatGPTBusy = false } }
             do {
-                if signIn { try await ChatGPTAuth.shared.signIn(account: account) }
+                if signIn { chatGPTEmail = try await ChatGPTAuth.shared.signIn(account: account) }
                 try Task.checkCancellation()
                 guard draft.id == providerID, draft.kind == .chatgpt else { return }
-                chatGPTEmail = ChatGPTAuth.shared.credentials(account)?.email ?? ""
+                chatGPTConnected = true
+                if signIn { draft.availableModels = nil }
                 let models = try await ChatGPTAuth.shared.models(account: account)
                 try Task.checkCancellation()
                 guard draft.id == providerID, draft.kind == .chatgpt else { return }
-                chatGPTModels = models
-                if !models.contains(where: { $0.id == draft.defaultModel }) {
+                guard !models.isEmpty else {
+                    throw TaskIssue("No models returned. Enter a model ID manually.")
+                }
+                draft.availableModels = models.map(\.id)
+                if draft.defaultModel.isEmpty {
                     draft.defaultModel = models.first?.id ?? ""
                 }
                 chatGPTStatus = String(localized: "Connected. Select a model and save.")
             } catch is CancellationError {
-                if chatGPTOperationID == operationID { chatGPTStatus = String(localized: "Sign-in cancelled.") }
+                if chatGPTOperationID == operationID {
+                    chatGPTStatus = String(localized: "Sign-in cancelled.")
+                }
             } catch {
                 if chatGPTOperationID == operationID { chatGPTStatus = error.localizedDescription }
             }
@@ -401,7 +446,8 @@ struct ProviderForm: View {
                 if chatGPTOperationID == operationID {
                     chatGPTBusy = false
                     chatGPTEmail = ""
-                    chatGPTModels = []
+                    chatGPTConnected = false
+                    draft.availableModels = nil
                 }
             }
             do {
@@ -435,17 +481,22 @@ struct ProviderForm: View {
                     }
                 ))
             VStack(alignment: .leading, spacing: 4) {
-                Text("Lookup works without a token. Sign in to enable wordbook sync with your Eudic account.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(
+                    "Lookup works without a token. Sign in to enable wordbook sync with your Eudic account."
+                )
+                .font(.caption).foregroundStyle(.secondary)
                 Link(
                     "How to find your token (my.eudic.net/OpenAPI)",
                     destination: URL(string: "https://my.eudic.net/OpenAPI/")!
                 )
                 .font(.caption)
             }
-            if let token = draft.apiKey, !token.trimmingCharacters(in: .whitespaces).isEmpty {
+            if isEditing {
+                Text("Leave blank to keep the saved key.").font(.caption).foregroundStyle(.secondary)
+            }
+            if draft.canReuseKey || !draft.replacement.isEmpty {
                 HStack(spacing: 8) {
-                    Button("Test connection") { testEudicConnection(token: token) }
+                    Button("Test connection") { testEudicConnection(token: draft.tokenForTest()) }
                         .controlSize(.small)
                         .disabled(eudicTestState == .testing)
                     switch eudicTestState {

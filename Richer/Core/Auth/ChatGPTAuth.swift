@@ -47,7 +47,7 @@ final class ChatGPTAuth {
         }
     }
 
-    func signIn(account: String) async throws {
+    func signIn(account: String) async throws -> String {
         guard changingSessions.insert(account).inserted else { throw ChatGPTAuthError.message("ChatGPT account update is already in progress.") }
         defer { changingSessions.remove(account) }
         if let pending = refreshes[account] { _ = try? await pending.value }
@@ -96,6 +96,7 @@ final class ChatGPTAuth {
         try apply(token, to: &credentials)
         try Task.checkCancellation()
         try save(credentials, account: account)
+        return credentials.email
     }
 
     func accessToken(account: String) async throws -> String {
@@ -146,6 +147,16 @@ final class ChatGPTAuth {
         var request = URLRequest(url: URL(string: resource + "/models")!)
         request.setValue("Bearer " + (try await accessToken(account: account)), forHTTPHeaderField: "Authorization")
         let json = try await Self.json(request)
+        return Self.parseModels(json)
+    }
+
+    static func parseModels(_ json: [String: Any]) -> [ChatGPTModel] {
+        if let data = json["data"] as? [[String: Any]], json["models"] == nil {
+            return data.compactMap { row in
+                guard let id = row["id"] as? String, !id.isEmpty else { return nil }
+                return ChatGPTModel(id: id, displayName: id)
+            }
+        }
         let models = json["models"] as? [[String: Any]] ?? []
         return models.filter { $0["visibility"] as? String == "list" }.compactMap {
             guard let slug = $0["slug"] as? String else { return nil }

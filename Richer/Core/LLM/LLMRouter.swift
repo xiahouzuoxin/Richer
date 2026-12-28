@@ -126,6 +126,13 @@ final class ProviderStore {
         save()
     }
 
+    func move(fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        let active = activeProvider?.id
+        providers.move(fromOffsets: offsets, toOffset: destination)
+        activeProviderID = active
+        save()
+    }
+
     func update(_ provider: ProviderConfig) {
         guard let idx = providers.firstIndex(where: { $0.id == provider.id }) else { return }
         providers[idx] = provider

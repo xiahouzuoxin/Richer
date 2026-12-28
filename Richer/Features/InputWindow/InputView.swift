@@ -328,7 +328,7 @@ struct InputView: View {
 
     private var topToolbar: some View {
         @Bindable var session = session
-        return HStack(spacing: 10) {
+        return HStack(spacing: 8) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
             Text(hasResult ? session.lastSkill?.displayName ?? "Richer" : "Richer")
                 .font(.system(size: 16, weight: .semibold)).lineLimit(1)
@@ -338,15 +338,9 @@ struct InputView: View {
                 Text("New task").foregroundStyle(.secondary)
             }
             Spacer()
-            if hasResult && !session.running {
-                Button("Save as skill…", action: saveSkill).buttonStyle(.link)
-                if !session.chat.turns.isEmpty {
-                    Button { markdown.toggle() } label: {
-                        Label(markdown ? "Source" : "Automatic", systemImage: markdown ? "chevron.left.forwardslash.chevron.right" : "textformat")
-                    }
-                    .buttonStyle(.borderless)
-                    .help(markdown ? "Show source" : "Automatic")
-                }
+            if hasResult && !session.running && !session.chat.turns.isEmpty {
+                iconButton(systemName: markdown ? "chevron.left.forwardslash.chevron.right" : "text.alignleft",
+                           help: markdown ? "Show source" : "Automatic", active: !markdown) { markdown.toggle() }
             }
             if session.skill.writing {
                 iconButton(systemName: "slider.horizontal.3", help: "Writing options") { writingOptions = true }
@@ -366,34 +360,39 @@ struct InputView: View {
                         }.padding().frame(width: 390)
                     }.disabled(session.running)
             }
-            iconButton(systemName: "clock.arrow.circlepath", help: "History", action: onOpenHistory)
-            iconButton(systemName: viewModel.pinned ? "pin.fill" : "pin", help: "Keep window on top") {
-                viewModel.pinned.toggle()
-                onPinChanged(viewModel.pinned)
-            }
             if parallel {
                 iconButton(systemName: "arrow.clockwise", help: "Re-run expanded cards") { runExpandedOrAll() }
             }
+            HStack(spacing: 4) {
+                iconButton(systemName: "square.and.pencil", help: "New task") {
+                    if let newTask = viewModel.newTask { newTask() } else { viewModel.resetForFreshInput() }
+                }
+                iconButton(systemName: "chevron.left", help: "Previous task", enabled: viewModel.previousTask != nil) {
+                    viewModel.previousTask?()
+                }
+                iconButton(systemName: "chevron.right", help: "Next task", enabled: viewModel.nextTask != nil) {
+                    viewModel.nextTask?()
+                }
+            }.disabled(pendingDrops > 0 || viewModel.isRecording)
+            iconButton(systemName: viewModel.pinned ? "pin.fill" : "pin", help: "Keep window on top", active: viewModel.pinned) {
+                viewModel.pinned.toggle()
+                onPinChanged(viewModel.pinned)
+            }
             Menu {
-                if let previous = viewModel.previousTask {
-                    Button("Close and return to previous task", action: previous)
-                }
-                Button("New task") { viewModel.resetForFreshInput() }
+                Button(action: onOpenHistory) { Label("History", systemImage: "clock.arrow.circlepath") }
                 Button("Captions", action: viewModel.onCaptions)
-                if !parallel {
-                    Button("Preview request…") { session.prepare(viewModel, context: modelContext, preview: true) }
-                        .disabled(session.running || viewModel.isRecording || pendingDrops > 0)
-                }
-                Toggle("Review draft in a second step", isOn: $session.review)
                 Button("Save as skill…", action: saveSkill)
-                Button("Read aloud") { SpeechSynthesizer.shared.toggle(viewModel.inputText) }
-                    .disabled(viewModel.inputText.isEmpty)
-                Button("Copy input") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(viewModel.inputText, forType: .string)
-                }.disabled(viewModel.inputText.isEmpty)
-                Button("Close", action: onClose)
+                if !viewModel.inputText.isEmpty {
+                    Divider()
+                    Button("Read aloud") { SpeechSynthesizer.shared.toggle(viewModel.inputText) }
+                    Button("Copy input") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(viewModel.inputText, forType: .string)
+                    }
+                }
+                Divider()
                 Button("Settings…") { openSettings() }
+                Button("Close", action: onClose)
             } label: {
                 Image(systemName: "ellipsis.circle")
             }.menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden)
@@ -682,16 +681,17 @@ struct InputView: View {
 
     // MARK: - Helpers
 
-    private func iconButton(systemName: String, help: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+    private func iconButton(systemName: String, help: LocalizedStringKey, active: Bool = false, enabled: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(active ? Color.blue : Color.secondary)
                 .frame(width: 26, height: 26)
+                .background(active ? Color.blue.opacity(0.13) : .clear, in: .rect(cornerRadius: 7))
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .help(help)
+        .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.35)
+        .accessibilityLabel(help).help(help)
     }
 
     private var cards: [CardViewModel] {

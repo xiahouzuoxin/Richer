@@ -7,6 +7,7 @@ final class InputWindowController: NSObject, NSWindowDelegate {
     private(set) var viewModel: InputViewModel?
     private var globalMonitor: Any?
     private var isPinned: Bool = false
+    var onCloseTasks: () -> Void = {}
 
     func show(viewModel: InputViewModel, modelContainer: ModelContainer, onOpenHistory: @escaping @MainActor () -> Void)
     {
@@ -31,7 +32,10 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         viewModel: InputViewModel, modelContainer: ModelContainer,
         onOpenHistory: @escaping @MainActor () -> Void
     ) {
-        guard panel == nil else { return }
+        if panel != nil && self.viewModel === viewModel { return }
+        self.viewModel?.resize = { _ in }
+        self.viewModel?.hide = {}
+        viewModel.pinned = isPinned
         let onPinChanged: (Bool) -> Void = { [weak self] pinned in
             guard let self else { return }
             self.isPinned = pinned
@@ -58,7 +62,10 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         .modelContainer(modelContainer)
 
         let hosting = NSHostingView(rootView: view)
-        let panel = InputPanel(contentRect: NSRect(x: 0, y: 0, width: 660, height: 170))
+        let panel = self.panel ?? InputPanel(contentRect: NSRect(x: 0, y: 0, width: 660, height: 170))
+        panel.initialFirstResponder = nil
+        panel.makeFirstResponder(nil)
+        hosting.frame = NSRect(origin: .zero, size: panel.frame.size)
         panel.delegate = self
         panel.titleVisibility = .hidden
         panel.title = "Richer"
@@ -79,6 +86,7 @@ final class InputWindowController: NSObject, NSWindowDelegate {
     func close() {
         guard panel != nil else { return }
         removeOutsideMonitor()
+        onCloseTasks()
         isPinned = false
         viewModel?.cancelAll()
         viewModel?.session.stop()

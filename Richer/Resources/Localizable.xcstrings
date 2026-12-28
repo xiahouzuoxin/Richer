@@ -1,6 +1,10 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Move down": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "下移"}}}},
+    "Move up": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "上移"}}}},
+    "Next task": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "下一任务"}}}},
+    "Previous task": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "上一任务"}}}},
     "Retry image": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "重试加载图片"}}}},
     "Load image": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "加载图片"}}}},
     "Image unavailable": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "图片不可用"}}}},

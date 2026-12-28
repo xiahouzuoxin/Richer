@@ -23,7 +23,14 @@ final class Coordinator {
     private let regionController = ScreenshotRegionController()
     private let actionBarController = ActionBarController()
     let skills = SkillLibrary()
-    private var previous: InputWindowController?
+    private enum TaskSlot {
+        case saved(UUID)
+        case draft(InputViewModel)
+        case blank
+    }
+    private var back: [TaskSlot] = []
+    private var forward: [TaskSlot] = []
+    private var loadedHistory = false
     private var presentation = UUID()
     private var cleanup: Task<Void, Never>?
     let providerStore: ProviderStore
@@ -69,7 +76,7 @@ final class Coordinator {
     func stop() {
         hotkeys.unregister()
         inputController.close()
-        previous?.close()
+        clearNavigation()
         cleanup?.cancel()
     }
 
@@ -128,22 +135,107 @@ final class Coordinator {
         }
     }
 
-    // Keep at most one unfinished task. Completed chats live in SwiftData,
-    // so repeated shortcuts reuse one warm panel instead of stacking windows.
-    private func beginTask() {
-        presentation = UUID()
-        guard let vm = inputController.viewModel else { return }
+    // Keep drafts in memory, never their windows. Completed turns are loaded
+    // from SwiftData only when selected, so deletion and expiry stay effective.
+    private func slot(_ vm: InputViewModel) -> TaskSlot {
         let session = vm.session
-        if !vm.inputText.isEmpty || session.running || session.pending != nil || vm.isRecording
-            || !session.materials.items.isEmpty || (session.output.isEmpty && !session.notes.isEmpty)
-        {
-            inputController.minimize()
-            previous?.close()
-            previous = inputController
-            inputController = InputWindowController()
-        } else {
-            vm.resetForFreshInput()
+        if !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
+            || !session.materials.items.isEmpty || vm.isRecording || session.skill.id == "cards"
+            || (session.output.isEmpty && !session.notes.isEmpty) { return .draft(vm) }
+        if !session.chat.turns.isEmpty { return .saved(session.chat.id) }
+        return session.output.isEmpty ? .blank : .draft(vm)
+    }
+
+    private func clearNavigation() {
+        for case .draft(let vm) in back + forward {
+            vm.cancelAll()
+            vm.session.stop()
+            vm.session.materials.clear()
+            vm.stopDictation()
         }
+        back = []
+        forward = []
+        loadedHistory = false
+    }
+
+    private func beginTask() -> InputViewModel {
+        presentation = UUID()
+        // Rejoining the newest end should never discard a draft on the forward side.
+        back += forward.reversed().filter { if case .blank = $0 { return false }; return true }
+        forward.removeAll()
+        guard let vm = inputController.viewModel else { return makeInput() }
+        let current = slot(vm)
+        vm.stopDictation()
+        switch current {
+        case .draft:
+            back.append(current)
+            return makeInput()
+        case .saved(let id):
+            back.removeAll { if case .saved(let key) = $0 { return key == id }; return false }
+            back.append(current)
+        case .blank: break
+        }
+        vm.resetForFreshInput()
+        return vm
+    }
+
+    private func loadHistory(excluding current: UUID) {
+        guard !loadedHistory, let context = modelContainer?.mainContext else { return }
+        var request = FetchDescriptor<HistoryEntry>(sortBy: [SortDescriptor(\.timestamp)])
+        request.propertiesToFetch = [\.id]
+        guard let entries = try? context.fetch(request) else { return }
+        var known: Set<UUID> = [current]
+        for entry in back + forward {
+            switch entry {
+            case .saved(let id): known.insert(id)
+            case .draft(let vm): known.insert(vm.session.chat.id)
+            case .blank: break
+            }
+        }
+        back.insert(contentsOf: entries.filter { !known.contains($0.id) }.map { .saved($0.id) }, at: 0)
+        loadedHistory = true
+    }
+
+    private func restoreSlot(_ item: TaskSlot, context: ModelContext) -> InputViewModel? {
+        switch item {
+        case .blank: return makeInput()
+        case .draft(let vm): return vm
+        case .saved(let id):
+            let request = FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.id == id })
+            guard let entry = try? context.fetch(request).first, let turns = try? entry.conversation() else { return nil }
+            let vm = makeInput()
+            vm.session.restore(entry, turns: turns, vm: vm)
+            return vm
+        }
+    }
+
+    private func navigate(older: Bool) {
+        guard let context = modelContainer?.mainContext, let current = inputController.viewModel else { return }
+        loadHistory(excluding: current.session.chat.id)
+        while let item = older ? back.popLast() : forward.popLast() {
+            guard let target = restoreSlot(item, context: context), target.session.chat.id != current.session.chat.id else { continue }
+            let leaving = slot(current)
+            current.stopDictation()
+            if older { forward.append(leaving) } else { back.append(leaving) }
+            presentation = UUID()
+            openInputWindow(transferred: target, returning: true)
+            return
+        }
+        configureNavigation(current)
+    }
+
+    private func configureNavigation(_ vm: InputViewModel) {
+        var hasOlder = !back.isEmpty
+        if !hasOlder && !loadedHistory, let context = modelContainer?.mainContext {
+            let id = vm.session.chat.id
+            var query = FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.id != id })
+            query.fetchLimit = 1
+            hasOlder = ((try? context.fetchCount(query)) ?? 0) > 0
+        }
+        vm.newTask = { [weak self] in self?.openInputWindow() }
+        vm.previousTask = hasOlder ? { [weak self] in self?.navigate(older: true) } : nil
+        vm.nextTask = forward.isEmpty ? nil : { [weak self] in self?.navigate(older: false) }
+        inputController.onCloseTasks = { [weak self] in self?.clearNavigation() }
     }
 
     private func captureAttachment() {
@@ -279,25 +371,14 @@ final class Coordinator {
     func openInputWindow(skill: Skill? = nil, prefilledText: String? = nil, transferred: InputViewModel? = nil,
                          returning: Bool = false) {
         guard let modelContainer else { return }
-        if !returning { beginTask() }
-        if transferred != nil { inputController.close() }
-        let vm = transferred ?? inputController.viewModel ?? makeInput()
+        let base = returning ? inputController.viewModel : beginTask()
+        let vm = transferred ?? base ?? makeInput()
         if let skill { vm.session.skill = skill }
         if let text = prefilledText { vm.inputText += (vm.inputText.isEmpty ? "" : "\n") + text }
         vm.onScreenshot = { [weak self] in self?.captureAttachment() }
         vm.onCaptions = { [weak self] in self?.openCaptionBar() }
         vm.caption = { [weak self] in self?.captionController.viewModel }
-        vm.previousTask =
-            previous == nil
-            ? nil
-            : { [weak self] in
-                guard let self, let prior = self.previous else { return }
-                self.previous = nil
-                self.presentation = UUID()
-                self.inputController.close()
-                self.inputController = prior
-                self.openInputWindow(returning: true)
-            }
+        configureNavigation(vm)
         inputController.show(
             viewModel: vm, modelContainer: modelContainer,
             onOpenHistory: { [weak self] in self?.openHistoryWindow() })
@@ -329,6 +410,25 @@ final class Coordinator {
         openInputWindow()
         guard let vm = inputController.viewModel else { return }
         vm.session.restore(entry, turns: turns, vm: vm)
+        // Opening a particular history row positions both arrows around that
+        // session. Keep unfinished work reachable beyond the newest record.
+        if let context = modelContainer?.mainContext {
+            var query = FetchDescriptor<HistoryEntry>(sortBy: [SortDescriptor(\.timestamp)])
+            query.propertiesToFetch = [\.id]
+            let rows = try context.fetch(query)
+            if let index = rows.firstIndex(where: { $0.id == entry.id }) {
+                let drafts = back.filter { if case .draft = $0 { return true }; return false }
+                let live = Set(drafts.compactMap { slot -> UUID? in
+                    if case .draft(let vm) = slot { return vm.session.chat.id }
+                    return nil
+                })
+                back = rows.prefix(index).filter { !live.contains($0.id) }.map { .saved($0.id) }
+                forward = Array(drafts.reversed()) + rows.dropFirst(index + 1).reversed()
+                    .filter { !live.contains($0.id) }.map { .saved($0.id) }
+                loadedHistory = true
+            }
+        }
+        configureNavigation(vm)
     }
 
     func rerun(entry: HistoryEntry) {

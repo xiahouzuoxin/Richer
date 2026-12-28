@@ -10,11 +10,20 @@ struct AppearanceSettingsView: View {
     var body: some View {
         Form {
             Section("Appearance") {
-                Picker("Theme", selection: $theme) {
-                    Text("Follow System").tag("system")
-                    Text("Light").tag("light")
-                    Text("Dark").tag("dark")
-                }.pickerStyle(.segmented).onChange(of: theme) { _, value in AppAppearance.apply(value) }
+                LabeledContent("Theme") {
+                    HStack(spacing: 2) {
+                        ForEach(["system", "light", "dark"], id: \.self) { value in
+                            let label: LocalizedStringKey = value == "system" ? "Follow System" : value == "light" ? "Light" : "Dark"
+                            Button { theme = value } label: {
+                                Text(label).frame(minWidth: 58).padding(.horizontal, 6).frame(height: 24)
+                                    .foregroundStyle(theme == value ? Color.white : .primary)
+                                    .background(theme == value ? Color.blue : .clear, in: .rect(cornerRadius: 6))
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityAddTraits(theme == value ? .isSelected : [])
+                        }
+                    }.padding(2).background(.quaternary, in: .rect(cornerRadius: 8))
+                        .onChange(of: theme) { _, value in AppAppearance.apply(value) }
+                }
                 LabeledContent("Background transparency") {
                     Slider(value: $transparency, in: 0...1, step: 0.05)
                         .frame(maxWidth: 180).disabled(reduced).accessibilityLabel("Background transparency")
@@ -44,7 +53,7 @@ struct AppearanceSettingsView: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
                     .background(caption.surface).clipShape(.rect(cornerRadius: 12))
             }
-        }.formStyle(.grouped).toggleStyle(.switch)
+        }.formStyle(.grouped).toggleStyle(SettingsSwitch()).tint(.blue)
     }
 }
 

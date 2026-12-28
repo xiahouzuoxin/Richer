@@ -43,7 +43,7 @@ struct GeneralSettingsView: View {
                     isOn: $networkSpeech)
             }
         }
-        .formStyle(.grouped).toggleStyle(.switch)
+        .formStyle(.grouped).toggleStyle(SettingsSwitch()).tint(.blue)
     }
 }
 

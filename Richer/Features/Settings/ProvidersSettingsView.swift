@@ -18,15 +18,16 @@ struct ProvidersSettingsView: View {
                                 systemName: providerStore.activeProviderID == p.id
                                     ? "checkmark.circle.fill" : "circle"
                             )
-                            .foregroundStyle(providerStore.activeProviderID == p.id ? .green : .secondary)
+                            .foregroundStyle(selectedID == p.id ? Color.white : providerStore.activeProviderID == p.id ? .green : .secondary)
                             VStack(alignment: .leading) {
                                 Text(p.label).lineLimit(1).truncationMode(.tail).help(p.label)
                                 Text(p.defaultModel.isEmpty ? p.kind.displayName : p.defaultModel)
-                                    .font(.caption).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                                    .font(.caption).lineLimit(1).truncationMode(.middle).foregroundStyle(selectedID == p.id ? Color.white.opacity(0.86) : .secondary)
                             }
                         }
-                        .tag(p.id as UUID?)
-                    }
+                        .settingsSelection(selectedID == p.id)
+                        .tag(p.id)
+                    }.onMove(perform: providerStore.move)
                 }
                 .listStyle(.inset).scrollContentBackground(.hidden).overlay {
                     if providerStore.providers.isEmpty { Text("No connections").foregroundStyle(.secondary) }
@@ -52,7 +53,10 @@ struct ProvidersSettingsView: View {
                     }
                     .disabled(selectedID == nil)
                     Spacer()
+                    ReorderButtons(index: providerStore.providers.firstIndex { $0.id == selectedID },
+                                   count: providerStore.providers.count, move: providerStore.move)
                 }
+                .buttonStyle(.borderless)
                 .padding(.horizontal, 12).frame(height: 52)
             }.frame(width: 175)
 

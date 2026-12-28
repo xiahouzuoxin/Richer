@@ -38,7 +38,8 @@ struct SettingsScene: View {
     var body: some View {
         HStack(spacing: 0) {
             List(Pane.allCases, selection: $pane) { item in
-                Label(item.title, systemImage: item.symbol).padding(.vertical, 4).tag(item)
+                Label(item.title, systemImage: item.symbol)
+                    .settingsSelection(pane == item).tag(item)
                     .listRowSeparator(.hidden)
             }
             .listStyle(.inset)
@@ -60,6 +61,7 @@ struct SettingsScene: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(minWidth: 830, idealWidth: 960, maxWidth: .infinity, minHeight: 460, idealHeight: 660, maxHeight: .infinity)
+        .tint(.blue)
         .richerSurface()
         .background(SettingsChrome())
     }
@@ -86,4 +88,78 @@ struct SettingsChrome: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Anchor { Anchor() }
     func updateNSView(_ view: Anchor, context: Context) {}
+}
+
+extension View {
+    func settingsSelection(_ selected: Bool) -> some View {
+        self.frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .foregroundStyle(selected ? Color.white : .primary)
+            .tint(selected ? .white : .blue)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 7).fill(Color.blue)
+                        .padding(.horizontal, -8).padding(.vertical, -1)
+                }
+            }
+            .contentShape(Rectangle())
+            .listRowInsets(EdgeInsets(top: 1, leading: 2, bottom: 1, trailing: 2))
+            .listRowSeparator(.hidden)
+    }
+}
+
+struct ReorderButtons: View {
+    let index: Int?
+    let count: Int
+    let move: (IndexSet, Int) -> Void
+    var body: some View {
+        HStack(spacing: 2) {
+            Button {
+                if let index, index > 0 { move(IndexSet(integer: index), index - 1) }
+            } label: { Image(systemName: "chevron.up").frame(width: 22, height: 24) }
+            .help("Move up").accessibilityLabel("Move up").disabled((index ?? 0) <= 0)
+            Button {
+                if let index, index + 1 < count { move(IndexSet(integer: index), index + 2) }
+            } label: { Image(systemName: "chevron.down").frame(width: 22, height: 24) }
+            .help("Move down").accessibilityLabel("Move down").disabled((index ?? count) >= count - 1)
+        }
+    }
+}
+
+/// macOS mutes the track of an inactive Settings window. Keep the enabled
+/// state legible even when the nonactivating input panel has keyboard focus.
+struct SettingsSwitch: ToggleStyle {
+    @Environment(\.controlSize) private var size
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+
+    func makeBody(configuration: Configuration) -> some View {
+        let compact = size == .mini
+        let width: CGFloat = compact ? 27 : 34
+        let height: CGFloat = compact ? 16 : 20
+        return Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: compact ? 0 : 8) {
+                if !compact {
+                    configuration.label
+                    Spacer(minLength: 2)
+                }
+                Capsule().fill(configuration.isOn ? Color.blue : Color.secondary.opacity(0.32))
+                    .frame(width: width, height: height)
+                    .overlay(alignment: configuration.isOn ? .leading : .trailing) {
+                        if differentiate {
+                            Image(systemName: configuration.isOn ? "checkmark" : "minus")
+                                .font(.system(size: 8, weight: .bold)).foregroundStyle(.white).padding(4)
+                        }
+                    }
+                    .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                        Capsule().fill(.white).frame(width: width * 0.55).padding(2)
+                            .shadow(color: .black.opacity(0.14), radius: 1, y: 1)
+                    }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: configuration.isOn)
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).opacity(enabled ? 1 : 0.5)
+        .accessibilityRepresentation { Toggle(configuration).toggleStyle(.switch) }
+    }
 }

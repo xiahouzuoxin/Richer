@@ -24,7 +24,9 @@ final class InputViewModel {
 
     var onCaptions: () -> Void = {}
     var caption: () -> CaptionViewModel? = { nil }
+    var newTask: (() -> Void)?
     var previousTask: (() -> Void)?
+    var nextTask: (() -> Void)?
     var resize: (CGFloat) -> Void = { _ in }
     var hide: () -> Void = {}
     var inputText: String = ""

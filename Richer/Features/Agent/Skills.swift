@@ -125,6 +125,11 @@ final class SkillLibrary {
         }
     }
 
+    func move(fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        list.move(fromOffsets: offsets, toOffset: destination)
+        persist()
+    }
+
     func save(_ item: Skill) {
         if let i = list.firstIndex(where: { $0.id == item.id }) {
             list[i] = item
@@ -168,16 +173,19 @@ struct SkillsView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                List(library.list) { skill in
-                    Button {
-                        item = skill
-                    } label: {
+                List(selection: Binding<String?>(
+                    get: { library.list.contains(where: { $0.id == item.id }) ? item.id : nil },
+                    set: { id in
+                        if let next = library.list.first(where: { $0.id == id }), next.id != item.id { item = next }
+                    })
+                ) {
+                    ForEach(library.list) { skill in
                         Label(skill.displayName, systemImage: skill.symbol)
-                            .foregroundStyle(skill.enabled ? Color.primary : .secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()).padding(
-                                .vertical, 4)
-                    }.buttonStyle(.plain).listRowBackground(
-                        item.id == skill.id ? Color.accentColor.opacity(0.15) : .clear)
+                            .lineLimit(1).help(skill.displayName)
+                            .opacity(skill.enabled ? 1 : 0.55)
+                            .settingsSelection(item.id == skill.id)
+                            .tag(skill.id)
+                    }.onMove(perform: library.move)
                 }.listStyle(.inset).scrollContentBackground(.hidden)
                 Divider()
                 HStack {
@@ -192,12 +200,16 @@ struct SkillsView: View {
                         Image(systemName: "minus")
                     }
                     .disabled(item.builtin || !library.list.contains(where: { $0.id == item.id }))
-                    Button("Duplicate") {
+                    Button {
                         item.id = UUID().uuidString
                         item.name += " copy"
                         item.direct = false
-                    }
-                }.padding(.horizontal, 10).frame(height: 52)
+                    } label: { Image(systemName: "plus.square.on.square") }
+                    .help("Duplicate").accessibilityLabel("Duplicate")
+                    Spacer(minLength: 0)
+                    ReorderButtons(index: library.list.firstIndex { $0.id == item.id },
+                                   count: library.list.count, move: library.move)
+                }.buttonStyle(.borderless).padding(.horizontal, 9).frame(height: 52)
             }.frame(width: 175)
             Divider()
             VStack(spacing: 0) {
@@ -291,7 +303,7 @@ struct SkillsView: View {
                     if library.list.contains(where: { $0.id == item.id }) {
                         ShortcutRecorder(name: item.shortcut, label: "Shortcut", library: library).id(item.id)
                     }
-                }.formStyle(.grouped).toggleStyle(.switch).id(item.id)
+                }.formStyle(.grouped).toggleStyle(SettingsSwitch()).tint(.blue).id(item.id)
                 Divider()
                 HStack {
                     if let initial = Skill.defaults.first(where: { $0.id == item.id }) {

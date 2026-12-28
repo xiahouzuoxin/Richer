@@ -201,6 +201,23 @@ import SwiftUI
         let lib = SkillLibrary(defaults: defaults)
         precondition(!lib.list.contains { ["summary", "compare"].contains($0.id) })
         print("PASS: removed both stock templates and kept customized prompts")
+        let isolatedName = "Richer.Order." + UUID().uuidString
+        let orderDefaults = UserDefaults(suiteName: isolatedName)!
+        defer { orderDefaults.removePersistentDomain(forName: isolatedName) }
+        let sortable = SkillLibrary(defaults: orderDefaults)
+        let firstSkill = sortable.list[0]
+        sortable.move(fromOffsets: IndexSet(integer: 0), toOffset: sortable.list.count)
+        precondition(SkillLibrary(defaults: orderDefaults).list.last == firstSkill)
+        let orderedProviders = ProviderStore(defaults: orderDefaults)
+        var second = config
+        second.id = UUID()
+        second.label = "Second"
+        orderedProviders.add(config)
+        orderedProviders.add(second)
+        orderedProviders.move(fromOffsets: IndexSet(integer: 1), toOffset: 0)
+        let reloaded = ProviderStore(defaults: orderDefaults)
+        precondition(reloaded.providers == [second, config] && reloaded.activeProvider?.id == config.id)
+        print("PASS: skill and provider reorder survives reload with stable IDs and active provider")
         precondition(lib.list[0].primaryTarget == "fr" && lib.list[1].instruction.hasPrefix("Earlier prompt"))
         precondition(lib.list[1].adjustment(.casual) == "Earlier tone" && lib.list[2].instruction.hasPrefix("Previous reply"))
         for var skill in lib.list.filter(\.writing) {
@@ -548,12 +565,33 @@ import SwiftUI
             coordinator.openInputWindow()
             precondition(coordinator.inputController.viewModel === warm && warm.session.chat.turns.isEmpty)
             precondition(warm.inputText.isEmpty && warm.session.output.isEmpty && warm.session.skill.id == "free")
+            let sharedPanel = coordinator.inputController.panel!
+            warm.previousTask?()
+            precondition(coordinator.inputController.viewModel?.session.chat.id == record.id)
+            precondition(coordinator.inputController.viewModel?.session.chat.turns.count == 2)
+            coordinator.inputController.viewModel?.nextTask?()
+            precondition(coordinator.inputController.viewModel?.session.chat.turns.isEmpty == true)
             coordinator.openInputWindow(prefilledText: "draft")
             coordinator.openInputWindow(prefilledText: "fresh")
             precondition(coordinator.inputController.viewModel?.inputText == "fresh")
             coordinator.inputController.viewModel?.previousTask?()
             precondition(coordinator.inputController.viewModel?.inputText == "draft")
+            let draftVM = coordinator.inputController.viewModel!
+            precondition(draftVM.nextTask != nil)
+            draftVM.inputText = "edited draft"
+            draftVM.nextTask?()
+            precondition(coordinator.inputController.viewModel?.inputText == "fresh")
+            precondition(coordinator.inputController.viewModel?.nextTask == nil)
+            coordinator.inputController.viewModel?.newTask?()
+            precondition(coordinator.inputController.viewModel?.inputText == "")
+            coordinator.inputController.viewModel?.previousTask?()
+            precondition(coordinator.inputController.viewModel?.inputText == "fresh")
+            coordinator.inputController.viewModel?.previousTask?()
+            precondition(coordinator.inputController.viewModel?.inputText == "edited draft")
+            precondition(coordinator.inputController.panel === sharedPanel && !draftVM.session.running)
+            try await snapshot("taskNav", InputView(viewModel: draftVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 170)
             coordinator.stop()
+            print("PASS: single panel, previous and next saved session, multiple editable drafts, new and forward boundary")
             print("PASS: resume without sending, fresh default on reopen, no stale messages, separate draft")
             let markdown = "## 项目进度\n\n- **完成** 窗口设计\n- 支持 `Markdown` 切换\n\n> 保留原文，方便复制。"
             guard let result = await MarkdownAnswer.render(markdown) else { fatalError("Missing Markdown") }
@@ -619,6 +657,8 @@ import SwiftUI
             try await snapshot("privacy", PrivacySettingsView())
             try await snapshot("general", GeneralSettingsView())
             try await snapshot("settings", SettingsScene(), 930, 640)
+            try await snapshot("orderSkills", SettingsScene(initial: .skills), 950, 640)
+            try await snapshot("orderProviders", SettingsScene(initial: .providers), 950, 640)
             try await snapshot(
                 "models", ConnectionMenu(store: fixture, selected: fixture.activeProvider, select: { _ in }).pickerContent, 310, 465)
             try await snapshot("providers", SettingsScene(initial: .providers), 900, 548)

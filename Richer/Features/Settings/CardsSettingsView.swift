@@ -21,7 +21,8 @@ struct CardsSettingsView: View {
                                 cardStore.update(updated)
                             }
                         )
-                        .tag(card.id as UUID?)
+                        .settingsSelection(selectedID == card.id)
+                        .tag(card.id)
                     }
                     .onMove { from, to in
                         cardStore.move(fromOffsets: from, toOffset: to)
@@ -121,9 +122,9 @@ private struct CardListRow: View {
                     set: { onToggleEnabled($0) }
                 )
             )
-            .labelsHidden()
+            .accessibilityLabel("Enabled")
             .controlSize(.mini)
-            .toggleStyle(.switch)
+            .toggleStyle(SettingsSwitch()).tint(.blue)
         }
     }
 }

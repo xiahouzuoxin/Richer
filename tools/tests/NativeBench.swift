@@ -286,6 +286,28 @@ private struct StreamFixture: LLMClient {
         guard let scroll = scrollViews(root).max(by:{ ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
               let document = scroll.documentView, document.bounds.height > 5000 else { throw TaskIssue("Missing transcript") }
         let clip = scroll.contentView
+        // Sample only the synthetic answer area. No snapshots leave memory.
+        func checkVisible(_ view: NSScrollView) throws {
+            let rect = root.convert(view.bounds, from: view).insetBy(dx: 24, dy: 20)
+            guard let image = root.bitmapImageRepForCachingDisplay(in: rect) else {
+                throw TaskIssue("Missing transcript bitmap")
+            }
+            root.cacheDisplay(in: rect, to: image)
+            guard image.bitsPerSample == 8, !image.isPlanar, let bytes = image.bitmapData else {
+                throw TaskIssue("Unsupported transcript bitmap")
+            }
+            var low = 255, high = 0
+            for y in stride(from: 0, to: image.pixelsHigh, by: 5) {
+                let row = bytes.advanced(by: y * image.bytesPerRow)
+                for x in stride(from: 0, to: image.pixelsWide, by: 5) {
+                    let green = Int(row[x * image.samplesPerPixel + 1])
+                    low = min(low, green)
+                    high = max(high, green)
+                    if high - low >= 65 { return }
+                }
+            }
+            throw TaskIssue("Blank transcript viewport")
+        }
         func sample(_ name:String,_ action:(Int)->Void) async throws {
             var times = [Double]()
             let cpu = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
@@ -310,6 +332,27 @@ private struct StreamFixture: LLMClient {
         try await sample("scroll") { wheel($0 < 30 ? 160 : -160) }
         try await sample("long scroll") { _ in wheel(225) }
         guard document.bounds.maxY-clip.bounds.maxY > 2000 else { throw TaskIssue("Scroll did not move") }
+        try checkVisible(scroll)
+        let live = InputViewModel(providerStore:store,library:vm.library,toolDefaults:prefs)
+        coordinator.openInputWindow(transferred:live)
+        live.session.running = true
+        let block = prose + "\n|A|B|\n|---|---|\n" + String(repeating:"|abc|21|\n", count:12) + "\n"
+        live.session.output = String(repeating:block, count:10)
+        try await Task.sleep(for:.milliseconds(500))
+        guard let viewport = scrollViews(root).max(by:{ ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
+              let body = viewport.documentView, body.bounds.height > 5000 else { throw TaskIssue("Missing stream") }
+        for i in 0..<32 {
+            live.session.output += i.isMultiple(of:8) ? block : "More text.\n"
+            let area = viewport.contentView
+            let delta: CGFloat = i < 8 ? 0 : i < 20 ? -320 : 460
+            let y = min(body.bounds.height - area.bounds.height, max(0, area.bounds.minY + delta))
+            area.scroll(to: CGPoint(x:0,y:y))
+            viewport.reflectScrolledClipView(area)
+            try await Task.sleep(for:.milliseconds(40))
+            if i.isMultiple(of:4) { try checkVisible(viewport) }
+        }
+        live.session.running = false
+        print("PASS: long transcript and streaming tables stay visible while scrolling")
         try await Task.sleep(for:.seconds(2))
         let start = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
         try await Task.sleep(for:.seconds(3))

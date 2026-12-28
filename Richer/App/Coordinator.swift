@@ -155,7 +155,7 @@ final class Coordinator {
     // from SwiftData only when selected, so deletion and expiry stay effective.
     private func slot(_ vm: InputViewModel) -> TaskSlot {
         let session = vm.session
-        let unsent = session.materials.items.contains { !session.sourceIDs.contains($0.id) }
+        let unsent = !session.materials.items.isEmpty
         if !session.agentInput.unconfirmed.isEmpty || !vm.followUps.isEmpty || !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
             || (session.temporary && !session.chat.turns.isEmpty) || unsent || vm.isRecording || vm.parallel
             || (session.output.isEmpty && !session.notes.isEmpty) { return .draft(vm) }

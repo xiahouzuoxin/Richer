@@ -174,6 +174,10 @@ extension InputViewModel {
             waiting.append((lane, plan))
         }
         drain(context)
+        if initial && parallelBusy {
+            session.beginNextDraft()
+            session.codexOptions.writableFolder = nil
+        }
         if consume, initial, parallelBusy, let plan = batch.entries.first?.1 { consumeDraft(plan) }
     }
 

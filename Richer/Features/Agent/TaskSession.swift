@@ -21,7 +21,8 @@ extension ProviderConfig {
 struct TaskPlan: Identifiable {
     let id = UUID()
     let provider: ProviderConfig
-    let revision: UUID
+    var revision: UUID
+    var retryFiles: Materials?
     let skill: Skill
     let input: String
     let original: String
@@ -56,7 +57,25 @@ struct TaskPlan: Identifiable {
 
 @Observable @MainActor
 final class TaskSession {
-    let materials: Materials
+    private(set) var materials: Materials
+    private var submittedFiles: Materials?
+    var requestMaterials: Materials { submittedFiles ?? materials }
+
+    // Keep the accepted batch immutable while the user edits the next draft.
+    // An empty draft keeps its revision so queued text-only turns stay valid.
+    func beginNextDraft() {
+        let next = Materials()
+        if materials.items.isEmpty { next.revision = materials.revision }
+        materials = next
+        activeRevision = next.revision
+    }
+
+    private func releaseSubmittedFiles() {
+        submittedFiles = nil
+        if parent == nil && materials.items.allSatisfy({ $0.id != codexOptions.writableFolder }) {
+            codexOptions.writableFolder = nil
+        }
+    }
     private let clientFactory: @MainActor (ProviderStore, ProviderConfig) throws -> LLMClient
 
     init(
@@ -117,7 +136,6 @@ final class TaskSession {
     var output = ""
     var pictures: [Data] = []
     var textParts: [String]?
-    private var displayedIDs: Set<UUID> = []
     var status = ""
     private(set) var needsReattachment = false
     var showsActivity: Bool {
@@ -134,7 +152,6 @@ final class TaskSession {
     var running = false
     var pending: TaskPlan?
     var retry: TaskPlan?
-    var sourceIDs: Set<UUID> = []
     var lastInput = ""
     @ObservationIgnored weak var parent: TaskSession?
     @ObservationIgnored var laneKey: String?
@@ -147,8 +164,6 @@ final class TaskSession {
         chat = source.chat.fork(key, provider: provider)
         temporary = source.temporary
         privateTools = source.privateTools
-        sourceIDs = source.sourceIDs
-        displayedIDs = source.displayedIDs
         override = provider
         skill = choice
         options = source.options
@@ -180,8 +195,6 @@ final class TaskSession {
         output = answer.answer
         pictures = answer.pictures ?? []
         textParts = answer.textParts
-        sourceIDs = Set(materials.items.map(\.id))
-        displayedIDs = sourceIDs
     }
 
     // Only an explicit skill change can reuse a completed response.
@@ -191,7 +204,7 @@ final class TaskSession {
         contextSelection = nil
         guard let last = chat.turns.last, last.skillID != skill.id,
               skill.id != "dictionary", !routing.automatic,
-              Set(materials.items.map(\.id)) == sourceIDs else { return }
+              materials.items.isEmpty else { return }
         contextSelection = (last.id, skill.id, materials.revision)
     }
 
@@ -244,11 +257,9 @@ final class TaskSession {
         toolRecords = []
         steps = []
         progressDetail = ""
-        sourceIDs = []
         entry = nil
         pictures = []
         textParts = nil
-        displayedIDs = []
         output = ""
         status = ""
         needsReattachment = false
@@ -291,6 +302,7 @@ final class TaskSession {
         consent = nil
         grant = nil
         task = nil
+        releaseSubmittedFiles()
         let interrupted = running
         if interrupted { status = "Stopped" }
         running = false
@@ -351,6 +363,7 @@ final class TaskSession {
     }
 
     func makePlan(_ vm: InputViewModel, resolved: Skill? = nil, submitted: String? = nil) throws -> TaskPlan {
+        let materials = resolved == nil ? self.materials : requestMaterials
         let skill = resolved ?? self.skill
         if let issue = materials.issue { throw TaskIssue(issue) }
         let draft = submitted ?? vm.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -555,26 +568,30 @@ final class TaskSession {
         if UserDefaults.standard.object(forKey: HistoryWriter.enabledKey) as? Bool == false { temporary = true }
         progressDetail = ""
         if let codex = plan.codex, codex.options != codexOptions { error = String(localized: "Input or permissions changed. Run again."); return }
-        if plan.runtime != nil && materials.items.contains(where: { $0.folder != nil }) { privateTools = true }
-        let fresh = materials.items.filter { !displayedIDs.contains($0.id) }
+        let submitted = plan.retryFiles ?? materials
+        if plan.runtime != nil && submitted.items.contains(where: { $0.folder != nil }) { privateTools = true }
+        let fresh = submitted.items
         if plan.skill.id != "dictionary" {
             let inputs = fresh.compactMap { item in
-                item.jpeg.map { ChatSession.InputPicture(data: $0, ocrOnly: !item.includeImage) }
+                item.jpeg.map { ChatSession.InputPicture(data: $0, ocrOnly: !item.includeImage, localPath: item.localPath) }
             }
-            chat.begin(plan, attachments: fresh.filter { $0.jpeg == nil }.map(\.name), inputs: inputs)
+            chat.begin(plan, attachments: fresh.filter { $0.jpeg == nil }.map(\.name), inputs: inputs, paths: fresh.compactMap(\.localPath))
         } else { chat = ChatSession() }
         if parent == nil, plan.batches == 0, plan.codex != nil || plan.cli != nil {
             agentInput.begin(plan.id)
         }
         needsReattachment = false
-        activeRevision = plan.revision
+        if parent == nil {
+            submittedFiles = submitted
+            beginNextDraft()
+        } else {
+            activeRevision = materials.revision
+        }
         running = true
         entry = nil
         pictures = []
         textParts = nil
-        displayedIDs = []
         output = ""
-        sourceIDs = Set(materials.items.map(\.id))
         lastInput = plan.input
         lastSkill = plan.skill
         lastProvider = plan.provider
@@ -688,7 +705,6 @@ final class TaskSession {
                         work.step += 1
                     }
                 }
-                self.displayedIDs = self.sourceIDs
                 self.chat.commit(work, answer: self.output, pictures: self.pictures, textParts: self.textParts, thread: thread, lane: laneKey, tools: toolRecords, files: fresh)
                 if let parent, let answer = chat.turns.last {
                     if privateTools { parent.privateTools = true }
@@ -722,6 +738,13 @@ final class TaskSession {
                 if plan.provider.kind.engine != nil { self.output = "" }
                 self.error = error.localizedDescription
             }
+            if self.parent == nil, self.retry != nil, !fresh.isEmpty {
+                if self.materials.revision == self.activeRevision {
+                    self.retry?.revision = self.materials.revision
+                    self.retry?.retryFiles = submitted
+                } else { self.retry = nil }
+            }
+            self.releaseSubmittedFiles()
             self.agentInput.close()
             self.running = false
             self.finished?()

@@ -178,17 +178,14 @@ struct InputView: View {
             showPalette = !nativeAgent && value.hasPrefix("/") && !value.contains("\n")
         }
         .onChange(of: session.materials.revision) { _, _ in
-            if session.grant != nil || (session.running && nativeAgent && session.activeRevision != session.materials.revision) { session.stop() }
-            if let id = session.codexOptions.writableFolder, !session.materials.items.contains(where: { $0.id == id }) {
+            guard session.activeRevision != session.materials.revision else { return }
+            if !session.running, let id = session.codexOptions.writableFolder, !session.materials.items.contains(where: { $0.id == id }) {
                 session.codexOptions.writableFolder = nil
             }
             session.pending = nil
             session.retry = nil
             session.error = nil
-            if parallel && session.activeRevision != session.materials.revision { viewModel.clearLanes() }
-        }
-        .onChange(of: session.materials.removal) { _, _ in
-            if !session.sourceIDs.isEmpty { session.invalidate() }
+            if parallel && !viewModel.parallelBusy { viewModel.clearLanes() }
         }
         .onChange(of: viewModel.library.list) { _, items in
             if let updated = items.first(where: { $0.id == session.skill.id && $0.enabled }) {

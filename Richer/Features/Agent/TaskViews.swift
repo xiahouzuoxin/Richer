@@ -191,10 +191,14 @@ private struct TranscriptScroll: View, Equatable {
     var body: some View {
         ScrollViewReader { scroll in
             let transcript = ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(session.chat.turns) { turn in
-                        ChatExchange(turn:turn)
+                VStack(alignment: .leading, spacing: 16) {
+                    let turns = session.chat.turns
+                    if turns.count > 8 {
+                        LazyVStack(alignment: .leading, spacing: 16) {
+                            ForEach(turns.dropLast(8)) { turn in ChatExchange(turn: turn) }
+                        }
                     }
+                    ForEach(turns.suffix(8)) { turn in ChatExchange(turn: turn) }
                     LiveExchange(session:session,store:store)
                     Color.clear.frame(height: 1).id(end)
                 }
@@ -263,7 +267,6 @@ private struct LiveExchange: View {
     let session: TaskSession
     let store: ProviderStore
     @Environment(\.modelContext) private var context
-    @State private var preview: Material?
 
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
@@ -300,25 +303,21 @@ private struct LiveExchange: View {
                 Label("Reattach files to use their original contents.",systemImage:"paperclip")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if !session.running && !session.output.isEmpty, !session.sourceIDs.isEmpty {
-                let sources = session.materials.items.filter { session.sourceIDs.contains($0.id) && $0.jpeg == nil }
-                if !sources.isEmpty {
-                    ScrollView(.horizontal) {
-                        HStack {
-                            Text("Sources").foregroundStyle(.secondary)
-                            ForEach(sources) { item in
-                                Button { preview = item } label: {
-                                    Label(item.name,systemImage:"arrow.up.right")
-                                }.buttonStyle(.link)
-                            }
-                        }
-                    }.fixedSize(horizontal:false,vertical:true)
-                }
-            }
         }
         .frame(maxWidth:.infinity,alignment:.leading)
-        .sheet(item:$preview) { MaterialPreview(item:$0,materials:session.materials,
-            codex:session.lastProvider?.kind == .codex ? session.codexOptions : nil,agent:session.lastProvider?.kind.engine) }
+    }
+}
+
+@MainActor
+enum OriginalAttachment {
+    static func open(_ path: String) {
+        let url = URL(fileURLWithPath: path)
+        if FileManager.default.fileExists(atPath: path), NSWorkspace.shared.open(url) { return }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Unable to open attachment")
+        alert.informativeText = path
+        if let window = NSApp.keyWindow { alert.beginSheetModal(for: window) }
+        else { alert.runModal() }
     }
 }
 
@@ -330,12 +329,30 @@ private struct QuestionBubble: View {
         VStack(alignment: .trailing, spacing: 5) {
             if let inputs = turn.inputs {
                 ForEach(inputs.indices, id: \.self) { i in
-                    ConversationPicture(data: inputs[i].data, input: true)
+                    ConversationPicture(data: inputs[i].data, input: true, localPath: inputs[i].localPath)
                     if inputs[i].ocrOnly { Text("OCR only").font(.caption).foregroundStyle(.secondary) }
                 }
             }
-            if !turn.attachments.isEmpty {
-                Label(turn.attachments.joined(separator: " · "), systemImage: "paperclip")
+            let paths = turn.fileReferences ?? []
+            ForEach(paths.indices, id: \.self) { index in
+                let path = paths[index]
+                let url = URL(fileURLWithPath: path)
+                Button { OriginalAttachment.open(path) } label: {
+                    Label(url.lastPathComponent, systemImage: "paperclip")
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                .buttonStyle(.link).font(.caption).help(path)
+                .contextMenu {
+                    Button("Reveal in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }
+                }
+            }
+            let names = turn.attachments.filter { name in
+                !paths.contains { URL(fileURLWithPath: $0).lastPathComponent == name }
+            }
+            if !names.isEmpty {
+                Label(names.joined(separator: " · "), systemImage: "paperclip")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             if !turn.question.isEmpty {
@@ -420,15 +437,6 @@ private struct ChatExchange: View {
                         }.frame(maxWidth:.infinity,alignment:.leading)
                     }
                 }.font(.caption).foregroundStyle(.secondary)
-            }
-            if let files = turn.fileReferences, !files.isEmpty {
-                Menu("Reveal in Finder") {
-                    ForEach(files,id:\.self) { path in
-                        Button(URL(fileURLWithPath:path).lastPathComponent) {
-                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)])
-                        }
-                    }
-                }.fixedSize().font(.caption)
             }
             AnswerContent(answer:turn.answer, images:turn.pictures ?? [],
                           parts:turn.textParts, streaming:false).lineSpacing(4)

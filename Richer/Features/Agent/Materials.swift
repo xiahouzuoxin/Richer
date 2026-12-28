@@ -13,6 +13,10 @@ struct Material: Identifiable, Sendable {
     let id = UUID()
     let name: String
     var source: Source
+    var localPath: String? {
+        guard case .file(let url) = source, url.isFileURL else { return nil }
+        return url.path
+    }
     var folder: FolderSource?
     var text = ""
     var bytes = 0
@@ -190,7 +194,6 @@ final class Materials {
     var notice: String?
     private var reads: [UUID: Task<Void, Never>] = [:]
     var revision = UUID()
-    var removal = UUID()
     var issue: String? {
         if items.contains(where: { !$0.usable }) {
             return String(localized: "Wait for files, include images or remove unavailable items.")
@@ -249,7 +252,6 @@ final class Materials {
 
     func load(_ item: Material, range: ClosedRange<Int>? = nil) {
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
-        if items[index].ready { removal = UUID() }
         reads[item.id]?.cancel()
         revision = UUID()
         var pending = item
@@ -278,7 +280,6 @@ final class Materials {
     func remove(_ id: UUID) {
         reads.removeValue(forKey: id)?.cancel()
         items.removeAll { $0.id == id }
-        removal = UUID()
         revision = UUID()
     }
 
@@ -291,7 +292,6 @@ final class Materials {
     func toggleImage(_ id: UUID) {
         guard let i = items.firstIndex(where: { $0.id == id }), items[i].jpeg != nil else { return }
         items[i].includeImage.toggle()
-        if !items[i].includeImage { removal = UUID() }
         revision = UUID()
     }
 
@@ -300,7 +300,6 @@ final class Materials {
         reads.removeAll()
         items.removeAll()
         notice = nil
-        removal = UUID()
         revision = UUID()
     }
 }

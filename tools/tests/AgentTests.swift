@@ -225,6 +225,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await Task.sleep(for: .milliseconds(10))
         }
         if !direct.materials.items.last!.includeImage { direct.materials.toggleImage(photo.id) }
+        let writingFiles = direct.materials
         let imagePlan = try direct.makePlan(vm)
         precondition(imagePlan.requests[0].images.count == 1 && !direct.requiresReview(imagePlan))
         for question in ["First question", "Follow-up"] {
@@ -253,7 +254,11 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         let attachmentRecords = try container.mainContext.fetch(FetchDescriptor<HistoryEntry>())
         let restoredFiles = try attachmentRecords.first { $0.id == direct.chat.id }!.conversation()
         precondition(restoredFiles.count == 2 && restoredFiles[0].inputs == nil && restoredFiles[0].attachments.contains("sample.png"))
-        precondition(restoredFiles[0].fileReferences == nil && restoredFiles[0].question == "First question")
+        precondition(restoredFiles[0].fileReferences == [pdf.path] && restoredFiles[0].question == "First question")
+        precondition(restoredFiles[1].fileReferences == nil && restoredFiles[1].attachments.isEmpty)
+        precondition(direct.materials.items.isEmpty && samePlan.requests.allSatisfy { $0.images.isEmpty })
+        precondition(!samePlan.original.contains("Selected text") && !samePlan.original.contains(pdf.path))
+        print("PASS: attachment consumed once, local link restored without repeating image, selection or file data")
         let transient = TaskSession { _,_ in EchoFixture() }
         transient.override = config
         transient.temporary = true
@@ -261,7 +266,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         for _ in 0..<200 where transient.running { try await Task.sleep(for:.milliseconds(5)) }
         let afterTemporary = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
         precondition(afterTemporary == privateCount && !transient.output.isEmpty)
-        print("PASS: saved attachment labels without image bytes, original payload or paths, temporary session omitted")
+        print("PASS: saved attachment links without image bytes or original payload, temporary session omitted")
         print("PASS: first remote PDF, image and selection, follow-up, same-account model do not prompt, cross-account history does")
         defaults.set("Previous reply", forKey: "richer.replyInstruction.v1")
         defaults.set("fr", forKey: "richer.translate.primary")
@@ -314,8 +319,12 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             skill.instruction = "Custom \(skill.id) {{materials}} {{input}}"
             skill.format = "JSON"
             lib.save(skill)
-            let test = TaskSession(materials: direct.materials) { _, _ in EchoFixture() }
+            let test = TaskSession(materials: writingFiles) { _, _ in EchoFixture() }
             test.skill = skill
+            vm.inputText = ""
+            let filesOnly = try test.makePlan(vm)
+            precondition(filesOnly.requests[0].images.count == 1 && filesOnly.privateSession)
+            precondition(filesOnly.original.contains("Selected text"))
             vm.inputText = "Original request"
             test.prepare(vm, context: container.mainContext)
             for _ in 0..<100 where test.running { try await Task.sleep(for: .milliseconds(5)) }
@@ -324,15 +333,14 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let plan = try test.makePlan(vm)
             let request = plan.requests[0]
             let content = request.messages.map(\.content).joined(separator: "\n")
-            precondition(request.images.count == 1 && !test.requiresReview(plan) && plan.privateSession)
+            precondition(request.images.isEmpty && !test.requiresReview(plan) && test.materials.items.isEmpty)
             precondition(request.messages.last?.content == "Continue" && !content.contains("<input>") && !content.contains("<materials>"))
-            precondition(content.components(separatedBy: "Selected text").count == 2)
+            precondition(!content.contains("Selected text"))
             precondition(content.contains("Custom " + skill.id) && content.contains("Previous answer"))
-            precondition(content.contains("plan.pdf") && content.contains("Selected text") && content.contains("Output format: JSON"))
+            precondition(content.contains("plan.pdf") && content.contains("Output format: JSON"))
             precondition(!content.contains("{{") && !content.contains("Earlier prompt") && !content.contains("Previous reply"))
             vm.inputText = ""
-            let filesOnly = try test.makePlan(vm)
-            precondition(filesOnly.requests[0].images.count == 1)
+            precondition((try? test.makePlan(vm)) == nil)
             vm.inputText = "Follow-up"
             precondition(SkillLibrary(defaults: defaults).list.contains(skill))
         }
@@ -793,14 +801,14 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let nextVisual = try visual.makePlan(visualVM)
             let wire = nextVisual.requests[0].wireMessages(.responses)
             let body = String(decoding: try JSONSerialization.data(withJSONObject: wire, options: .withoutEscapingSlashes), as: UTF8.self)
-            precondition(body.contains("data:image/jpeg") && body.contains("data:image/png"))
+            precondition(!body.contains("data:image/jpeg") && body.contains("data:image/png") && nextVisual.requests[0].images == [cardPNG])
             visual.prepare(visualVM, context: container.mainContext)
             for _ in 0..<300 where visual.running { try await Task.sleep(for: .milliseconds(5)) }
             precondition(visual.chat.turns.count == 2 && visual.chat.turns.last?.inputs == nil)
             let saved = try JSONEncoder().encode(visual.chat.turns)
             let loaded = try JSONDecoder().decode([ChatSession.Turn].self, from: saved)
             precondition(loaded[0].pictures == [cardPNG] && loaded[0].textParts == firstTurn.textParts)
-            print("PASS: turn-specific previews, text/image/text answer, JPEG + PNG follow-up and Codable round trip")
+            print("PASS: turn-specific previews, text/image/text answer, follow-up includes only the answer image and Codable round trip")
             let chatVM = InputViewModel(providerStore: store,
                 library: vm.library, session: TaskSession { _, _ in EchoFixture() })
             chatVM.session.override = preview
@@ -953,7 +961,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             if let editor = coordinator.inputController.window?.initialFirstResponder as? NSTextView {
                 editor.doCommand(by:#selector(NSResponder.cancelOperation(_:)))
             } else { preconditionFailure("Missing editor while running") }
-            precondition(slowSession.running && slowSession.materials.items.count == 1)
+            precondition(slowSession.running && slowSession.materials.items.isEmpty && slowSession.requestMaterials.items.count == 1)
             precondition(coordinator.liveSessions.filter { $0.inProgress && $0.session.chat.id == activeID }.count == 1)
             pendingVM.newTask?()
             precondition(coordinator.inputController.viewModel?.session.temporary == false)
@@ -972,7 +980,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             coordinator.openStandardWindow()
             precondition(coordinator.inputController.window != nil && coordinator.inputController.panel == nil)
             precondition(coordinator.inputController.viewModel === pendingVM && pendingVM.inputText == "draft while running")
-            precondition(slowSession.chat.id == activeID && slowSession.materials.items.count == 1)
+            precondition(slowSession.chat.id == activeID && slowSession.materials.items.isEmpty && slowSession.chat.turns.last?.attachments == ["Demo.txt"])
             precondition(pendingVM.inProgress)
             pendingVM.inputText = ""
             print("PASS: close during generation, complete offscreen and reopen directly with draft and attachment")
@@ -984,6 +992,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let queueVM = InputViewModel(providerStore:store,library:vm.library,session:queueSession)
             queueSession.override = config
             queueVM.inputText = "会议"
+            queueSession.materials.add([Material(name: "Only first", source: .selection("First attachment"))])
+            for _ in 0..<100 where queueSession.materials.issue != nil { try await Task.sleep(for:.milliseconds(10)) }
             queueSession.prepare(queueVM,context:container.mainContext,clearDraft:true)
             for message in ["再简短一点","后续"] {
                 queueVM.inputText = message
@@ -993,6 +1003,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             for _ in 0..<300 where queueSession.running { try await Task.sleep(for:.milliseconds(10)) }
             precondition(queueSession.chat.turns.map { $0.question } == ["会议","再简短一点","后续"])
             precondition(queueVM.inputText == "unsent" && queueVM.followUps.isEmpty)
+            precondition(queueSession.chat.turns.map(\.attachments) == [["Only first"], [], []])
+            print("PASS: queued follow-ups retain context without carrying original attachments")
             queueSession.prepare(queueVM,context:container.mainContext,clearDraft:true)
             queueVM.inputText = "recover"
             queueVM.enqueue(container.mainContext)
@@ -1083,7 +1095,6 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let approval = try session.makePlan(vm)
             try await snapshot("review", SendReview(plan: approval, session: session, send: {}), 540, 430)
             session.output = "试用日期相差一周。项目计划写的是 6 月 12 日，周会记录写的是 6 月 19 日。"
-            session.sourceIDs = Set(files.items.map(\.id))
             session.lastSkill = Skill.defaults.last
             session.status = "Ollama · qwen2.5"
             vm.inputText = ""
@@ -2040,11 +2051,14 @@ extension AgentTests {
         vm.toggleSkill(refine)
         precondition(vm.runCount == 4 && vm.lanes.isEmpty)
         let db = try ModelContainer(for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        vm.session.materials.add([Material(name:"Shared", source:.selection("Shared first turn only"))])
+        for _ in 0..<100 where vm.session.materials.issue != nil { try await Task.sleep(for:.milliseconds(10)) }
         guard let batch = vm.prepareLanes(), batch.entries.count == 4 else { fatalError("Missing combinations") }
         precondition(batch.entries.allSatisfy { $0.0.session.materials === vm.session.materials && $0.1.input == vm.inputText })
         precondition(batch.entries.map { $0.1.skill.id } == ["translate","translate","refine","refine"])
         vm.execute(batch, context: db.mainContext)
         precondition(vm.inputText.isEmpty)
+        precondition(vm.session.materials.items.isEmpty && batch.entries.allSatisfy { $0.0.session.materials.items.count == 1 })
         precondition(vm.waiting.count == 1 && vm.lanes.filter { $0.session.running }.count == 3)
         for _ in 0..<700 where vm.parallelBusy { try await Task.sleep(for: .milliseconds(10)) }
         precondition(!vm.parallelBusy && vm.lanes.map { $0.session.output } == ["side-a","side-b","side-a","side-b"])

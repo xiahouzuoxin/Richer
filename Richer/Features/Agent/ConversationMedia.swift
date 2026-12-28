@@ -55,12 +55,16 @@ struct VisualAnswer {
 struct ConversationPicture: View {
     let data: Data
     var input = false
+    var localPath: String?
     @State private var expanded = false
     @State private var preview: CGImage?
     @State private var aspect: CGFloat?
 
     var body: some View {
-        Button { expanded = true } label: {
+        Button {
+            if let localPath { OriginalAttachment.open(localPath) }
+            else { expanded = true }
+        } label: {
             if let preview {
                 Image(decorative: preview, scale: 2).resizable().scaledToFit()
                     .frame(maxWidth: input ? 220 : 480, maxHeight: input ? 120 : 250)
@@ -74,7 +78,7 @@ struct ConversationPicture: View {
                 Image(systemName: "photo").frame(width: 90, height: 60)
             }
         }
-        .buttonStyle(.plain).help("View image").accessibilityLabel("View image")
+        .buttonStyle(.plain).help(localPath ?? String(localized: "View image")).accessibilityLabel(localPath == nil ? "View image" : "Open attachment")
         .task(id: data) {
             let result = await Self.thumbnail(data, size: input ? 440 : 960)
             guard !Task.isCancelled else { return }
@@ -176,7 +180,7 @@ struct LinkedAnswer: View {
 
     var body: some View {
         if automatic, let block = PlotBlock.first(text) {
-            LazyVStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
                 if !block.before.isEmpty { AnswerView(source: block.before) }
                 if let data = block.payload {
                     if block.vector { VectorAnswer(source: data) }

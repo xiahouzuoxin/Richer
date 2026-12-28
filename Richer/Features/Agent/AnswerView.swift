@@ -42,7 +42,9 @@ struct AnswerView: View {
 
     var body: some View {
         if automatic, let blocks = AnswerTable.blocks(source, streaming: streaming) {
-            LazyVStack(alignment: .leading, spacing: 12) {
+            // The transcript virtualizes turns. Nested lazy stacks estimate each
+            // block's height independently and can leave the viewport empty.
+            VStack(alignment: .leading, spacing: 12) {
                 ForEach(blocks.indices, id: \.self) { i in
                     switch blocks[i] {
                     case .prose(let text):

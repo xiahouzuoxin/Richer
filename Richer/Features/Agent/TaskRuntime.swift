@@ -55,7 +55,7 @@ struct TaskRuntime {
 
     init?(vm: InputViewModel, session: TaskSession, provider: ProviderConfig, input: String) throws {
         let routing = session.routing
-        let items = session.materials.items
+        let items = session.requestMaterials.items
         let choices = routing.automatic && session.skill.id == "free" ? vm.library.list.filter { skill in
             skill.enabled && skill.id != "dictionary" && (routing.skillIDs?.contains(skill.id) ?? true)
                 && max(1, items.count) >= skill.minItems && items.allSatisfy { skill.types.contains($0.type) }
@@ -63,14 +63,14 @@ struct TaskRuntime {
         folders = items.compactMap { item in item.folder.map { (item.name, $0) } }
         let selected = vm.mcpServers
         guard !folders.isEmpty || !choices.isEmpty || !selected.isEmpty else { return nil }
-        let revision = session.materials.revision
+        let revision = session.requestMaterials.revision
         let original = session.skill
         let library = vm.library.list
         self.servers = selected
         self.candidates = choices
         current = { [weak vm, weak session] in
             guard let vm, let session else { return false }
-            return session.materials.revision == revision &&
+            return session.requestMaterials.revision == revision &&
                 session.routing == routing && session.skill == original && session.provider(vm.providerStore) == provider &&
                 vm.library.list == library && vm.mcpServers == selected
         }

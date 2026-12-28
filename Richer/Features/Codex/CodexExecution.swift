@@ -75,7 +75,7 @@ struct CodexExecution {
     let write: Bool
 
     @MainActor init(session: TaskSession, ephemeral: Bool) throws {
-        let folders = session.materials.items.filter { $0.folder != nil }
+        let folders = session.requestMaterials.items.filter { $0.folder != nil }
         guard folders.count <= 1 else { throw TaskIssue(String(localized: "Choose one workspace for Codex.")) }
         directory = folders.first?.directory ?? CodexServer.workspace
         options = session.codexOptions
@@ -93,7 +93,7 @@ struct CodexExecution {
         }
         func check() throws {
             try Task.checkCancellation()
-            guard session.materials.revision == work.revision, session.codexOptions == options else {
+            guard session.requestMaterials.revision == work.revision, session.codexOptions == options else {
                 throw TaskIssue(String(localized: "Input or permissions changed. Run again."))
             }
         }
@@ -108,7 +108,7 @@ struct CodexExecution {
             params["threadId"] = resume
             params["excludeTurns"] = true
         } else { params["ephemeral"] = work.privateSession }
-        if let root = session.materials.items.compactMap(\.folder).first, !root.matches(directory) {
+        if let root = session.requestMaterials.items.compactMap(\.folder).first, !root.matches(directory) {
             throw TaskIssue(String(localized:"Folder unavailable. Choose a local folder directly."))
         }
         let state = try await server.call(resume == nil ? "thread/start" : "thread/resume", params)

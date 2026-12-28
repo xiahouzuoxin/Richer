@@ -51,6 +51,7 @@ struct ChatSession {
     struct InputPicture: Codable {
         let data: Data
         let ocrOnly: Bool
+        var localPath: String?
     }
 
     private(set) var turns: [Turn] = []
@@ -80,11 +81,11 @@ struct ChatSession {
         pending?.question += "\n\n" + text
     }
 
-    mutating func begin(_ plan: TaskPlan, attachments: [String], inputs: [InputPicture] = []) {
+    mutating func begin(_ plan: TaskPlan, attachments: [String], inputs: [InputPicture] = [], paths: [String] = []) {
         pending = Turn(id: plan.id, question: plan.input, attachments: attachments,
                        skill: plan.skill.displayName, skillID: plan.skill.id, model: plan.provider.defaultModel,
                        target: plan.target, notes: plan.skill.id == "reply" ? plan.notes : "",
-                       inputs: inputs.isEmpty ? nil : inputs)
+                       inputs: inputs.isEmpty ? nil : inputs, fileReferences: paths.isEmpty ? nil : paths)
     }
 
     mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil, thread: String? = nil, lane: String? = nil, tools: [ToolRecord] = [], files: [Material] = []) {
@@ -92,13 +93,6 @@ struct ChatSession {
         if !tools.isEmpty { turn.tools = tools }
         let names = files.filter { $0.jpeg != nil }.map(\.name)
         if !names.isEmpty { turn.imageNames = names }
-        if UserDefaults.standard.bool(forKey: HistoryWriter.referencesKey) {
-            let paths = files.compactMap { item -> String? in
-                guard case .file(let url) = item.source else { return nil }
-                return url.path
-            }
-            if !paths.isEmpty { turn.fileReferences = paths }
-        }
         turn.lane = lane ?? turns.last?.lane
         turn.textParts = textParts
         if let engine = plan.cli?.engine {

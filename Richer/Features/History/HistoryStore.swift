@@ -39,6 +39,9 @@ enum HistoryWriter {
         let turns = (chat?.turns ?? []).map { turn in
             var saved = turn
             saved.inputs = nil
+            if UserDefaults.standard.object(forKey: referencesKey) as? Bool == false {
+                saved.fileReferences = nil
+            }
             if let names = turn.imageNames {
                 saved.attachments += names
                 saved.imageNames = nil

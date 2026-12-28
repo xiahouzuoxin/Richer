@@ -6,7 +6,7 @@ struct HistoryPreferences: View {
     @AppStorage(HistoryWriter.retentionKey) private var days = 0
     @AppStorage(HistoryWriter.enabledKey) private var save = true
     @AppStorage(HistoryWriter.toolsKey) private var tools = true
-    @AppStorage(HistoryWriter.referencesKey) private var paths = false
+    @AppStorage(HistoryWriter.referencesKey) private var paths = true
     @State private var proposed = 0
     @State private var confirm = false
     @State private var clear = false

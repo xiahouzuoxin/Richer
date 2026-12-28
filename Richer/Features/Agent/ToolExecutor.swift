@@ -75,7 +75,7 @@ struct ToolFailure: LocalizedError {
         let submit = tool.name == "ask_data_copilot" && monitor != nil
         let analyticsServer = reviewer != nil && server.trustReadOnly == nil && !server.local &&
             server.endpoint.hasPrefix("https://") && (server.oauth == true || server.hasToken) &&
-            server.name.lowercased() == "data-copilot" && session.materials.items.isEmpty &&
+            server.name.lowercased() == "data-copilot" && session.requestMaterials.items.isEmpty &&
             runtime.folders.isEmpty && session.toolRecords.isEmpty && session.skill.id == "free"
         let analysis = submit && analyticsServer
         // Recover an existing run only if the user supplied this exact ID.
@@ -98,7 +98,7 @@ struct ToolFailure: LocalizedError {
            let cached = completedRuns[prefix + id] { return cached }
         let label = server.name + " · " + tool.name
         var trusted = direct || lookup || (runtime.folders.isEmpty && server.trustReadOnly != false &&
-            (server.trustReadOnly == true || session.materials.items.isEmpty) &&
+            (server.trustReadOnly == true || session.requestMaterials.items.isEmpty) &&
             tool.readOnly && (!submit || (server.trustReadOnly == true && monitor?.readOnly == true)))
         if !trusted && analysis {
             trusted = await reviewAnalysis(arguments, session:session)

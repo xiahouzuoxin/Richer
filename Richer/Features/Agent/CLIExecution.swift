@@ -10,7 +10,7 @@ struct CLIExecution {
 
     @MainActor init(engine:AgentEngine, session:TaskSession, ephemeral:Bool) throws {
         self.engine = engine
-        let folders = session.materials.items.filter { $0.directory != nil }
+        let folders = session.requestMaterials.items.filter { $0.directory != nil }
         guard folders.count <= 1 else { throw TaskIssue(String(localized:"Choose one workspace.")) }
         folder = folders.first
         directory = folder?.directory ?? URL.applicationSupportDirectory
@@ -85,7 +85,7 @@ struct CLIExecution {
         }
         func check() throws {
             try Task.checkCancellation()
-            guard session.materials.revision == plan.revision else {
+            guard session.requestMaterials.revision == plan.revision else {
                 throw TaskIssue(String(localized:"Input or permissions changed. Run again."))
             }
         }

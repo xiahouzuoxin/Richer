@@ -61,7 +61,9 @@ Attachments are classified locally by content. UTF-8 text works with any filenam
 
 Office extraction reads selected XML parts in memory (32 MiB total). It includes cached spreadsheet values and may include hidden cells or slides. It does not recalculate formulas, run macros, preserve page layout or extract embedded images. Encrypted documents, legacy binary Office files and general archives are unsupported.
 
-Limits per task are 8 items, 20 MiB per file, 50 MiB combined and 100 PDF pages. Ordinary text requests have a 120,000-byte guard. Summaries can split up to 600,000 source bytes. Actual provider limits vary. The model generates citations. Use the source previews to verify them. Connected MCP tools may act outside Richer.
+PDF attachments initially read up to 10 pages and show the range and total. Open the attachment to choose any valid range or read the whole PDF. Explicit requests like “read the entire PDF” and “阅读全文” expand automatic previews before sending. A manually selected range takes precedence. Long text-only PDF tasks use a reviewed sequence of requests with cumulative notes, so detail can be lost. For exact wording, select the relevant pages. Only image-only pages need OCR. Richer starts a local Vision helper for OCR and closes it after three idle seconds. Images travel through memory pipes.
+
+Limits per task are 8 items, 20 MiB per file and 50 MiB combined. Ordinary text requests have a 120,000-byte guard. Summaries can split up to 600,000 source bytes. Actual provider limits vary. The model generates citations. Use the source previews to verify them. Connected MCP tools may act outside Richer.
 
 ## Skill installation and MCP
 

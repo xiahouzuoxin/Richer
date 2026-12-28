@@ -11,9 +11,11 @@ swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xl
 if [ -n "${RICHER_SNAPSHOT:-}" ]; then
   mkdir -p "$temp/Test.app/Contents/MacOS"
   cp -R "$products/Richer.app/Contents/Resources" "$temp/Test.app/Contents/"
+  cp "$lib/RicherOCR" "$temp/Test.app/Contents/MacOS/"
   mv "$temp/agent-tests" "$temp/Test.app/Contents/MacOS/agent-tests"
   "$temp/Test.app/Contents/MacOS/agent-tests" -AppleLanguages '(zh-Hans)'
 else
+  cp "$lib/RicherOCR" "$temp/"
   "$temp/agent-tests"
 fi
 swiftc -parse-as-library Richer/Features/InputWindow/InputPanel.swift Richer/Features/InputWindow/RicherTextEditor.swift \

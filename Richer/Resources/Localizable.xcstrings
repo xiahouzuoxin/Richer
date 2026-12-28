@@ -1,6 +1,11 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Choose a valid page range.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择有效的页码范围。"}}}},
+    "Reading entire PDF…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在读取全文…"}}}},
+    "Read entire PDF": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "读取全文"}}}},
+    "Each request updates the notes used for the final answer.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "逐批更新笔记，最后根据累计笔记作答。"}}}},
+    "This document needs multiple requests.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "文档较长，将分批处理。"}}}},
     "Sign in with browser…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在浏览器中登录…"}}}},
     "For browser sign-in, save and choose Tools → Connect. Tokens are stored in Keychain.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "网页登录请先保存，然后点按「工具 → 连接」。令牌存储在钥匙串中。"}}}},
     "For pre-registered public clients, allow http://127.0.0.1:{port}/auth/callback with a dynamic port.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "预注册的公共客户端需允许动态端口回调 http://127.0.0.1:{port}/auth/callback。"}}}},

@@ -176,7 +176,7 @@ private struct StreamFixture: LLMClient {
             firstKey.append(now() - t)
             vm.session.prepare(vm, context: container.mainContext)
             for _ in 0..<100 where vm.session.output.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
-            guard vm.session.running && !vm.session.output.isEmpty else { throw TaskIssue("Stream unavailable") }
+            guard vm.session.running && !vm.session.output.isEmpty else { throw TaskIssue("Stream unavailable at \(i): \(vm.session.error ?? vm.session.status)") }
             try await Task.sleep(for: .milliseconds(18))
             t = now()
             field.insertText("b", replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -232,6 +232,8 @@ private struct StreamFixture: LLMClient {
         guard keys == 100 else { throw TaskIssue("Lost key window") }
         try await load.value
         print("vision_and_pdf_samples", 100)
+        try await Task.sleep(for:.seconds(4))
+        print("after_ocr_idle_KiB",footprint())
         let dictionary = try? await DictionaryService(providerStore: store).lookup(
             text: "hello", provider: .systemDictionary)
         print("dictionary_found", dictionary != nil)

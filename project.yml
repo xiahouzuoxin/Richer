@@ -48,6 +48,11 @@ targets:
     resources:
       - Richer/Resources/Assets.xcassets
     dependencies:
+      - target: RicherOCR
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
       - package: KeyboardShortcuts
       - package: Yams
       - package: ZIPFoundation
@@ -65,3 +70,15 @@ targets:
         ENABLE_APP_SANDBOX: NO
         CODE_SIGN_ENTITLEMENTS: Richer/Resources/Richer.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+  RicherOCR:
+    type: tool
+    platform: macOS
+    configFiles:
+      Release: Config/Release.xcconfig
+    sources: [OCRWorker]
+    settings:
+      base:
+        INFOPLIST_FILE: ""
+        PRODUCT_BUNDLE_IDENTIFIER: com.zuoxin.Richer.ocr
+        SKIP_INSTALL: YES

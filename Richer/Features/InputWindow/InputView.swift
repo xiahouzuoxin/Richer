@@ -166,14 +166,14 @@ struct InputView: View {
             showPalette = !nativeAgent && value.hasPrefix("/") && !value.contains("\n")
         }
         .onChange(of: session.materials.revision) { _, _ in
-            if session.grant != nil || (session.running && nativeAgent) { session.stop() }
+            if session.grant != nil || (session.running && nativeAgent && session.activeRevision != session.materials.revision) { session.stop() }
             if let id = session.codexOptions.writableFolder, !session.materials.items.contains(where: { $0.id == id }) {
                 session.codexOptions.writableFolder = nil
             }
             session.pending = nil
             session.retry = nil
             session.error = nil
-            viewModel.resetAllResults()
+            if !parallel || session.activeRevision != session.materials.revision { viewModel.resetAllResults() }
         }
         .onChange(of: session.materials.removal) { _, _ in
             if !session.sourceIDs.isEmpty { session.invalidate() }
@@ -898,6 +898,7 @@ struct InputView: View {
     private func runComparisons(_ cards: [ComparisonModel]) {
         guard pendingDrops == 0 else { return }
         session.error = nil
+        if session.expandPDFIfNeeded(viewModel,proceed:{ runComparisons(cards) }) { return }
         var entries: [(ComparisonModel, TaskPlan)] = []
         for card in cards {
             do {

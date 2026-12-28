@@ -114,6 +114,7 @@ import SwiftUI
         session.review = true
         let container = try ModelContainer(
             for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        try await testLongDocument(pdf,store,config,container)
         session.prepare(vm, context: container.mainContext, preview: true)
         guard let plan = session.pending else { fatalError("Explicit preview must not run") }
         precondition(!session.running && plan.requests.count == 2)
@@ -1429,5 +1430,60 @@ extension AgentTests {
         let count = try db.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
         precondition(count == 1 && next.session.chat.turns.last?.codexThread == nil)
         print("PASS: Codex Stop, stale approval rejection, read-only default, folder-scoped writes, diff and ephemeral history")
+    }
+}
+
+extension AgentTests {
+    @MainActor static func testLongDocument(_ pdf:URL,_ store:ProviderStore,_ config:ProviderConfig,_ db:ModelContainer) async throws {
+        let long = PDFDocument()
+        let original = PDFDocument(url:pdf)!
+        let page = original.page(at:0)!
+        for i in 0..<125 { long.insert(page.copy() as! PDFPage,at:i) }
+        let url = pdf.deletingLastPathComponent().appendingPathComponent("multi.pdf")
+        defer { try? FileManager.default.removeItem(at:url) }
+        precondition(withExtendedLifetime(original) { long.write(to:url) })
+        let vm = InputViewModel(providerStore:store,comparisonStore:ComparisonStore(),library:SkillLibrary())
+        let s = vm.session
+        s.override = config
+        s.materials.add(Material.files([url]))
+        for _ in 0..<500 where s.materials.issue != nil { try await Task.sleep(for:.milliseconds(10)) }
+        let item = s.materials.items[0]
+        precondition(item.automaticPreview && item.pages == 125 && item.range == 1...10)
+        precondition(item.payload.contains("[p.10]") && !item.payload.contains("[p.11]"))
+        precondition(!Materials.requestsFullPDF("不需要读全文") && Materials.requestsFullPDF("read the entire PDF"))
+        vm.inputText = "请阅读全文并总结"
+        s.prepare(vm,context:db.mainContext,preview:true)
+        for _ in 0..<500 where s.running { try await Task.sleep(for:.milliseconds(10)) }
+        precondition(s.pending?.original.contains("[p.125]") == true && s.materials.issue == nil)
+        s.materials.load(s.materials.items[0],range:15...125)
+        for _ in 0..<500 where s.materials.issue != nil { try await Task.sleep(for:.milliseconds(10)) }
+        precondition(s.materials.items[0].range == 15...125 && !s.materials.items[0].automaticPreview && s.materials.issue == nil)
+        let large = url.deletingLastPathComponent().appendingPathComponent("large-content.pdf")
+        defer { try? FileManager.default.removeItem(at:large) }
+        var box = CGRect(x:0,y:0,width:620,height:240)
+        let pdfContext = CGContext(large as CFURL,mediaBox:&box,nil)!
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string:"cumulative notes for document test 2026 page references",
+                                                                       attributes:[.font:NSFont.systemFont(ofSize:12)]))
+        for _ in 0..<510 {
+            pdfContext.beginPDFPage(nil)
+            for row in 1...8 {
+                pdfContext.textPosition = CGPoint(x:10,y:row*22)
+                CTLineDraw(line,pdfContext)
+            }
+            pdfContext.endPDFPage()
+        }
+        pdfContext.closePDF()
+        precondition(PDFDocument(url:large)?.page(at:509)?.string?.contains("cumulative") == true)
+        s.materials.clear()
+        s.materials.add(Material.files([large]))
+        for _ in 0..<500 where s.materials.issue != nil { try await Task.sleep(for:.milliseconds(10)) }
+        try await s.materials.expandPreviews()
+        let plan = try s.makePlan(vm)
+        precondition(plan.batches >= 2 && plan.requests.dropLast().last!.messages[1].content.contains("[p.510]"))
+        s.override = .codex()
+        let native = try s.makePlan(vm)
+        precondition(native.batches == plan.batches && native.codex != nil)
+        print("PASS: large PDF batches include last page on both standard and Codex plans")
+        print("PASS: 125-page PDF preview, explicit full text and user-selected range over 100 pages")
     }
 }

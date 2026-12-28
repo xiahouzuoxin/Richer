@@ -12,9 +12,14 @@ class AgentPipe {
 
     /// Only arm a read event when no complete message is buffered. The stream
     /// also wakes on task cancellation, even if the CLI is awaiting input.
-    private func waitForOutput(until deadline:ContinuousClock.Instant) async throws {
+    private func waitForIO(until deadline:ContinuousClock.Instant, writing:Bool = false) async throws {
         let (events,signal) = AsyncStream<Void>.makeStream()
-        let source = DispatchSource.makeReadSource(fileDescriptor:output.fileHandleForReading.fileDescriptor,queue:.global(qos:.userInitiated))
+        let source: DispatchSourceProtocol
+        if writing {
+            source = DispatchSource.makeWriteSource(fileDescriptor:input.fileHandleForWriting.fileDescriptor,queue:.global(qos:.userInitiated))
+        } else {
+            source = DispatchSource.makeReadSource(fileDescriptor:output.fileHandleForReading.fileDescriptor,queue:.global(qos:.userInitiated))
+        }
         source.setEventHandler { signal.finish() }
         source.activate()
         let timeout = Task {
@@ -70,6 +75,10 @@ class AgentPipe {
 
     func send(_ object: AgentObject) async throws {
         let message = try JSONSerialization.data(withJSONObject: object) + Data([10])
+        try await sendBytes(message)
+    }
+
+    func sendBytes(_ message:Data) async throws {
         var offset = 0
         let deadline = ContinuousClock.now.advanced(by: .seconds(12))
         while offset < message.count {
@@ -79,7 +88,7 @@ class AgentPipe {
                 Darwin.write(input.fileHandleForWriting.fileDescriptor, $0.baseAddress!.advanced(by: offset), message.count - offset)
             }
             if n > 0 { offset += n }
-            else if errno == EAGAIN || errno == EINTR { try await Task.sleep(for: .milliseconds(10)) }
+            else if errno == EAGAIN || errno == EINTR { try await waitForIO(until:deadline,writing:true) }
             else { throw TaskIssue("Agent stdin closed.") }
         }
     }
@@ -102,7 +111,7 @@ class AgentPipe {
             if n > 0 {
                 buffer.append(contentsOf: chunk.prefix(n))
             } else if n < 0 && (errno == EAGAIN || errno == EINTR) {
-                try await waitForOutput(until:deadline)
+                try await waitForIO(until:deadline)
             }
             else { throw TaskIssue(name + " · " + String(localized:"Check the CLI installation and login.")) }
         }

@@ -37,7 +37,7 @@ struct MaterialsBar: View {
                                 AttachmentThumbnail(data: data)
                                 Text(verbatim: item.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 145)
                             } else {
-                                Label(item.folder == nil ? item.name : item.name + " · " + String(localized: "On demand"), systemImage: !item.usable && (item.ready || item.error != nil)
+                                Label(item.folder == nil ? item.name + (item.pageInfo.isEmpty ? "" : " · " + item.pageInfo) : item.name + " · " + String(localized: "On demand"), systemImage: !item.usable && (item.ready || item.error != nil)
                                     ? "exclamationmark.triangle" : item.folder == nil ? "doc.text" : "folder")
                                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 175)
                             }
@@ -99,6 +99,7 @@ struct MaterialPreview: View {
                         set: { _ in materials.toggleImage(item.id) }))
             }
             if item.type == "PDF" {
+                if !item.pageInfo.isEmpty { Text(verbatim:item.pageInfo).font(.caption).foregroundStyle(.secondary) }
                 HStack {
                     TextField("First page", value: $start, format: .number)
                     TextField("Last page", value: $end, format: .number)
@@ -106,10 +107,16 @@ struct MaterialPreview: View {
                         materials.load(item, range: start...end)
                         dismiss()
                     }
-                    .disabled(start < 1 || start > end || end - start >= 100 || (item.pages > 0 && end > item.pages))
+                    .disabled(start < 1 || start > end || (item.pages > 0 && end > item.pages))
+                    if item.pages > 0 && item.range?.count != item.pages {
+                        Button("Read entire PDF") {
+                            materials.load(item, range: 1...item.pages)
+                            dismiss()
+                        }
+                    }
                 }.onAppear {
                     start = item.range?.lowerBound ?? 1
-                    end = item.range?.upperBound ?? max(1, min(100, item.pages))
+                    end = item.range?.upperBound ?? max(1, min(Material.previewPages, item.pages))
                 }
             }
             if item.folder != nil, let codex {
@@ -127,7 +134,7 @@ struct MaterialPreview: View {
                 Spacer()
             } else {
                 ScrollView {
-                    Text(item.text).textSelection(.enabled).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(verbatim:item.text).textSelection(.enabled).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                 }.background(.background, in: .rect(cornerRadius: 10))
             }
@@ -324,7 +331,7 @@ struct SendReview: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Request preview", systemImage: "doc.text.magnifyingglass").font(.title2.weight(.semibold))
             if plan.batches > 0 {
-                Text("This summary needs multiple requests.")
+                Text("This document needs multiple requests.")
             } else if session.requiresReview(plan) {
                 Text("This will share earlier messages with a different connection.")
             }
@@ -332,13 +339,13 @@ struct SendReview: View {
             Text("\(plan.requests.count - plan.step) request(s) · \(plan.requests[0].images.count) image(s)")
                 .foregroundStyle(.secondary)
             ScrollView {
-                VStack(alignment: .leading) {
+                LazyVStack(alignment: .leading) {
                     ForEach(Array(plan.requests.dropFirst(plan.step).enumerated()), id: \.offset) { _, request in
                         Text(request.messages.map { $0.role.rawValue + "\n" + $0.content }.joined(separator: "\n\n"))
                             .textSelection(.enabled)
                     }
                     if plan.batches > 0 {
-                        Text("The final request combines all partial summaries.")
+                        Text("Each request updates the notes used for the final answer.")
                     } else if plan.requests.count > 1 {
                         Text("Review also includes the first draft.")
                     }

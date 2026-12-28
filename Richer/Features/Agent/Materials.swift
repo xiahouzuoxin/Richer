@@ -20,7 +20,13 @@ struct Material: Identifiable, Sendable {
     var ready = false
     var jpeg: Data?
     var includeImage = false
+    static let previewPages = 10
     var range: ClosedRange<Int>?
+    var automaticPreview = false
+    var pageInfo: String {
+        guard let range, pages > 0 else { return "" }
+        return "\(range.lowerBound)–\(range.upperBound) / \(pages)"
+    }
     var format: String?
     var detectedType: String?
     var type: String {
@@ -32,7 +38,11 @@ struct Material: Identifiable, Sendable {
         }
     }
     var usable: Bool { ready && error == nil && (folder != nil || !text.isEmpty || (includeImage && jpeg != nil)) }
-    var payload: String { folder == nil ? "[\(name)]\n" + text : "[Read-only folder: \(name)]" }
+    var payload: String {
+        if folder != nil { return "[Read-only folder: \(name)]" }
+        let scope = pages > 0 && range?.count != pages ? " [Excerpt, pages \(pageInfo). Do not infer unseen pages.]" : ""
+        return "[\(name)]" + scope + "\n" + text
+    }
 }
 
 struct TaskIssue: LocalizedError {
@@ -98,10 +108,13 @@ actor MaterialReader {
             }
             guard doc.pageCount > 0 else { throw TaskIssue("Empty PDF.") }
             item.pages = doc.pageCount
-            let range = item.range ?? 1...doc.pageCount
-            guard range.lowerBound > 0, range.upperBound <= doc.pageCount, range.count <= 100 else {
-                throw TaskIssue("Choose up to 100 valid pages.")
+            let range = item.range ?? 1...min(Material.previewPages,doc.pageCount)
+            guard range.lowerBound > 0, range.upperBound <= doc.pageCount else {
+                throw TaskIssue(String(localized:"Choose a valid page range."))
             }
+            item.automaticPreview = item.range == nil && range.count < doc.pageCount
+            item.range = range
+            item.text = ""
             for number in range {
                 try Task.checkCancellation()
                 guard let page = doc.page(at: number - 1) else { throw TaskIssue("Cannot load page \(number).") }
@@ -156,8 +169,29 @@ final class Materials {
             return String(localized: "Wait for files, include images or remove unavailable items.")
         }
         if items.reduce(0, { $0 + $1.bytes }) > 50 * 1024 * 1024 { return "Total exceeds 50 MB." }
-        if items.reduce(0, { $0 + ($1.range?.count ?? $1.pages) }) > 100 { return "Select at most 100 PDF pages." }
         return notice
+    }
+
+    static func requestsFullPDF(_ input: String) -> Bool {
+        let query = input.lowercased()
+        let pattern = #"(?:全文|全篇|全部页|所有页|每一页|整[份本篇个](?:文档|报告|文件|书|pdf)|通读|逐页|\b(?:all pages|every page|(?:full|entire|whole) (?:text|file|document|book|report|pdf))\b)"#
+        let negative = #"(?:不用|不要|无需|不必|不需要|只读|只看|don't|do not|no need|only)"#
+        return query.range(of:pattern,options:.regularExpression) != nil &&
+            query.range(of:negative + #".{0,16}"# + pattern,options:.regularExpression) == nil
+    }
+
+    func expandPreviews() async throws {
+        let expected = revision
+        var expanded = items
+        for i in expanded.indices where expanded[i].automaticPreview {
+            var source = expanded[i]
+            source.range = 1...source.pages
+            expanded[i] = try await MaterialReader.shared.read(source)
+            try Task.checkCancellation()
+            guard revision == expected else { throw TaskIssue(String(localized:"Input or permissions changed. Run again.")) }
+        }
+        items = expanded
+        revision = UUID()
     }
 
     func add(_ incoming: [Material]) {

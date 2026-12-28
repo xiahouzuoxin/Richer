@@ -143,9 +143,6 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         }
         let view = InputView(
             viewModel: viewModel,
-            onClose: { [weak self] in
-                Task { @MainActor in self?.dismiss() }
-            },
             onPinChanged: onPinChanged,
             onOpenHistory: onOpenHistory
         )

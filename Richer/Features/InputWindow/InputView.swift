@@ -9,7 +9,6 @@ struct InputView: View {
     @Bindable var viewModel: InputViewModel
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openSettings) private var openSettings
-    var onClose: () -> Void
     var onPinChanged: (Bool) -> Void
     var onOpenHistory: () -> Void
 
@@ -648,7 +647,6 @@ struct InputView: View {
                 } else {
                     Button(action: viewModel.newTemporary) { Label("New temporary chat", systemImage: "eye.slash") }
                 }
-                Button(action: onOpenHistory) { Label("History", systemImage: "clock.arrow.circlepath") }
                 Button("Captions", action: viewModel.onCaptions)
                 Button("Save as skill…", action: saveSkill)
                 if !viewModel.inputText.isEmpty {
@@ -661,7 +659,6 @@ struct InputView: View {
                 }
                 Divider()
                 Button("Settings…") { SettingsNavigator.shared.show(nil,using:openSettings) }
-                Button("Close", action: onClose)
             } label: {
                 Image(systemName: "ellipsis.circle")
             }.menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden)

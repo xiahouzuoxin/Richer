@@ -601,7 +601,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             store.update(config)
             print("PASS: loopback Ollama NDJSON, HTTP 503 isolation, delayed cancellation, no resend on model switch")
         }
-        let view = InputView(viewModel: vm, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {})
+        let view = InputView(viewModel: vm, onPinChanged: { _ in }, onOpenHistory: {})
         let host = NSHostingView(rootView: view.modelContainer(container))
         host.frame = NSRect(x: 0, y: 0, width: 680, height: 460)
         host.layoutSubtreeIfNeeded()
@@ -763,7 +763,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(firstTurn.inputs?.count == 1 && firstTurn.pictures?.count == 1)
             precondition(firstTurn.textParts == ["可以配上这句简短的发布提示。", "日期放在末尾即可。"])
             visualVM.inputText = ""
-            try await snapshot("inline", InputView(viewModel: visualVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 690)
+            try await snapshot("inline", InputView(viewModel: visualVM, onPinChanged: { _ in }, onOpenHistory: {}), 660, 690)
             visualVM.inputText = "继续"
             let nextVisual = try visual.makePlan(visualVM)
             let wire = nextVisual.requests[0].wireMessages(.responses)
@@ -786,7 +786,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
                 precondition(!chatVM.session.running && chatVM.session.error == nil, "Test reply not ready")
             }
             chatVM.inputText = ""
-            try await snapshot("chat", InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
+            try await snapshot("chat", InputView(viewModel: chatVM, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
             let record = try container.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first { $0.id == chatVM.session.chat.id }!
             coordinator.modelContainer = container
             try await coordinator.resume(record)
@@ -827,8 +827,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(coordinator.inputController.viewModel?.inputText == "edited draft")
             precondition(coordinator.inputController.panel === sharedPanel && !draftVM.session.running)
             let fresh = InputViewModel(providerStore:fixture,library:SkillLibrary())
-            try await snapshot("newTask", InputView(viewModel:fresh,onClose:{},onPinChanged:{ _ in },onOpenHistory:{}),660,209)
-            try await snapshot("taskNav", InputView(viewModel: draftVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 170)
+            try await snapshot("newTask", InputView(viewModel:fresh,onPinChanged:{ _ in },onOpenHistory:{}),660,209)
+            try await snapshot("taskNav", InputView(viewModel: draftVM, onPinChanged: { _ in }, onOpenHistory: {}), 660, 170)
             let preserved = draftVM.session.chat.id
             let editorHost = sharedPanel.contentView!
             coordinator.openStandardWindow()
@@ -982,13 +982,13 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
                                        modeOrTargetLang: "free", providerLabel: preview.label, modelID: preview.defaultModel)
             chatVM.resetForFreshInput()
             chatVM.session.restore(example, turns: try example.conversation(), vm: chatVM)
-            try await snapshot("markdown", InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
+            try await snapshot("markdown", InputView(viewModel: chatVM, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
             let uiDefaults = UserDefaults(suiteName: suite + ".ui")!
             chatVM.inputText = "请再精简一版。"
             uiDefaults.set(13, forKey: ChatText.sizeKey)
             let livePanel = InputPanel(contentRect: NSRect(x: 0, y: 0, width: 660, height: 520))
             let liveHost = NSHostingView(rootView:
-                InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {})
+                InputView(viewModel: chatVM, onPinChanged: { _ in }, onOpenHistory: {})
                     .modelContainer(container).defaultAppStorage(uiDefaults))
             liveHost.sizingOptions = []
             livePanel.contentView = liveHost
@@ -1002,12 +1002,12 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(field.font?.pointSize == 22 && field.string == chatVM.inputText)
             precondition(field.selectedRange() == selection && livePanel.initialFirstResponder === field)
             livePanel.contentView = nil
-            try await snapshot("large", InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {})
+            try await snapshot("large", InputView(viewModel: chatVM, onPinChanged: { _ in }, onOpenHistory: {})
                 .defaultAppStorage(uiDefaults), 660, 520)
             print("PASS: live follow-up size 13 to 22 preserves editor, draft and selection")
             uiDefaults.set(13, forKey: ChatText.sizeKey)
             uiDefaults.set(false, forKey: "richer.markdown")
-            try await snapshot("source", InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {})
+            try await snapshot("source", InputView(viewModel: chatVM, onPinChanged: { _ in }, onOpenHistory: {})
                 .defaultAppStorage(uiDefaults), 660, 520)
             uiDefaults.removeObject(forKey: ChatText.sizeKey)
             precondition(chatVM.session.output == markdown)
@@ -1077,7 +1077,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             second.defaultModel = "demo-2"
             compareVM.chooseModel(second)
             compareVM.inputText = "请帮我检查这份会议邀请。"
-            let panel = InputView(viewModel: compareVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {})
+            let panel = InputView(viewModel: compareVM, onPinChanged: { _ in }, onOpenHistory: {})
             try await snapshot("skillsPicker", panel.skillPicker, 282, 320)
             let modelPicker = ConnectionMenu(store: fixture, selected: compareVM.session.provider(fixture),
                                              selection: compareVM, select: compareVM.chooseModel)
@@ -1093,7 +1093,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             compareVM.session.status = "准备调用"
             compareVM.session.running = true
             compareVM.session.grant = ToolGrant(id:UUID(),title: "Demo · search", detail: "{ \"query\": \"会议安排\" }", destination: "example.org → Ollama")
-            try await snapshot("permission", InputView(viewModel: compareVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
+            try await snapshot("permission", InputView(viewModel: compareVM, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
             try await snapshot("mcp", SettingsScene(initial: .mcp).defaultAppStorage(uiDefaults), 930, 640)
             try await snapshot("install", SkillInstaller(library: vm.library, installed: { _ in }), 560, 245)
             try await snapshot("connection", MCPServerEditor(server: demoServer, existing: [], save: { _ in }), 500, 275)
@@ -1655,7 +1655,7 @@ extension AgentTests {
         session.progressDetail = "Command started"
         session.status = "Waiting for data-copilot"
         precondition(session.activityTitle == "Waiting for data-copilot")
-        let host = NSHostingView(rootView:InputView(viewModel:vm,onClose:{},onPinChanged:{_ in},onOpenHistory:{})
+        let host = NSHostingView(rootView:InputView(viewModel:vm,onPinChanged:{_ in},onOpenHistory:{})
             .modelContainer(context.container))
         host.sizingOptions = []
         let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:740,height:680),styleMask:.borderless,backing:.buffered,defer:false)

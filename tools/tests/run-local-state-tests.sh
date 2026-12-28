@@ -6,7 +6,8 @@ lib="$products/Richer.app/Contents/MacOS"
 temp=$(mktemp -d "${TMPDIR:-/tmp}/richer-local-state.XXXXXX")
 trap 'rm -rf "$temp"' EXIT
 testBinary="$temp/RicherLocalTest-$(uuidgen)"
-swiftc -parse-as-library -I "$products" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
+yaml="${RICHER_PACKAGES:-$products/../../../SourcePackages}/checkouts/Yams/Sources/CYaml/include"
+swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
     tools/tests/LocalStateTests.swift -o "$testBinary"
 suite=$(uuidgen)
 "$testBinary" seed "$suite"

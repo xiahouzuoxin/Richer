@@ -15,6 +15,9 @@ struct Skill: Codable, Identifiable, Equatable {
     var primaryTarget: String?
     var secondaryTarget: String?
     var adjustments: [String: String]?
+    var summary: String?
+    var origin: String?
+    var compatibility: String?
 
     func adjustment(_ component: RefinePromptComponent) -> String {
         adjustments?[component.rawValue] ?? DefaultPrompts.refineInstruction(for: component)
@@ -158,6 +161,7 @@ struct SkillsView: View {
     let store: ProviderStore
     @State private var item = Skill(name: "")
     @State private var component = RefinePromptComponent.professional
+    @State private var installing = false
     @State private var deleting = false
     var trySkill: ((Skill) -> Void)?
     init(
@@ -187,6 +191,10 @@ struct SkillsView: View {
                             .tag(skill.id)
                     }.onMove(perform: library.move)
                 }.listStyle(.inset).scrollContentBackground(.hidden)
+                Button { installing = true } label: {
+                    Label("Install skill", systemImage: "square.and.arrow.down")
+                        .frame(maxWidth: .infinity)
+                }.padding(10)
                 Divider()
                 HStack {
                     Button {
@@ -217,6 +225,9 @@ struct SkillsView: View {
                     Section {
                         TextField("Name", text: $item.name)
                         Toggle("Enabled", isOn: $item.enabled)
+                        if let summary = item.summary { Text(verbatim: summary).foregroundStyle(.secondary) }
+                        if let origin = item.origin { Text(verbatim: origin).font(.caption).textSelection(.enabled) }
+                        if let hint = item.compatibility { Text(verbatim: hint).font(.caption) }
                     } header: {
                         Label(
                             item.name.isEmpty ? String(localized: "New skill") : item.displayName,
@@ -314,6 +325,8 @@ struct SkillsView: View {
                     Button("Save") { library.save(item) }.disabled(!valid).buttonStyle(.borderedProminent)
                 }.padding(.horizontal, 12).frame(height: 52)
             }
+        }.sheet(isPresented: $installing) {
+            SkillInstaller(library: library) { item = $0 }
         }.confirmationDialog("Delete skill and disable its linked cards?", isPresented: $deleting) {
             Button("Delete", role: .destructive) {
                 library.remove(item)

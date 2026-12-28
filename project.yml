@@ -7,6 +7,9 @@ options:
   groupSortPosition: top
 
 packages:
+  Yams:
+    url: https://github.com/jpsim/Yams.git
+    exactVersion: 6.1.0
   KeyboardShortcuts:
     url: https://github.com/sindresorhus/KeyboardShortcuts
     from: 2.0.0
@@ -43,6 +46,7 @@ targets:
       - Richer/Resources/Assets.xcassets
     dependencies:
       - package: KeyboardShortcuts
+      - package: Yams
     info:
       path: Richer/Resources/Info.plist
       properties:

@@ -25,6 +25,33 @@ import SwiftUI
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        let skillFile = folder.appendingPathComponent("SKILL.md")
+        let doc = """
+        ---
+        name: minutes-editor
+        description: >-
+          Summarize
+          meeting notes.
+        metadata:
+          author: demo
+        allowed-tools: Shell
+        ---
+        # Minutes
+        Extract decisions.
+        """
+        try doc.replacingOccurrences(of: "\n", with: "\r\n").write(to: skillFile, atomically: true, encoding: .utf8)
+        let imported = try await SkillImport.load(skillFile)
+        precondition(imported.summary == "Summarize meeting notes." && !imported.direct && !imported.builtin)
+        precondition(imported.instruction == "# Minutes\nExtract decisions.")
+        let root = "https://github.com/demo/skills/"
+        let raw = try SkillImport.resolve(root + "tree/main/notes")
+        let blob = try SkillImport.resolve(root + "blob/main/notes/SKILL.md?plain=1")
+        precondition(raw == blob && raw.absoluteString == "https://raw.githubusercontent.com/demo/skills/main/notes/SKILL.md")
+        precondition((try? SkillImport.resolve("file:///etc/hosts")) == nil)
+        for bad in ["no header", doc.replacingOccurrences(of: "minutes-editor", with: "bad--name"), String(repeating: "x", count: 96001)] {
+            precondition((try? SkillImport.parse(Data(bad.utf8), origin: "demo")) == nil)
+        }
+        print("PASS: GitHub tree and blob resolution, local YAML, CRLF, untrusted tool declarations and invalid input")
         var lease = try InstanceLease(directory: folder)
         let contender = try InstanceLease(directory: folder)
         precondition(lease != nil && contender == nil)
@@ -359,6 +386,38 @@ import SwiftUI
         precondition(chunks.count == 4 && joined == long.text)
         print("PASS: lossless multilingual summary batching with final reduction")
         if let port = ProcessInfo.processInfo.environment["RICHER_TEST_PORT"].flatMap(UInt16.init) {
+            let fixtureEnv = ProcessInfo.processInfo.environment
+            var servers = [MCPServer(name: "HTTP", endpoint: "http://127.0.0.1:\(port)/mcp")]
+            if let python = fixtureEnv["MCP_PYTHON"], let script = fixtureEnv["MCP_FIXTURE"] {
+                servers.append(MCPServer(name: "stdio", endpoint: python, local: true, arguments: script + "\n--stdio"))
+            }
+            for server in servers {
+                let mcp = MCPClient(server)
+                let tools = try await mcp.connect()
+                precondition(tools.map(\.name) == ["echo"])
+                let answer = try await mcp.call("echo", arguments: #"{"value":"会议记录"}"#)
+                precondition(answer == "会议记录")
+                do {
+                    _ = try await mcp.call("echo", arguments: #"{"value":"reject"}"#)
+                    fatalError("Expected tool error")
+                } catch let issue as TaskIssue { precondition(issue.message == "reject") }
+                print("PASS: MCP \(server.name) initialization, pagination, call, Unicode and tool error")
+            }
+            precondition((try? MCPClient.arguments("[]")) == nil)
+            precondition((try? MCPServer(name: "bad", endpoint: "http://example.org/mcp").validate()) == nil)
+            let extSuite = suite + ".extensions"
+            let extDefaults = UserDefaults(suiteName: extSuite)!
+            defer { extDefaults.removePersistentDomain(forName: extSuite) }
+            SkillLibrary(defaults: extDefaults).save(imported)
+            precondition(SkillLibrary(defaults: extDefaults).list.last == imported)
+            let demo = TaskSession()
+            demo.skill = imported
+            demo.materials.add([Material(name: "MCP · echo", source: .selection("会议记录"))])
+            try await Task.sleep(for: .milliseconds(100))
+            let demoPlan = try demo.makePlan(vm)
+            precondition(demoPlan.requests.first!.messages.first!.content.contains(imported.instruction))
+            precondition(demoPlan.requests.first!.messages.contains { $0.content.contains("会议记录") })
+            print("PASS: reloaded skill and MCP text attachment in model context without sending")
             var fixture = local
             fixture.baseURL = "http://127.0.0.1:\(port)"
             fixture.defaultModel = "success"
@@ -680,6 +739,16 @@ import SwiftUI
             try await snapshot("privacy", PrivacySettingsView())
             try await snapshot("general", GeneralSettingsView())
             try await snapshot("settings", SettingsScene(), 930, 640)
+            let demoServer = MCPServer(name: "Demo", endpoint: "https://example.org/mcp")
+            uiDefaults.set(try JSONEncoder().encode([demoServer]), forKey: MCPServer.key)
+            if let port = ProcessInfo.processInfo.environment["RICHER_TEST_PORT"] {
+                let connection = MCPClient(MCPServer(name: "Demo", endpoint: "http://127.0.0.1:\(port)/mcp"))
+                _ = try await connection.connect()
+                try await snapshot("tools", MCPTools(vm: vm, connection: connection), 540, 530)
+            }
+            try await snapshot("mcp", SettingsScene(initial: .mcp).defaultAppStorage(uiDefaults), 930, 640)
+            try await snapshot("install", SkillInstaller(library: vm.library, installed: { _ in }), 560, 245)
+            try await snapshot("connection", MCPServerEditor(server: demoServer, existing: [], save: { _ in }), 500, 275)
             try await snapshot("orderSkills", SettingsScene(initial: .skills), 950, 640)
             try await snapshot("orderProviders", SettingsScene(initial: .providers), 950, 640)
             try await snapshot(

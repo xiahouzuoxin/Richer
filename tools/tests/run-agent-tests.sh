@@ -5,7 +5,8 @@ products="${1:-build/Build/Products/Debug}"
 lib="$products/Richer.app/Contents/MacOS"
 temp=$(mktemp -d "${TMPDIR:-/tmp}/richer-agent-tests.XXXXXX")
 trap 'rm -rf "$temp"' EXIT HUP INT TERM
-swiftc -parse-as-library -I "$products" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
+yaml="${RICHER_PACKAGES:-$products/../../../SourcePackages}/checkouts/Yams/Sources/CYaml/include"
+swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
   tools/tests/AgentTests.swift -o "$temp/agent-tests"
 if [ -n "${RICHER_SNAPSHOT:-}" ]; then
   mkdir -p "$temp/Test.app/Contents/MacOS"

@@ -16,6 +16,7 @@ struct InputView: View {
     @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     @AppStorage("richer.markdown") private var markdown = true
     @State private var initialSkill: Skill?
+    @State private var showMCP = false
     @State private var showSkills = false
     @State private var dropping = false
     @State private var importFiles = false
@@ -110,6 +111,7 @@ struct InputView: View {
                 session.error = error.localizedDescription
             }
         }
+        .sheet(isPresented: $showMCP) { MCPTools(vm: viewModel) }
         .sheet(isPresented: $showSkills) {
             VStack {
                 SkillsView(library: viewModel.library, store: viewModel.providerStore, initial: initialSkill) {
@@ -381,6 +383,7 @@ struct InputView: View {
             }
             Menu {
                 Button(action: onOpenHistory) { Label("History", systemImage: "clock.arrow.circlepath") }
+                Button("MCP Tools") { showMCP = true }.disabled(session.running || parallel || session.skill.id == "dictionary")
                 Button("Captions", action: viewModel.onCaptions)
                 Button("Save as skill…", action: saveSkill)
                 if !viewModel.inputText.isEmpty {

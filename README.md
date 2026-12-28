@@ -14,7 +14,7 @@ The input window opens directly with model, skill, microphone and attachment con
 - Choose a connection directly in the panel. Sign in through ChatGPT’s browser authorization, enter an API token, or use Ollama. **Test connection** queries the model list without sending your draft. Availability depends on the account and endpoint. **Use as default** changes the persistent choice.
 - Type a question and press Return, or use **/** to filter skills. Shift-Return inserts a newline. Escape closes the skill list, stops a running task or hides the panel. Use **New task** to clear conversation context. Choose **… → Close** to discard the current task.
 - Each invocation opens a new task. Click **… → History** and choose a session to continue without sending a request. Each saved session contains the completed turns. Earlier versions’ records open as individual sessions. **Keep history** defaults to **Forever**. Shorter periods run from the last answer. Expiry is checked on launch, hourly and when opening History. The toolbar provides New, Previous, Next and Pin. Previous and Next navigate entire sessions without sending requests. Pending drafts remain in memory until the window is closed. Reorder providers and skills by dragging or using the arrows under their lists.
-- **Appearance** controls the app theme, background transparency and answer text size. Captions follow the app by default. Turn off **Follow global appearance** to choose a caption tint, text color, size and transparency. Reduce Transparency in macOS takes precedence.
+- **Appearance** controls the app theme, background transparency and input and output text size. Captions follow the app by default. Turn off **Follow global appearance** to choose a caption tint, text color, size and transparency. Reduce Transparency in macOS takes precedence.
 - Use **⌘V** for text, files and screenshots. The camera button captures an area into the current task. New image attachments include the image and OCR text by default. Change this in **General** or in the image preview. Clipboard prefill is off by default. If enabled it only runs on an empty Ask Richer invocation and skips marked concealed or transient data.
 - **Automatic** recognizes plain text, Markdown, simple tables, JSON, code and supported inline raster images. Switch to **Source** to see the original text. Copy preserves source text. Images appear inside their original turn. Click to enlarge or use the context menu to copy or save the picture. Image results depend on provider support. HTTPS image links show the origin and load only on click. Local SVG drawings can appear in the answer and history. Unsupported SVG falls back to source. Vision connections receive the most recent visual answer alongside current attachments, up to eight images total.
 - Stock Summarize and Compare documents templates are retired. Customized copies remain editable.
@@ -23,6 +23,19 @@ The input window opens directly with model, skill, microphone and attachment con
 - Run or Return sends the current attachments directly to the selected connection, including cloud providers. Long batched summaries and sharing existing conversation history with a different connection still ask for confirmation. Attachment sessions skip SwiftData history. Plain-text sessions stay in local history. Dictation and captions default to on-device recognition. Optional network fallback for unsupported languages requires an explicit opt-in under General.
 
 Limits per task are 8 items, 20 MiB per file, 50 MiB combined and 100 PDF pages. Ordinary text requests have a 120,000-byte guard. Summaries can split up to 600,000 source bytes. Actual provider limits vary. The model generates citations. Use the source previews to verify them. This preview does not run shell commands, send messages or write back to source apps.
+
+## Skill installation and MCP
+
+Use **Settings → Skills → Install skill**. Paste a direct public HTTPS link to SKILL.md, a GitHub file or directory URL, or choose a local file or directory. Preview the instructions before installing. Existing names get a numbered copy. The original skill and its shortcut stay intact.
+
+Richer reads the [Agent Skills](https://agentskills.io/specification) YAML name, description, compatibility and Markdown instructions. UTF-8 files up to 96 KB are supported. Installation snapshots the instructions only. Companion files, scripts, tool grants and automatic updates are excluded. Choose the installed skill from the task panel or assign a shortcut.
+
+Use **Settings → MCP → Add MCP server** to register a trusted [MCP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) tools server.
+
+- Streamable HTTP supports HTTPS or loopback HTTP with JSON and SSE responses. Use the dedicated Keychain-backed bearer token field. URLs with query strings and redirects are rejected.
+- For stdio, enter the absolute executable path and one argument per line, without shell quoting. Connecting starts the program with your local account. Arguments are stored as plain text. Keep secrets out of them.
+- In the input window choose **… → MCP Tools → Connect**. Pick a tool, enter JSON or ask the selected model to draft it from the current input and tool schema. Check the arguments before **Run tool**. A tool can change external state immediately. **Attach result** adds text or JSON to your task. Send the task separately to share it with the current provider.
+- Discovery and calls are user initiated. This client supports tools, without OAuth login, automatic orchestration, resources or prompts. Existing context and attachment limits apply.
 
 ## Features
 
@@ -153,7 +166,7 @@ The loopback test covers streamed responses, a failed peer and cancellation. Set
 RICHER_SNAPSHOT="$TMPDIR/Richer.png" python3 tools/tests/run-loopback-tests.py "$PWD/build/Build/Products/Debug"
 ~~~
 
-The benchmark presents a real floating panel repeatedly and takes keyboard focus. Run it when you can leave the keyboard alone. Build Release first for the KeyboardShortcuts module and object. The script compiles optimized app sources with a benchmark entry point, without the production menu bar or global shortcuts.
+The benchmark presents a real floating panel repeatedly and takes keyboard focus. Run it when you can leave the keyboard alone. Build Release first for KeyboardShortcuts and Yams. The script compiles optimized app sources with a benchmark entry point, without the production menu bar or global shortcuts.
 
 ~~~sh
 xcodebuild -project Richer.xcodeproj -scheme Richer -configuration Release -derivedDataPath build ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build

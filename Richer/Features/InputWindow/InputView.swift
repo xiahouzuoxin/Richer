@@ -47,11 +47,6 @@ struct InputView: View {
 
     private var hasFiles: Bool { !session.materials.items.isEmpty }
     private var hasResult: Bool { session.running || !session.output.isEmpty || !session.status.isEmpty }
-    private var suggestions: [Skill] {
-        guard !parallel, !nativeAgent, !session.routing.automatic, hasFiles, !showPalette, !hasResult, session.skill.id == "free", session.error == nil else { return [] }
-        let ids = ["translate", "refine", "reply"]
-        return ids.compactMap { id in viewModel.library.list.first { $0.id == id && $0.enabled } }
-    }
     private var editorHeight: CGFloat {
         return viewModel.inputText.prefix(43).count > 42 || viewModel.inputText.contains("\n") ? 92 : 46
     }
@@ -66,7 +61,6 @@ struct InputView: View {
         if session.materials.notice != nil { height += 38 }
         if session.materials.items.contains(where: { $0.error != nil || ($0.ready && !$0.usable) }) { height += 28 }
         if session.error != nil { height += 42 }
-        if !suggestions.isEmpty { height += CGFloat(54 + suggestions.count * 38) }
         return height
     }
 
@@ -457,10 +451,10 @@ struct InputView: View {
     }
 
     private var skillList: some View {
-        let rows = showPalette ? Array(choices.prefix(9)) : suggestions
+        let rows = choices.prefix(9)
         return VStack(alignment: .leading, spacing: 6) {
             Divider().padding(.horizontal, -21)
-            Text(showPalette ? "Skills" : "Suggested skills").font(.subheadline.weight(.medium))
+            Text("Skills").font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary).padding(.top, 5)
             ScrollViewReader { proxy in
                 ScrollView {
@@ -477,7 +471,7 @@ struct InputView: View {
                                     Text("⌘\(index + 1)").foregroundStyle(.secondary)
                                 }.padding(.horizontal, 10).frame(height: 38).contentShape(Rectangle())
                             }.buttonStyle(.plain).background(
-                                index == (showPalette ? highlighted : 0) ? Color.accentColor.opacity(0.11) : .clear,
+                                index == highlighted ? Color.accentColor.opacity(0.11) : .clear,
                                 in: .rect(cornerRadius: 8)
                             ).keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command).id(index)
                         }
@@ -773,11 +767,11 @@ struct InputView: View {
 
     @ViewBuilder private var completions: some View {
             if completing { codexList }
-            else if showPalette || !suggestions.isEmpty { skillList }
+            else if showPalette { skillList }
     }
 
     private var inputBlock: some View {
-        let expandable = !viewModel.standard && viewModel.lanes.isEmpty && !hasResult && !showPalette && !completing && session.retry == nil && suggestions.isEmpty
+        let expandable = !viewModel.standard && viewModel.lanes.isEmpty && !hasResult && !showPalette && !completing && session.retry == nil
         return ZStack(alignment: .topLeading) {
             RicherTextEditor(
                 text: $viewModel.inputText,

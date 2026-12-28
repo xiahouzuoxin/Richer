@@ -330,7 +330,6 @@
     "Translate extracted text" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "翻译提取出的文本"}}}},
     "Extract conclusions and next steps" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "提取结论和待办"}}}},
     "Compare differences with sources" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "按主题列出差异与依据"}}}},
-    "Suggested skills" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "推荐技能"}}}},
     "Ask Richer or type / for skills" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "询问 Richer 或输入 / 选择技能"}}}},
     "Edit the built-in prompts in Writing." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在“写作”中编辑内置提示词。"}}}},
     "The final request combines all partial summaries." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "最后一次请求将合并各部分摘要。"}}}},

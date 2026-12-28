@@ -728,8 +728,16 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(!session.running && session.pending == nil)
             print("PASS: native editor file import twice, stable order, no duplicate or automatic run")
             try await capture("")
-            precondition(content.bounds.height > 300)
+            precondition(content.bounds.height == 214 && session.skill.id == "free")
             try await capture("dark.", dark: true)
+            let draftWithFiles = vm.inputText
+            vm.inputText = "/"
+            try await Task.sleep(for: .milliseconds(160))
+            precondition(content.bounds.height > 300 && window.initialFirstResponder === editor)
+            vm.inputText = draftWithFiles
+            try await Task.sleep(for: .milliseconds(160))
+            precondition(content.bounds.height == 214 && files.items.count == 2)
+            print("PASS: attachments stay compact and slash opens the manual skill palette")
             let card = ImageRenderer(content: HStack(spacing: 14) {
                 Image(systemName: "calendar").font(.system(size: 36)).foregroundStyle(.white)
                 VStack(alignment: .leading) {

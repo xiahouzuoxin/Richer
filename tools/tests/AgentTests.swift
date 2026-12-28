@@ -240,6 +240,26 @@ import SwiftUI
                 stale.keychainKeyId = UUID().uuidString
                 store.cacheModels(["stale"], for: stale)
                 precondition(store.providers.first { $0.id == old.id } == cached)
+                var reconnect = ProviderDraft(from: cached)
+                reconnect.pendingRegistration = ChatGPTCredentials(clientID: "fixture", subject: "fake",
+                    email: "local@example.invalid", accessToken: "secret-fixture-only", expiresAt: .distantFuture, scopes: [])
+                reconnect.defaultModel = "new-A"
+                reconnect.availableModels = ["new-A", "new-B"]
+                precondition((try? reconnect.persist(in: store) { _, _ in false }) == nil)
+                precondition(ProviderStore(defaults: defaults).providers.first { $0.id == old.id } == cached)
+                var written = ""
+                let changed = try reconnect.persist(in: store) { _, account in written = account; return true }
+                precondition(changed.id == cached.id && changed.keychainKeyId != cached.keychainKeyId)
+                precondition(written == "chatgpt." + changed.keychainKeyId! && changed.modelChoices == ["new-A", "new-B"])
+                precondition((try? reconnect.persist(in: store) { _, _ in fatalError("stale reconnect") }) == nil)
+                var switcher = ProviderDraft(from: changed)
+                switcher.defaultModel = "new-B"
+                let switched = try switcher.persist(in: store) { _, _ in fatalError("unexpected key write") }
+                precondition(switched.keychainKeyId == changed.keychainKeyId && switched.defaultModel == "new-B")
+                precondition(ProviderStore(defaults: defaults).providers.first { $0.id == old.id } == switched)
+                let stored = defaults.data(forKey: "richer.providers.v1")!
+                precondition(!String(decoding: stored, as: UTF8.self).contains("secret-fixture-only"))
+                print("PASS: fresh registration, failed save rollback, stale rejection, two-model switch, no token in preferences")
                 print("PASS: refreshed subscription model list persists without changing the current model or accepting stale account data")
             }
             if kind.requiresAPIKey {

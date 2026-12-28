@@ -1,6 +1,8 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Sign in through your browser. Save to use the new login without opening the old Keychain entry." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在浏览器中重新登录，保存后启用新凭据，无需读取旧钥匙串条目。"}}}},
+    "Reconnect ChatGPT…" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "重新连接 ChatGPT…"}}}},
     "%lld models" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 个模型"}}}},
     "Updated. Choose a model from Available models." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已刷新，请在可用模型中选择。"}}}},
     "Enter model ID…" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "输入模型 ID…"}}}},

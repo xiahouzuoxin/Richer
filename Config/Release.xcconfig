@@ -1,0 +1,2 @@
+// Machine-local signing is optional. Never commit an Apple ID or certificate fingerprint.
+#include? "LocalSigning.xcconfig"

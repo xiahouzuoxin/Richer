@@ -47,11 +47,9 @@ final class ChatGPTAuth {
         }
     }
 
-    func signIn(account: String) async throws -> String {
-        guard changingSessions.insert(account).inserted else { throw ChatGPTAuthError.message("ChatGPT account update is already in progress.") }
-        defer { changingSessions.remove(account) }
-        if let pending = refreshes[account] { _ = try? await pending.value }
-        let previous = credentials(account)
+    // A fresh registration never opens the old Keychain entry. The editor holds
+    // this result only until Save, so cancellation leaves the old provider intact.
+    func register() async throws -> ChatGPTCredentials {
         let state = try Self.random()
         let nonce = try Self.random()
         let verifier = try Self.random()
@@ -61,25 +59,22 @@ final class ChatGPTAuth {
         let hostKey = "richer.chatgpt.hostID"
         let host = UserDefaults.standard.string(forKey: hostKey) ?? "urn:uuid:" + UUID().uuidString
         UserDefaults.standard.set(host, forKey: hostKey)
-        var params = [
-            "client_id": previous?.clientID ?? "dynamic_agent_client",
+        let params = [
+            "client_id": "dynamic_agent_client", "agent_name_hint": "Richer",
             "ext_agent_host_id": host, "response_type": "code",
             "redirect_uri": redirect, "scope": "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
             "resource": resource, "state": state, "nonce": nonce,
             "code_challenge_method": "S256",
             "code_challenge": Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
         ]
-        if previous == nil { params["agent_name_hint"] = "Richer" }
-        if let hint = previous?.idToken { params["id_token_hint"] = hint }
         var url = URLComponents(string: "https://auth.openai.com/api/accounts/authorize")!
         url.queryItems = params.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard NSWorkspace.shared.open(url.url!) else { throw ChatGPTAuthError.message("Could not open the sign-in browser.") }
         let result = try await callback.result()
         if let error = result["error"] { throw ChatGPTAuthError.message("ChatGPT authorization: " + error) }
         guard let code = result["code"],
-              let clientID = result["client_id"] ?? previous?.clientID,
-              clientID != "dynamic_agent_client", !clientID.isEmpty,
-              previous == nil || clientID == previous?.clientID else {
+              let clientID = result["client_id"],
+              clientID != "dynamic_agent_client", !clientID.isEmpty else {
             throw ChatGPTAuthError.message("ChatGPT returned an invalid client registration.")
         }
         let token = try await Self.token([
@@ -88,15 +83,11 @@ final class ChatGPTAuth {
         ])
         guard let idToken = token["id_token"] as? String else { throw ChatGPTAuthError.message("ChatGPT did not return an identity token.") }
         let identity = try await ChatGPTIdentity.validate(idToken, clientID: clientID, nonce: nonce)
-        if let previous, previous.subject != identity.subject {
-            throw ChatGPTAuthError.message("This registration belongs to a different ChatGPT account. Add a new provider to switch accounts.")
-        }
         var credentials = ChatGPTCredentials(clientID: clientID, subject: identity.subject,
             email: identity.email, expiresAt: .distantPast, scopes: [])
         try apply(token, to: &credentials)
         try Task.checkCancellation()
-        try save(credentials, account: account)
-        return credentials.email
+        return credentials
     }
 
     func accessToken(account: String) async throws -> String {
@@ -144,8 +135,13 @@ final class ChatGPTAuth {
     }
 
     func models(account: String) async throws -> [ChatGPTModel] {
+        try await models(token: accessToken(account: account))
+    }
+
+    func models(token: String) async throws -> [ChatGPTModel] {
         var request = URLRequest(url: URL(string: resource + "/models")!)
-        request.setValue("Bearer " + (try await accessToken(account: account)), forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 20
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         let json = try await Self.json(request)
         return Self.parseModels(json)
     }

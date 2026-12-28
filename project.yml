@@ -32,6 +32,8 @@ settings:
 targets:
   Richer:
     type: application
+    configFiles:
+      Release: Config/Release.xcconfig
     platform: macOS
     sources:
       - path: Richer

@@ -104,6 +104,8 @@ struct ProviderDraft {
     var apiKey: String?
     var keychainKeyId: String?
     var availableModels: [String]?
+    // Never included in ProviderConfig or preferences.
+    var pendingRegistration: ChatGPTCredentials?
     private var savedURL: String?
     var canReuseKey: Bool { savedURL == baseURL && keychainKeyId != nil }
     var replacement: String { (apiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -172,6 +174,20 @@ struct ProviderDraft {
         if kind.requiresAPIKey && replacement.isEmpty && !canReuseKey {
             throw TaskIssue(String(localized: "Enter a token for this endpoint."))
         }
+        if kind == .chatgpt, let registration = pendingRegistration {
+            if savedURL != nil {
+                guard let current = store.providers.first(where: { $0.id == id }),
+                    current.kind == .chatgpt, current.keychainKeyId == keychainKeyId else {
+                    throw TaskIssue("Connection changed. Reopen this provider before signing in.")
+                }
+            }
+            let account = UUID().uuidString
+            let data = try JSONEncoder().encode(registration)
+            guard let value = String(data: data, encoding: .utf8), write(value, "chatgpt." + account) else {
+                throw TaskIssue(String(localized: "Cannot save to Keychain."))
+            }
+            config.keychainKeyId = account
+        }
         if (kind.requiresAPIKey || kind == .eudic) && !replacement.isEmpty {
             let account = keychainKeyId ?? UUID().uuidString
             guard write(replacement, account) else {
@@ -181,7 +197,7 @@ struct ProviderDraft {
         }
         if let old = store.providers.first(where: { $0.id == id }) {
             if old.baseURL == baseURL, kind.isLLMKind, old.defaultModel != config.defaultModel,
-                replacement.isEmpty, !old.defaultModel.isEmpty,
+                replacement.isEmpty, pendingRegistration == nil, !old.defaultModel.isEmpty,
                 !(config.availableModels ?? []).contains(old.defaultModel)
             {
                 config.availableModels = (config.availableModels ?? []) + [old.defaultModel]
@@ -313,6 +329,7 @@ struct ProviderForm: View {
                     )
             }.padding(.horizontal, 12).frame(height: 52)
         }
+        .onDisappear { chatGPTTask?.cancel() }
     }
 
     // Only explicit edits from controls may change credentials or invalidate the model list.
@@ -415,12 +432,20 @@ struct ProviderForm: View {
             .font(.caption).foregroundStyle(.secondary)
             if !chatGPTEmail.isEmpty { Label(chatGPTEmail, systemImage: "person.crop.circle") }
             VStack(alignment: .leading, spacing: 8) {
-                Button("Continue with ChatGPT") { runChatGPTAction(signIn: true) }
-                    .disabled(chatGPTBusy)
+                Button {
+                    runChatGPTAction(signIn: true)
+                } label: {
+                    if isEditing { Text("Reconnect ChatGPT…") }
+                    else { Text("Continue with ChatGPT") }
+                }.disabled(chatGPTBusy)
+                if isEditing {
+                    Text("Sign in through your browser. Save to use the new login without opening the old Keychain entry.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if chatGPTBusy {
                     ProgressView().controlSize(.small)
                     Button("Cancel") { chatGPTTask?.cancel() }
-                } else if isEditing || chatGPTConnected {
+                } else if isEditing && draft.pendingRegistration == nil {
                     Button("Sign out") { signOutChatGPT() }
                 }
             }
@@ -428,12 +453,10 @@ struct ProviderForm: View {
                 "Manage ChatGPT usage and access",
                 destination: URL(string: "https://chatgpt.com/#settings")!)
         }
-        .onDisappear { chatGPTTask?.cancel() }
     }
 
     private func runChatGPTAction(signIn: Bool) {
-        let account = draft.keychainKeyId ?? UUID().uuidString
-        draft.keychainKeyId = account
+        let account = draft.keychainKeyId
         let providerID = draft.id
         let operationID = UUID()
         chatGPTOperationID = operationID
@@ -442,23 +465,32 @@ struct ProviderForm: View {
         chatGPTTask = Task { @MainActor in
             defer { if chatGPTOperationID == operationID { chatGPTBusy = false } }
             do {
-                if signIn { chatGPTEmail = try await ChatGPTAuth.shared.signIn(account: account) }
+                let registration: ChatGPTCredentials?
+                if signIn { registration = try await ChatGPTAuth.shared.register() }
+                else { registration = draft.pendingRegistration }
                 try Task.checkCancellation()
-                guard draft.id == providerID, draft.kind == .chatgpt else { return }
-                chatGPTConnected = true
-                if signIn { draft.availableModels = nil }
-                let models = try await ChatGPTAuth.shared.models(account: account)
+                guard draft.id == providerID, draft.kind == .chatgpt, chatGPTOperationID == operationID else { return }
+                let models: [ChatGPTModel]
+                if let registration, let token = registration.accessToken {
+                    draft.pendingRegistration = registration
+                    chatGPTEmail = registration.email
+                    chatGPTConnected = true
+                    if signIn { draft.availableModels = nil }
+                    models = try await ChatGPTAuth.shared.models(token: token)
+                } else if !signIn, let account {
+                    models = try await ChatGPTAuth.shared.models(account: account)
+                } else { throw TaskIssue("Reconnect ChatGPT to load models.") }
                 try Task.checkCancellation()
-                guard draft.id == providerID, draft.kind == .chatgpt else { return }
+                guard draft.id == providerID, draft.kind == .chatgpt, chatGPTOperationID == operationID else { return }
                 guard !models.isEmpty else {
                     throw TaskIssue("No models returned. Enter a model ID manually.")
                 }
                 draft.availableModels = models.map(\.id)
-                if isEditing { store?.cacheModels(models.map(\.id), for: draft.toConfig()) }
-                if draft.defaultModel.isEmpty {
+                if isEditing && registration == nil { store?.cacheModels(models.map(\.id), for: draft.toConfig()) }
+                if draft.defaultModel.isEmpty || (signIn && !models.contains(where: { $0.id == draft.defaultModel })) {
                     draft.defaultModel = models.first?.id ?? ""
                 }
-                chatGPTStatus = String(localized: "Connected. Select a model and save.")
+                chatGPTStatus = registration == nil ? "" : String(localized: "Connected. Select a model and save.")
             } catch is CancellationError {
                 if chatGPTOperationID == operationID {
                     chatGPTStatus = String(localized: "Sign-in cancelled.")

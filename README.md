@@ -57,6 +57,12 @@ Dictionary lookup opens a compact popup. Writing shortcuts open the same task pa
 
 All rebindable in *Settings → Hotkeys*.
 
+### Reconnect after a signing change
+
+Choose **Providers → ChatGPT → Reconnect ChatGPT**. Complete browser authorization, check the account and model, then **Save**. This creates a fresh Keychain item and retains the provider ID used by skills and cards. The old entry is untouched. Cancel before saving to keep the previous connection. Use **Refresh models** to update the list without running a task.
+
+For local Release builds, put `CODE_SIGN_STYLE = Manual`, `DEVELOPMENT_TEAM = <team ID>` and `CODE_SIGN_IDENTITY = <Apple Development SHA-1 fingerprint>` on separate lines in the ignored `Config/LocalSigning.xcconfig`. Generate the Xcode project again and build Release without overriding signing on the command line. Keep the same bundle ID and app location. Use a separate distribution configuration for public releases.
+
 ### Use your ChatGPT subscription (no API key)
 
 In the panel’s model menu, choose **Sign in with ChatGPT…**. Click **Continue with ChatGPT**, approve plan usage in your browser, select an available model, then **Save**. Cards can also select this provider directly.

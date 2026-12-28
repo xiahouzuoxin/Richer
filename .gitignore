@@ -17,3 +17,6 @@ Package.resolved
 
 ## Misc
 *.log
+
+# Machine-specific signing identity
+/Config/LocalSigning.xcconfig

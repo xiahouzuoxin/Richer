@@ -28,6 +28,7 @@ struct InputView: View {
     @State private var pendingDrops = 0
     @State private var highlighted = 0
     @State private var showPalette = false
+    @State private var nextSkill: Skill?
     @State private var writingOptions = false
     @State private var pausedCaption = false
     private var session: TaskSession { viewModel.session }
@@ -194,10 +195,14 @@ struct InputView: View {
         }
         .onChange(of: viewModel.comparisonStore.items) { _, _ in viewModel.rebuildViewModels() }
         .onChange(of: session.running) { wasRunning, running in
-            if wasRunning && !running && session.error == nil && !session.output.isEmpty && session.status != "Stopped"
+            guard wasRunning && !running else { return }
+            defer { nextSkill = nil }
+            if session.error == nil && !session.output.isEmpty && session.status != "Stopped"
             {
                 if viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines) == session.lastInput { viewModel.inputText = "" }
-                if session.skill.id != "dictionary" {
+                if let nextSkill {
+                    applySkill(nextSkill)
+                } else if session.skill.id != "dictionary" {
                     if !session.skill.writing && session.skill.id != "free" {
                         session.override = session.lastProvider
                         session.skill = .free
@@ -234,8 +239,16 @@ struct InputView: View {
 
     private func pick(_ skill: Skill) {
         if viewModel.inputText.hasPrefix("/") { viewModel.inputText = "" }
-        session.retry = nil
         showPalette = false
+        if session.running {
+            nextSkill = skill
+            return
+        }
+        applySkill(skill)
+    }
+
+    private func applySkill(_ skill: Skill) {
+        session.retry = nil
         if parallel { viewModel.cancelAll() }
         viewModel.select(skill)
         session.codexOptions.skill = nil
@@ -244,6 +257,7 @@ struct InputView: View {
     }
 
     private var placeholder:String {
+        if session.usesLatestAnswer && !session.running { return String(localized: "Use the latest answer") }
         if engine == .codex { return String(localized:"Ask Codex · / commands · @ files · $ skills") }
         if let engine { return engine.title + String(localized:" · / commands · @ files") }
         return session.chat.turns.isEmpty ? String(localized:"Ask Richer or type / for skills") : String(localized:"Ask a follow-up")
@@ -449,7 +463,7 @@ struct InputView: View {
     private var skillMenu: some View {
         Menu {
             Button { pick(.free) } label: { Label(Skill.free.displayName, systemImage: Skill.free.symbol) }
-            if engine == .codex {
+            if engine == .codex && !session.running {
                 Button { showCodex = true } label: { Label("Codex skills…", systemImage:"terminal") }
             }
             Button { pick(.automatic) } label: { Label(Skill.automatic.displayName, systemImage: Skill.automatic.symbol) }
@@ -467,10 +481,10 @@ struct InputView: View {
                 SettingsNavigator.shared.show(.init(pane:.skills,skill:initial),using:openSettings)
             }
         } label: {
-            AccentMenuLabel(title: session.routing.automatic ? Skill.automatic.displayName : session.codexOptions.skill?.name ?? session.skill.displayName, limit: 138)
+            AccentMenuLabel(title: nextSkill.map { "→ " + $0.displayName } ?? (session.routing.automatic ? Skill.automatic.displayName : session.codexOptions.skill?.name ?? session.skill.displayName), limit: 138)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).padding(.horizontal, 10).frame(height: 30)
-        .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 8)).disabled(session.running)
+        .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 8))
     }
 
     @ViewBuilder private var connection: some View {

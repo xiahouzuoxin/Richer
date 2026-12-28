@@ -1596,6 +1596,33 @@ extension AgentTests {
             precondition(session.error == nil && session.output == "Finished" && session.steps.isEmpty, mode)
             precondition(fixture.requests.count == (mode == "automatic" || mode == "custom" ? 2 : 1),mode)
             precondition(fixture.requests.last?.messages.last?.content == sample)
+            if mode == "refine" {
+                vm.inputText = ""
+                let translate = Skill.defaults.first { $0.id == "translate" }!
+                vm.select(translate)
+                precondition(session.usesLatestAnswer && fixture.requests.count == 1)
+                let chained = try session.makePlan(vm)
+                let messages = chained.requests[0].messages
+                precondition(chained.original == "Finished" && messages.count == 4)
+                precondition(messages[1].content.contains(sample) && messages[2].content == "Finished")
+                precondition(messages[0].content.contains("most recent assistant answer"))
+                precondition(messages.last?.content == String(localized: "Use the latest answer"))
+                vm.inputText = "Another draft"
+                let explicit = try session.makePlan(vm)
+                precondition(explicit.input == vm.inputText && !explicit.requests[0].messages[0].content.contains("most recent assistant answer"))
+                vm.inputText = ""
+                session.prepare(vm,context:db.mainContext)
+                for _ in 0..<300 where session.running { try await Task.sleep(for:.milliseconds(10)) }
+                precondition(session.error == nil && fixture.requests.count == 2 && session.chat.turns.count == 2)
+                precondition(!session.usesLatestAnswer && (try? session.makePlan(vm)) == nil)
+                vm.select(translate)
+                precondition(!session.usesLatestAnswer)
+                vm.select(Skill.defaults.first { $0.id == "reply" }!)
+                precondition(session.usesLatestAnswer)
+                session.invalidate()
+                precondition(!session.usesLatestAnswer)
+                print("PASS: Refine to Translate reuses latest response, draft precedence and new task isolation")
+            }
             if mode == "custom" { precondition(!fixture.requests[0].messages[0].content.contains(#"{"tool":0"#)) }
         }
         print("PASS: writing with configured MCP, automatic translation and undiscovered tool rejection")

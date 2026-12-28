@@ -226,6 +226,7 @@ final class InputViewModel {
         if session.skill.id == Skill.parallel.id || session.skill.id == "dictionary" {
             session.routing = TaskRouting()
         }
+        session.selectContextForSkill()
         session.retry = nil
         session.pending = nil
     }

@@ -251,6 +251,7 @@
     "Text" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "文本"}}}},
     "Table" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "表格"}}}},
     "No connections" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "暂无连接"}}}},
+    "Use the latest answer" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "使用上一条回答"}}}},
     "Ask a follow-up" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "继续追问"}}}},
     "No speech detected. Microphone released." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未识别到语音，麦克风已释放。"}}}},
     "Speech detected. Microphone released." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已识别到语音，麦克风已释放。"}}}},

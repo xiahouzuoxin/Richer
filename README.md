@@ -126,6 +126,7 @@ xcodebuild -project Richer.xcodeproj -scheme Richer -configuration Debug -derive
 sh tools/tests/run-refine-tests.sh
 sh tools/tests/run-chatgpt-tests.sh
 tools/tests/run-agent-tests.sh "$PWD/build/Build/Products/Debug"
+sh tools/tests/run-local-state-tests.sh "$PWD/build/Build/Products/Debug"
 ```
 
 Agent tests link against the Debug app’s testable dylib and use generated local files, an in-memory history store and scripted model responses. They do not authorize a real account, send documents to a provider, or record audio.

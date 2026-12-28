@@ -373,6 +373,10 @@ final class Coordinator {
         let base = returning ? inputController.viewModel : beginTask()
         let vm = transferred ?? base ?? makeInput()
         if let skill { vm.select(skill) }
+        if !returning && transferred == nil && (skill == nil || skill?.id == "free"),
+           let model = providerStore.inputCodexModel {
+            vm.session.override = .codex(model)
+        }
         if let text = prefilledText { vm.inputText += (vm.inputText.isEmpty ? "" : "\n") + text }
         vm.onScreenshot = { [weak self] in self?.captureAttachment() }
         vm.onCaptions = { [weak self] in self?.openCaptionBar() }

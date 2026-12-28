@@ -21,6 +21,7 @@ private struct AttachmentThumbnail: View {
 
 struct MaterialsBar: View {
     @Bindable var materials: Materials
+    var codex: CodexOptions? = nil
     @State private var preview: Material?
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -56,7 +57,7 @@ struct MaterialsBar: View {
             }
         }.fixedSize(horizontal: false, vertical: true)
             .sheet(item: $preview) { item in
-                MaterialPreview(item: item, materials: materials)
+                MaterialPreview(item: item, materials: materials, codex:codex)
             }
         if let problem = materials.items.first(where: { $0.error != nil || ($0.ready && !$0.usable) }) {
             Text(problem.name + " · " + (problem.error ?? String(localized: "No OCR text. Click to include image.")))
@@ -74,6 +75,7 @@ struct MaterialsBar: View {
 struct MaterialPreview: View {
     let item: Material
     let materials: Materials
+    var codex: CodexOptions? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var start = 1
     @State private var end = 1
@@ -108,7 +110,11 @@ struct MaterialPreview: View {
                     end = item.range?.upperBound ?? max(1, min(100, item.pages))
                 }
             }
-            if item.folder != nil {
+            if item.folder != nil, let codex {
+                Label(codex.writableFolder == item.id ? "Workspace edits enabled" : "Read-only · This task", systemImage:"terminal")
+                Text("Codex uses this folder as its working directory. Richer’s file filters do not apply. Codex can read other paths and call configured tools.")
+                Spacer()
+            } else if item.folder != nil {
                 Label("Read-only · This task", systemImage: "lock").foregroundStyle(.secondary)
                 Text("When you run a task, the model can list files, search text and request excerpts. Names and excerpts go to the selected provider. Remove the folder to end access.")
                 Text("Only attach trusted folders. Hidden files, links and common keys are excluded. Other private files may still be readable.").foregroundStyle(.secondary)
@@ -300,7 +306,7 @@ struct TaskResultView: View {
                 }.fixedSize(horizontal: false, vertical: true)
             }
         }.padding(.top, 6).padding(.horizontal, 4).overlay(alignment: .top) { Divider() }
-            .sheet(item: $preview) { MaterialPreview(item: $0, materials: session.materials) }
+            .sheet(item: $preview) { MaterialPreview(item: $0, materials: session.materials, codex:session.lastProvider?.kind == .codex ? session.codexOptions : nil) }
     }
 }
 

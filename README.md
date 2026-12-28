@@ -22,6 +22,17 @@ The input window opens directly with model, skill, microphone and attachment con
 - Long summaries use separate text batches followed by a merge. Failed steps can resume without regenerating completed steps.
 - Run or Return sends the current attachments directly to the selected connection, including cloud providers. Long batched summaries and sharing existing conversation history with a different connection still ask for confirmation. Attachment sessions skip SwiftData history. Plain-text sessions stay in local history. Dictation and captions default to on-device recognition. Optional network fallback for unsupported languages requires an explicit opt-in under General.
 
+### Codex on this Mac
+
+Install the Codex CLI, run `codex login` once, then open the input window and select **Codex** in the connection menu. Click the terminal button to select a CLI model, search native skills and inspect configured MCP server names. You can also use Richer’s writing prompts. Choose **Use as default** only if new general tasks should use Codex. Choosing another default restores direct requests.
+
+Richer launches `codex app-server` over private stdio pipes on demand, with no listening port. It uses the CLI’s existing login and tool configuration. Model inference may run remotely. No OAuth tokens are imported into Richer. Supported executable locations are ~/.local/bin, /opt/homebrew/bin, /usr/local/bin and the Codex application bundle. The menu is available at launch when an executable is detected.
+
+- Attach one trusted local folder to set the CLI working directory. The default sandbox limits writes. It does not confine reads to that folder, filter secrets or restrict external MCP side effects. Codex may load repository instructions and configured integrations. Richer’s direct folder limits below do not apply to this engine.
+- Enable **Allow workspace edits** for that attachment to use the CLI workspace-write sandbox. Within its sandbox Codex may make changes without additional prompts. For commands or patches requiring approval, inspect the details before allowing once. Stop interrupts the turn, without rolling back completed work. Additional permission grants, complex MCP forms and unsupported interaction requests are declined.
+- Ordinary Richer history stores a Codex thread reference, so reopening it resumes the native thread. Codex manages its own history separately. Removing a Richer record does not delete the Codex thread. Attachment and comparison turns are ephemeral in Codex. Attachment follow-ups supply context from memory. Each completed turn releases its subprocess.
+- Codex is also available per comparison row. The CLI handles native skills and MCP itself. Richer does not launch Claude Code or implement desktop automation.
+
 ### Folders and repositories
 
 Drop a local folder into the input panel, paste it from Finder, or select it with **＋**. Ask a concrete question such as “Where is the retry policy defined? Cite the file and lines.” Attaching a folder opens a read-only directory handle without indexing it. When you run the task, the chosen model can request directory listings, literal searches and numbered UTF-8 excerpts. Names, matches and excerpts are shared with the chosen provider. Planning requires structured JSON responses and can use additional quota. Remove the attachment to revoke access. New tasks start without folder access. Folder conversations stay in memory.

@@ -4,7 +4,10 @@ struct ConnectionMenu: View {
     let store: ProviderStore
     let selected: ProviderConfig?
     var dictionary = false
+    var codexSession: TaskSession? = nil
+    var canSetCodexDefault = false
     var select: (ProviderConfig) -> Void
+    @State private var codexDetails = false
     @State private var draft = ProviderDraft.new()
     @State private var editing = false
     @State private var showing = false
@@ -32,6 +35,9 @@ struct ConnectionMenu: View {
         }.buttonStyle(.plain)
             .popover(isPresented: $choosing, arrowEdge: .bottom) {
                 pickerContent
+            }
+            .popover(isPresented: $codexDetails) {
+                if let codexSession { CodexSettings(session: codexSession) }
             }
             .help(selected?.destination ?? String(localized: "Choose model"))
             .confirmationDialog(
@@ -160,6 +166,34 @@ struct ConnectionMenu: View {
             if needsSearch || !query.isEmpty {
                 TextField("Search models or accounts", text: $query).textFieldStyle(.roundedBorder)
             }
+            if let codexSession, !dictionary, CodexServer.executable != nil,
+               query.isEmpty || "Codex".localizedCaseInsensitiveContains(query) {
+                let active = selected?.kind == .codex
+                HStack {
+                    Button {
+                        if active { choosing = false; codexDetails = true }
+                        else { choose(.codex(store.inputCodexModel ?? "")) }
+                    } label: {
+                        HStack(spacing:8) {
+                            Image(systemName:active ? "checkmark" : "terminal").foregroundStyle(.tint).frame(width:18)
+                            Text("Codex").fontWeight(.medium)
+                            Spacer()
+                            if active, let selected {
+                                Text(verbatim: selected.defaultModel.isEmpty ? String(localized:"CLI default") : selected.defaultModel)
+                                    .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            } else { Text("Local CLI").foregroundStyle(.secondary) }
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Button {
+                        if !active { select(.codex(store.inputCodexModel ?? "")) }
+                        choosing = false
+                        codexDetails = true
+                    } label: { Image(systemName:"slider.horizontal.3") }
+                        .buttonStyle(.plain).help("Codex settings").accessibilityLabel("Codex settings")
+                        .disabled(codexSession.running)
+                }.padding(8).background(Color.accentColor.opacity(active ? 0.1 : 0), in: .rect(cornerRadius:8))
+                Divider()
+            }
             if visible.isEmpty {
                 if !query.isEmpty { Text("No matching connections").foregroundStyle(.secondary) }
             } else {
@@ -195,9 +229,14 @@ struct ConnectionMenu: View {
                     Label("Connect Ollama…", systemImage: "desktopcomputer")
                 }
             }
-            if let selected, !dictionary {
+            if let selected, !dictionary, selected.kind != .codex || canSetCodexDefault {
                 Divider()
                 Button("Use as default") {
+                    if selected.kind == .codex {
+                        store.inputCodexModel = selected.defaultModel
+                        choosing = false
+                        return
+                    }
                     guard var current = store.providers.first(where: { $0.id == selected.id }) else { return }
                     if current.defaultModel != selected.defaultModel, !current.defaultModel.isEmpty,
                         !(current.availableModels ?? []).contains(current.defaultModel)

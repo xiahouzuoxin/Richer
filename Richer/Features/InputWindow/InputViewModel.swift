@@ -252,6 +252,7 @@ final class InputViewModel {
         session.invalidate()
         session.materials.clear()
         session.routing = TaskRouting()
+        session.codexOptions = CodexOptions()
         session.modelID = ""
         session.skill = .free
         session.override = nil

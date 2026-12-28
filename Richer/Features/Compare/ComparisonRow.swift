@@ -40,7 +40,7 @@ struct ComparisonRow: View {
 
             HStack {
                 ConnectionMenu(store: viewModel.store, selected: viewModel.provider,
-                               dictionary: viewModel.card.action == .dictionary) {
+                               dictionary: viewModel.card.action == .dictionary, codexSession: viewModel.session) {
                     viewModel.session.override = $0
                     viewModel.reset()
                 }.disabled(viewModel.isStreaming)

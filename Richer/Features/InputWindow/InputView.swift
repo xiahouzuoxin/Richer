@@ -18,6 +18,8 @@ struct InputView: View {
     @State private var initialSkill: Skill?
     @State private var showComparison = false
     @State private var showMCP = false
+    @State private var showCodex = false
+    private var nativeCodex: Bool { !parallel && session.skill.id != "dictionary" && session.override?.kind == .codex }
     @State private var showSkills = false
     @State private var dropping = false
     @State private var batch: ComparisonBatch?
@@ -30,7 +32,7 @@ struct InputView: View {
     private var parallel: Bool { session.skill.id == Skill.parallel.id }
     private var choices: [Skill] {
         let query = viewModel.inputText.hasPrefix("/") ? String(viewModel.inputText.dropFirst()) : ""
-        return ([Skill.free, .automatic] + viewModel.library.list.filter(\.enabled) + [.parallel])
+        return ((nativeCodex ? [Skill.free] : [Skill.free, .automatic]) + viewModel.library.list.filter(\.enabled) + [.parallel])
             .filter {
                 query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
                     || $0.displayName.localizedCaseInsensitiveContains(query)
@@ -63,7 +65,7 @@ struct InputView: View {
         VStack(alignment: .leading, spacing: 12) {
             topToolbar
             if hasFiles || session.materials.notice != nil {
-                MaterialsBar(materials: session.materials)
+                MaterialsBar(materials: session.materials, codex:nativeCodex ? session.codexOptions : nil)
             }
             if !parallel && (hasResult || session.retry != nil) {
                 TaskResultView(session: session, store: viewModel.providerStore)
@@ -162,7 +164,10 @@ struct InputView: View {
             showPalette = value.hasPrefix("/") && !value.contains("\n")
         }
         .onChange(of: session.materials.revision) { _, _ in
-            if session.grant != nil { session.stop() }
+            if session.grant != nil || (session.running && nativeCodex) { session.stop() }
+            if let id = session.codexOptions.writableFolder, !session.materials.items.contains(where: { $0.id == id }) {
+                session.codexOptions.writableFolder = nil
+            }
             session.pending = nil
             session.retry = nil
             session.error = nil
@@ -231,6 +236,7 @@ struct InputView: View {
         showPalette = false
         if parallel { viewModel.cancelAll() }
         viewModel.select(skill)
+        session.codexOptions.skill = nil
         if parallel { viewModel.rebuildViewModels() }
         session.error = nil
     }
@@ -294,7 +300,11 @@ struct InputView: View {
     private var skillMenu: some View {
         Menu {
             Button { pick(.free) } label: { Label(Skill.free.displayName, systemImage: Skill.free.symbol) }
-            Button { pick(.automatic) } label: { Label(Skill.automatic.displayName, systemImage: Skill.automatic.symbol) }
+            if nativeCodex {
+                Button { showCodex = true } label: { Label("Codex skills…", systemImage:"terminal") }
+            } else {
+                Button { pick(.automatic) } label: { Label(Skill.automatic.displayName, systemImage: Skill.automatic.symbol) }
+            }
             Section("Skills") {
                 ForEach(viewModel.library.list.filter(\.enabled)) { skill in
                     Button { pick(skill) } label: { Label(skill.displayName, systemImage: skill.symbol) }
@@ -309,7 +319,7 @@ struct InputView: View {
                 showSkills = true
             }
         } label: {
-            AccentMenuLabel(title: session.routing.automatic ? Skill.automatic.displayName : session.skill.displayName, limit: 138)
+            AccentMenuLabel(title: nativeCodex ? session.codexOptions.skill?.name ?? session.skill.displayName : session.routing.automatic ? Skill.automatic.displayName : session.skill.displayName, limit: 138)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).padding(.horizontal, 10).frame(height: 30)
         .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 8)).disabled(session.running)
@@ -319,15 +329,19 @@ struct InputView: View {
         if !parallel {
             ConnectionMenu(
                 store: viewModel.providerStore, selected: session.provider(viewModel.providerStore),
-                dictionary: session.skill.id == "dictionary"
-            ) { session.override = $0 }
+                dictionary: session.skill.id == "dictionary", codexSession: session, canSetCodexDefault: true
+            ) { choice in
+                if choice.kind != session.override?.kind { session.codexOptions = CodexOptions() }
+                if choice.kind == .codex { session.routing = TaskRouting() }
+                session.override = choice
+            }
             .disabled(session.running)
         }
     }
 
     private func saveSkill() {
         initialSkill = Skill(
-            name: "", instruction: (session.lastSkill ?? session.skill).instruction, providerID: session.override?.id)
+            name: "", instruction: (session.lastSkill ?? session.skill).instruction, providerID: nativeCodex ? nil : session.override?.id)
         showSkills = true
     }
 
@@ -343,7 +357,11 @@ struct InputView: View {
                 Text("New task").foregroundStyle(.secondary)
             }
             Spacer()
-            if !session.routing.servers.isEmpty {
+            if nativeCodex {
+                iconButton(systemName: session.codexOptions.writableFolder == nil ? "terminal" : "pencil.circle.fill",
+                           help: "Codex settings", active:true, enabled: !session.running) { showCodex = true }
+                    .popover(isPresented:$showCodex) { CodexSettings(session:session) }
+            } else if !session.routing.servers.isEmpty {
                 iconButton(systemName: "wrench.and.screwdriver.fill", help: "MCP Tools", active: true, enabled: !session.running) { showMCP = true }
             }
             if hasResult && !session.running && !session.chat.turns.isEmpty {
@@ -388,7 +406,11 @@ struct InputView: View {
             }
             Menu {
                 Button(action: onOpenHistory) { Label("History", systemImage: "clock.arrow.circlepath") }
-                Button("MCP Tools") { showMCP = true }.disabled(session.running || parallel || session.skill.id == "dictionary")
+                if nativeCodex {
+                    Button("Codex settings") { showCodex = true }.disabled(session.running)
+                } else {
+                    Button("MCP Tools") { showMCP = true }.disabled(session.running || parallel || session.skill.id == "dictionary")
+                }
                 Button("Captions", action: viewModel.onCaptions)
                 Button("Save as skill…", action: saveSkill)
                 if !viewModel.inputText.isEmpty {

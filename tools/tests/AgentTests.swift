@@ -184,6 +184,7 @@ import SwiftUI
         let png = bitmap.representation(using: .png, properties: [:])!
         try await testFiles(folder: folder, pdf: pdf, png: png)
         try await testRepository(folder, store, config)
+        try await codexTests(store, folder:folder)
         let photo = Material(name: "sample.png", source: .image(png))
         direct.materials.add([photo])
         for _ in 0..<500 where direct.materials.items.last?.ready != true {
@@ -291,7 +292,7 @@ import SwiftUI
         print("PASS: split streaming envelopes are hidden, user HTML and code survive")
         let parsed = ChatGPTAuth.parseModels(["models": [["slug": "one", "visibility": "list"], ["slug": "hidden", "visibility": "hide"]]])
         precondition(parsed.map(\.id) == ["one"] && ChatGPTAuth.parseModels(["data": [["id": "two"]]]).first?.id == "two")
-        for kind in ProviderKind.allCases {
+        for kind in ProviderKind.allCases where kind != .codex {
             let old = ProviderConfig(id: UUID(), kind: kind, label: "Fixture", baseURL: "https://example.invalid",
                 defaultModel: "original", keychainKeyId: UUID().uuidString)
             store.add(old)
@@ -609,6 +610,12 @@ import SwiftUI
                 print("Snapshot", name, host.bounds)
                 panel.contentView = nil
             }
+            let cliTask = TaskSession()
+            cliTask.override = .codex("test-model")
+            let cliCatalog = CodexCatalog(models:["test-model","another"], skills:[
+                CodexSkill(name:"project-notes", path:"local"), CodexSkill(name:"review",path:"review")],
+                servers:["Tools"], login:"chatgpt")
+            try await snapshot("codex", CodexSettings(session:cliTask,catalog:cliCatalog), 350, 505)
             var preview = config
             preview.label = "Ollama"
             preview.defaultModel = "qwen2.5"
@@ -853,6 +860,11 @@ import SwiftUI
             pickerAccount.defaultModel = "gpt-6.2-astra"
             pickerAccount.availableModels = ["other-model"]
             single.add(pickerAccount)
+            try await snapshot("cliMenu",ConnectionMenu(store:single, selected:cliTask.override, codexSession:cliTask, canSetCodexDefault:true, select:{ _ in }).pickerContent,310,295)
+            single.inputCodexModel = ""
+            precondition(ProviderStore(defaults:onePrefs).inputCodexModel == "")
+            single.setActive(pickerAccount.id)
+            precondition(ProviderStore(defaults:onePrefs).inputCodexModel == nil)
             let quick = ConnectionMenu(store: single, selected: pickerAccount, select: { _ in })
             precondition(!quick.needsSearch && quick.models(for: pickerAccount).contains("other-model"))
             try await snapshot("quick", quick.pickerContent, 310, 218)
@@ -1165,5 +1177,70 @@ extension AgentTests {
         vm.resetForFreshInput()
         precondition(task.materials.items.isEmpty)
         print("PASS: on-demand list, literal search, requested line only, no history, removal invalidates plans, fresh task isolation")
+    }
+}
+
+extension AgentTests {
+    @MainActor static func codexTests(_ store: ProviderStore, folder: URL) async throws {
+        let db = try ModelContainer(for:HistoryEntry.self, configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        let fixture = URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("tools/tests/fixtures/codex-fixture.py")
+        func make() -> InputViewModel {
+            let vm = InputViewModel(providerStore:store, comparisonStore:ComparisonStore(), library:SkillLibrary())
+            vm.session.codexServer = { try CodexServer(executable:fixture) }
+            vm.session.override = .codex("fixture-model")
+            return vm
+        }
+        func wait(_ session: TaskSession) async throws {
+            for _ in 0..<600 where session.running && session.grant == nil { try await Task.sleep(for:.milliseconds(10)) }
+            precondition(session.error == nil && (!session.running || session.grant != nil), session.error ?? "Codex timeout")
+        }
+        let vm = make(), task = vm.session
+        task.codexOptions.skill = CodexSkill(name:"demo",path:"/demo/SKILL.md")
+        vm.inputText = "fixture-one"
+        let first = try task.makePlan(vm)
+        precondition(first.codex != nil && first.runtime == nil)
+        task.run(first,store:store,context:db.mainContext)
+        try await wait(task)
+        guard let permission = task.grant, permission.detail.contains("fixture command") else { fatalError("Missing command") }
+        task.allow(permission.id)
+        try await wait(task)
+        precondition(task.output == "Result" && task.steps.contains("Demo · read"))
+        let saved = try db.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first!
+        let next = make()
+        next.session.restore(saved,turns:try saved.conversation(),vm:next)
+        next.inputText = "fixture-two"
+        let plan = try next.session.makePlan(next)
+        precondition(plan.codex?.resume == "richer-fixture" && !plan.requests[0].messages.contains { $0.content.contains("fixture-one") })
+        next.session.run(plan,store:store,context:db.mainContext)
+        try await wait(next.session)
+        precondition(next.session.chat.turns.count == 2 && next.session.output == "Result")
+        print("PASS: Codex native skill, one-time command approval, MCP activity, thread resume without duplicate history")
+        next.inputText = "fixture-stop"
+        next.session.prepare(next,context:db.mainContext)
+        try await wait(next.session)
+        let stale = next.session.grant!.id
+        next.session.stop()
+        next.session.allow(stale)
+        next.resetForFreshInput()
+        precondition(next.session.grant == nil && next.session.chat.turns.isEmpty && next.session.override == nil)
+        next.session.override = .codex()
+        next.inputText = "fixture-write"
+        let files = next.session.materials
+        files.add(Material.files([folder]))
+        for _ in 0..<100 where files.issue != nil { try await Task.sleep(for:.milliseconds(10)) }
+        let staged = try next.session.makePlan(next)
+        precondition(staged.codex?.write == false && staged.privateSession)
+        next.session.codexOptions.writableFolder = files.items[0].id
+        next.session.run(staged,store:store,context:db.mainContext)
+        precondition(next.session.error != nil && !next.session.running)
+        next.session.prepare(next,context:db.mainContext)
+        try await wait(next.session)
+        guard let change = next.session.grant, change.detail.contains("+hello") else { fatalError("No patch") }
+        next.session.allow(change.id)
+        try await wait(next.session)
+        let count = try db.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
+        precondition(count == 1 && next.session.chat.turns.last?.codexThread == nil)
+        print("PASS: Codex Stop, stale approval rejection, read-only default, folder-scoped writes, diff and ephemeral history")
     }
 }

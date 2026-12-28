@@ -1,0 +1,65 @@
+#!/usr/bin/python3
+"""Local JSONL peer. Never executes commands or opens a network connection."""
+import json
+import sys
+
+thread = "richer-fixture"
+turn = "test-turn"
+scope = dict(threadId=thread, turnId=turn)
+def send(**fields):
+    print(json.dumps(fields), flush=True)
+
+def event(name, **fields):
+    send(method=name, params=dict(scope, **fields))
+
+def approval():
+    send(id=501, method="item/commandExecution/requestApproval",
+         params=dict(scope, itemId="cmd", command="fixture command", cwd="demo"))
+
+def complete():
+    event("item/started", item={"type":"mcpToolCall","server":"Demo","tool":"read"})
+    event("item/agentMessage/delta", itemId="final", delta="Result")
+    event("item/completed", item={"type":"agentMessage","phase":"final_answer","text":"Result","id":"final"})
+    event("turn/completed", turn={"id":turn,"status":"completed"})
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    method = msg.get("method")
+    p = msg.get("params",{})
+    if method == "initialize":
+        send(id=msg["id"],result={})
+    elif method in ("thread/start","thread/resume"):
+        resume = method == "thread/resume"
+        if resume:
+            assert p["threadId"] == thread
+        assert p["approvalPolicy"] == "on-request" and p["approvalsReviewer"] == "user"
+        assert p["sandbox"] in ("read-only","workspace-write")
+        writable = p["sandbox"] == "workspace-write"
+        ephemeral = p.get("ephemeral",False)
+        send(id=msg["id"],result=dict(thread=dict(id=thread),sandbox=dict(type="workspaceWrite" if writable else "readOnly"),
+                                      approvalPolicy="on-request",approvalsReviewer="user"))
+    elif method == "turn/start":
+        text = p["input"][0]["text"]
+        assert p["threadId"] == thread and "Result" not in text
+        send(id=msg["id"],result={"turn":{"id":turn}})
+        if "fixture-one" in text:
+            assert not resume and not ephemeral and not writable
+            assert p["input"][-1]["type"] == "skill"
+            approval()
+        elif "fixture-two" in text:
+            assert resume
+            complete()
+        elif "fixture-stop" in text:
+            approval()
+        elif "fixture-write" in text:
+            assert not resume and ephemeral and writable
+            event("item/started", item=dict(type="fileChange",id="patch",changes=[dict(path="file.txt",kind={"type":"update"},diff="+hello")]))
+            send(id=502,method="item/fileChange/requestApproval",params=dict(scope,itemId="patch"))
+        else:
+            raise ValueError("Unexpected fixture")
+    elif msg.get("id") in (501,502):
+        assert msg["result"]["decision"] == "accept"
+        complete()
+    elif method == "turn/interrupt":
+        assert p == scope
+        break

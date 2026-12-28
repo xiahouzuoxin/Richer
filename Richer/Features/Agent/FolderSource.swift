@@ -32,6 +32,12 @@ final class FolderSource: @unchecked Sendable {
     }
     deinit { close(root) }
 
+    func matches(_ url: URL) -> Bool {
+        var original = stat(), current = stat()
+        return fstat(root, &original) == 0 && lstat(url.path, &current) == 0
+            && original.st_dev == current.st_dev && original.st_ino == current.st_ino
+    }
+
     private static func permitted(_ name: String) -> Bool {
         guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains("\\"),
               name.utf8.count <= 255, !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)

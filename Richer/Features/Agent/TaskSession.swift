@@ -11,6 +11,7 @@ extension ProviderConfig {
         return ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host)
     }
     var destination: String {
+        if kind == .codex { return defaultModel.isEmpty ? "Codex" : "Codex · " + defaultModel }
         if kind == .eudic { return "macOS Dictionary" }
         let host = kind == .chatgpt ? "api.openai.com" : URL(string: baseURL)?.host ?? "Unknown host"
         return "\(label) · \(defaultModel) · \(host)"
@@ -29,6 +30,7 @@ struct TaskPlan: Identifiable {
     let options: RefineOptions
     let notes: String
     var privateSession: Bool
+    var codex: CodexExecution?
     var runtime: TaskRuntime?
     var routing: TaskRouting?
     var batches = 0
@@ -50,6 +52,8 @@ final class TaskSession {
         self.clientFactory = clientFactory
         self.materials = materials ?? Materials()
     }
+    var codexOptions = CodexOptions()
+    var codexServer: () throws -> CodexServer = { try CodexServer() }
     var routing = TaskRouting()
     var modelID = ""
     var grant: ToolGrant?
@@ -102,6 +106,7 @@ final class TaskSession {
             return store.providers.first { $0.kind.isDictionaryKind && (requested == nil || requested == $0.id) }
                 ?? (requested == nil ? .systemDictionary : nil)
         }
+        if override?.kind == .codex { return override }
         if let override, override.kind.isLLMKind {
             guard var current = store.providers.first(where: { $0.id == override.id }) else { return nil }
             current.defaultModel = override.defaultModel
@@ -139,6 +144,7 @@ final class TaskSession {
     func restore(_ entry: HistoryEntry, turns: [ChatSession.Turn], vm: InputViewModel) {
         guard let last = turns.last else { return }
         var connection = vm.providerStore.providers.first { HistoryWriter.destination($0) == entry.destinationID }
+        if last.codexThread != nil { connection = .codex(last.model) }
         if connection?.modelChoices.contains(last.model) == true { connection?.defaultModel = last.model }
         chat = ChatSession(id: entry.id, turns: turns, provider: connection)
         lastProvider = connection
@@ -215,8 +221,11 @@ final class TaskSession {
         guard let provider = provider(vm.providerStore) else {
             throw TaskIssue(String(localized: "Choose a connection first."))
         }
+        let native = provider.kind == .codex
+        let ephemeral = !items.isEmpty || privateTools || (!native && !routing.servers.isEmpty) || (native && !retainsConversation)
+        let codex = native ? try CodexExecution(session: self, ephemeral: ephemeral) : nil
         var images = items.compactMap { $0.includeImage ? $0.jpeg : nil }
-        let supportsVision = [ProviderKind.openai, .chatgpt, .claude, .openaiCompatible, .ollama].contains(provider.kind)
+        let supportsVision = [ProviderKind.openai, .codex, .chatgpt, .claude, .openaiCompatible, .ollama].contains(provider.kind)
         var priorImageCount = 0
         if followup, supportsVision, skill.types.contains("Image"),
            let previous = chat.turns.last(where: { $0.pictures != nil })?.pictures {
@@ -228,7 +237,7 @@ final class TaskSession {
             throw TaskIssue(String(localized: "Choose a vision model or use OCR only."))
         }
         let sourceSize = items.reduce(0, { $0 + $1.text.utf8.count })
-        if !items.contains(where: { $0.folder != nil }), sourceSize > 110_000, skill.id == "summary", sourceSize <= 600_000, images.isEmpty, input.utf8.count < 4000 {
+        if !native, !items.contains(where: { $0.folder != nil }), sourceSize > 110_000, skill.id == "summary", sourceSize <= 600_000, images.isEmpty, input.utf8.count < 4000 {
             let batches = Self.summaryBatches(
                 items: items, model: provider.defaultModel, instruction: skill.instruction, input: input)
             return TaskPlan(
@@ -279,7 +288,7 @@ final class TaskSession {
             }
             if skill.format != "Automatic" { instruction += "\nOutput format: \(skill.format)" }
             messages = [ChatMessage(role: .system, content: instruction)]
-            if followup { messages += chat.messages }
+            if followup && codex?.resume == nil { messages += chat.messages }
             if !items.isEmpty {
                 messages.append(ChatMessage(role: .user, content: "Reference material:\n" + sources))
             }
@@ -296,7 +305,7 @@ final class TaskSession {
             model: provider.defaultModel, messages: messages, temperature: 0.3)
         request.images = images
         var steps = [request]
-        if review && skill.id != "dictionary" {
+        if review && !native && skill.id != "dictionary" {
             steps.append(
                 LLMRequest(
                     model: provider.defaultModel,
@@ -305,12 +314,12 @@ final class TaskSession {
                     ] + messages))
             steps[1].images = images
         }
-        let runtime = (resolved == nil && skill.id != "dictionary")
+        let runtime = (!native && resolved == nil && skill.id != "dictionary")
             ? try TaskRuntime(vm: vm, session: self, provider: provider, input: input) : nil
         return TaskPlan(
             provider: provider, revision: materials.revision, skill: skill, input: input, original: original,
-            requests: steps, target: target, options: options, notes: notes, privateSession: !items.isEmpty || privateTools || !routing.servers.isEmpty,
-            runtime: runtime, routing: routing)
+            requests: steps, target: target, options: options, notes: notes, privateSession: ephemeral,
+            codex: codex, runtime: runtime, routing: routing)
     }
 
     static func summaryBatches(items: [Material], model: String, instruction: String, input: String) -> [LLMRequest] {
@@ -364,6 +373,7 @@ final class TaskSession {
         error = nil
         retry = nil
         steps = []
+        if let codex = plan.codex, codex.options != codexOptions { error = String(localized: "Input or permissions changed. Run again."); return }
         if plan.runtime != nil && (!routing.servers.isEmpty || materials.items.contains { $0.folder != nil }) { privateTools = true }
         if retainsConversation && plan.skill.id != "dictionary" {
             let fresh = materials.items.filter { !displayedIDs.contains($0.id) }
@@ -385,10 +395,16 @@ final class TaskSession {
         status = plan.provider.destination
         task = Task { [weak self] in
             guard let self else { return }
+            var thread: String?
             var work = plan
             do {
                 try Task.checkCancellation()
-                if plan.skill.id == "dictionary" {
+                if let codex = plan.codex {
+                    let result = try await codex.execute(plan, session: self, server: codexServer())
+                    try Task.checkCancellation()
+                    self.output = AnswerText(source: plan.input).clean(result.0)
+                    thread = result.1
+                } else if plan.skill.id == "dictionary" {
                     let value = try await DictionaryService(providerStore: store).lookup(
                         text: plan.original, provider: plan.provider)
                     try Task.checkCancellation()
@@ -457,7 +473,7 @@ final class TaskSession {
                     }
                 }
                 self.displayedIDs = self.sourceIDs
-                self.chat.commit(work, answer: self.output, pictures: self.pictures, textParts: self.textParts)
+                self.chat.commit(work, answer: self.output, pictures: self.pictures, textParts: self.textParts, codexThread: thread)
                 if !work.privateSession && !privateTools {
                     let kind = HistoryKind(rawValue: work.skill.id) ?? .agent
                     HistoryWriter.record(
@@ -469,7 +485,8 @@ final class TaskSession {
                 self.status = plan.provider.destination
             } catch {
                 guard !Task.isCancelled else { return }
-                self.retry = plan.runtime == nil ? work : nil
+                self.retry = plan.runtime == nil && plan.codex == nil ? work : nil
+                if plan.codex != nil { self.output = "" }
                 self.error = error.localizedDescription
             }
             self.running = false

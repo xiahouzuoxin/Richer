@@ -24,6 +24,7 @@ struct ChatSession {
         var pictures: [Data]?
         var textParts: [String]?
         var inputs: [InputPicture]?
+        var codexThread: String?
     }
 
     struct InputPicture: Codable {
@@ -55,9 +56,10 @@ struct ChatSession {
                        inputs: inputs.isEmpty ? nil : inputs)
     }
 
-    mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil) {
+    mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil, codexThread: String? = nil) {
         guard var turn = pending, turn.id == plan.id else { return }
         turn.textParts = textParts
+        turn.codexThread = codexThread
         turn.answer = answer
         turn.pictures = pictures.isEmpty ? nil : pictures
         turns.append(turn)

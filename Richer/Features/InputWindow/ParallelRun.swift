@@ -125,7 +125,7 @@ extension InputViewModel {
         }
     }
 
-    func prepareLanes() -> RunBatch? {
+    func prepareLanes(submitted:String? = nil) -> RunBatch? {
         guard parallel, !parallelBusy, !session.running else { return nil }
         let models = selectedModels.map { model in
             guard var current = providerStore.providers.first(where: { $0.id == model.id }) else { return model }
@@ -149,18 +149,22 @@ extension InputViewModel {
                 }
                 next.append(lane)
                 do {
-                    let plan = try lane.session.makePlan(self)
+                    let plan = try lane.session.makePlan(self, submitted:submitted)
                     entries.append((lane, plan))
                 } catch {
                     lane.session.error = error.localizedDescription
                 }
             }
         }
+        if submitted != nil {
+            guard entries.count == runCount,
+                  entries.allSatisfy({ !$0.0.session.requiresReview($0.1) }) else { return nil }
+        }
         lanes = next
         return entries.isEmpty ? nil : RunBatch(entries: entries)
     }
 
-    func execute(_ batch: RunBatch, context: ModelContext) {
+    func execute(_ batch: RunBatch, context: ModelContext, consume: Bool = true) {
         let initial = batch.entries.first?.0.request == nil
         for (lane, plan) in batch.entries where lanes.contains(where: { $0 === lane }) {
             guard !lane.queued && !lane.session.running else { continue }
@@ -170,7 +174,7 @@ extension InputViewModel {
             waiting.append((lane, plan))
         }
         drain(context)
-        if initial, parallelBusy, let plan = batch.entries.first?.1 { consumeDraft(plan) }
+        if consume, initial, parallelBusy, let plan = batch.entries.first?.1 { consumeDraft(plan) }
     }
 
     // Completion-driven backpressure. No polling or worker per waiting combination.
@@ -178,7 +182,10 @@ extension InputViewModel {
         while !waiting.isEmpty && lanes.lazy.filter({ $0.session.running }).prefix(3).count < 3 {
             let (lane, plan) = waiting.removeFirst()
             lane.queued = false
-            lane.session.finished = { [weak self] in self?.drain(context) }
+            lane.session.finished = { [weak self] in
+                self?.drain(context)
+                self?.advanceQueue(context)
+            }
             lane.session.run(plan, store: providerStore, context: context)
         }
     }

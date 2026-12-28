@@ -118,6 +118,26 @@ struct TableCard: View, Equatable {
     var body: some View {
         let alignments = table.headers.indices.map(table.alignment)
         let visible = Array(table.rows.prefix(limit))
+        VStack(spacing: 0) {
+            if let sheet = TabularText(table:table, rows:visible, size:size, alignments:alignments) {
+                ScrollView(.horizontal) {
+                    SelectableSheet(sheet:sheet)
+                        .frame(width:sheet.width)
+                }.fixedSize(horizontal:false,vertical:true)
+                    .frame(maxWidth:sheet.width)
+            } else {
+                wrappingGrid(visible, alignments:alignments)
+            }
+            if table.rows.count > limit {
+                Divider()
+                Button("Show more rows") { limit += 40 }.buttonStyle(.link).padding(8)
+            }
+        }
+        .clipShape(.rect(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.12)))
+    }
+
+    private func wrappingGrid(_ visible:[[String]], alignments:[Alignment]) -> some View {
         let font = NSFont.monospacedDigitSystemFont(ofSize: CGFloat(size), weight: .regular)
         let widths: [CGFloat] = table.headers.indices.map { col in
             let values = [table.headers[col]] + visible.map { $0[col] }
@@ -150,20 +170,109 @@ struct TableCard: View, Equatable {
             }
         }
         .font(.system(size: CGFloat(size))).lineSpacing(2).textSelection(.enabled)
-        VStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
+        return ViewThatFits(in: .horizontal) {
                 grid.frame(minWidth: compact.reduce(0, +))
                 ScrollView(.horizontal) { grid.frame(width: widths.reduce(0, +)) }
                     .fixedSize(horizontal: false, vertical: true)
                     .scrollIndicators(.visible, axes: .horizontal)
                     .scrollIndicatorsFlash(onAppear: true)
             }
-            if table.rows.count > limit {
-                Divider()
-                Button("Show more rows") { limit += 40 }.buttonStyle(.link).padding(8)
+    }
+}
+
+// Dense single-line tables share one TextKit layout and one selection range.
+// Keep the wrapping SwiftUI grid for prose, inline markup and links.
+struct TabularText {
+    let body: NSAttributedString
+    let width: CGFloat
+
+    init?(table:AnswerTable, rows:[[String]], size:Int, alignments:[Alignment]) {
+        guard rows.count * table.headers.count >= 80 else { return nil }
+        let lines = [table.headers] + rows
+        let bodyFont = NSFont.monospacedDigitSystemFont(ofSize:CGFloat(size), weight:.regular)
+        let headerFont = NSFont.monospacedDigitSystemFont(ofSize:CGFloat(size), weight:.semibold)
+        var widths = Array(repeating:CGFloat.zero, count:table.headers.count)
+        var measured = [String:CGFloat]()
+        for (i, row) in lines.enumerated() {
+            for (c, value) in row.enumerated() {
+                guard value.utf8.count <= 120, !value.contains("*"), !value.contains("`"),
+                      !value.contains("]("), !value.contains("\t") else { return nil }
+                let length: CGFloat
+                if i > 0, let cached = measured[value] { length = cached }
+                else {
+                    length = ceil((value as NSString).size(withAttributes:[.font:i == 0 ? headerFont : bodyFont]).width)
+                    if i > 0 { measured[value] = length }
+                }
+                guard length <= CGFloat(size * 16) else { return nil }
+                widths[c] = max(widths[c], length + 26, CGFloat(size * 3 + 20))
             }
         }
-        .clipShape(.rect(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.12)))
+        var x: CGFloat = 0
+        let style = NSMutableParagraphStyle()
+        style.tabStops = widths.indices.map { col in
+            let w = widths[col]
+            defer { x += w }
+            if alignments[col] == .trailing { return NSTextTab(textAlignment:.right, location:x + w - 12) }
+            if alignments[col] == .center { return NSTextTab(textAlignment:.center, location:x + w/2) }
+            return NSTextTab(textAlignment:.left, location:x + 12)
+        }
+        width = x
+        let stride = ceil(bodyFont.ascender - bodyFont.descender + bodyFont.leading) + 16
+        style.minimumLineHeight = stride
+        style.maximumLineHeight = stride
+        let text = lines.map { "\t" + $0.joined(separator:"\t") }.joined(separator:"\n")
+        let result = NSMutableAttributedString(string:text, attributes:[
+            .font:bodyFont, .foregroundColor:NSColor.labelColor, .paragraphStyle:style, .baselineOffset:7
+        ])
+        result.addAttribute(.font, value:headerFont, range:(text as NSString).lineRange(for:NSRange(location:0,length:0)))
+        body = result
+    }
+}
+
+private struct SelectableSheet: NSViewRepresentable {
+    let sheet: TabularText
+    final class View: NSTextView {
+        var stripes = [CGRect]()
+        var contentHeight: CGFloat = 0
+        override func drawBackground(in rect:NSRect) {
+            for stripe in stripes where rect.intersects(stripe) {
+                NSColor.labelColor.withAlphaComponent(stripe.minY == 0 ? 0.085 : 0.033).setFill()
+                stripe.intersection(rect).fill()
+            }
+        }
+    }
+    func makeNSView(context:Context) -> View {
+        let view = View(frame:.zero)
+        view.isEditable = false
+        view.isSelectable = true
+        view.drawsBackground = false
+        view.isVerticallyResizable = false
+        view.textContainer?.widthTracksTextView = false
+        view.textContainer?.heightTracksTextView = false
+        view.textContainer?.lineFragmentPadding = 0
+        return view
+    }
+
+    func updateNSView(_ view:View, context:Context) {
+        guard let manager = view.layoutManager, let container = view.textContainer,
+              container.size.width != sheet.width || view.textStorage?.isEqual(to:sheet.body) != true else { return }
+        container.size = NSSize(width:sheet.width,height:CGFloat.greatestFiniteMagnitude)
+        view.textStorage?.setAttributedString(sheet.body)
+        manager.ensureLayout(for:container)
+        // TextKit rounds line fragments differently across fonts and scales.
+        // Use its actual geometry for the stripes and the final row.
+        view.stripes.removeAll(keepingCapacity:true)
+        var row = 0
+        manager.enumerateLineFragments(forGlyphRange:manager.glyphRange(for:container)) { rect,_,_,_,_ in
+            if row.isMultiple(of:2) { view.stripes.append(rect) }
+            row += 1
+        }
+        view.contentHeight = ceil(manager.usedRect(for:container).maxY)
+        view.invalidateIntrinsicContentSize()
+        view.needsDisplay = true
+    }
+
+    func sizeThatFits(_ proposal:ProposedViewSize, nsView:View, context:Context) -> CGSize? {
+        CGSize(width:sheet.width,height:nsView.contentHeight)
     }
 }

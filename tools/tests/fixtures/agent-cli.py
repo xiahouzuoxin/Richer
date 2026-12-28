@@ -43,6 +43,20 @@ if 'acp' in sys.argv:
     if 'test-error' in text:
         send(jsonrpc='2.0', id=4,error={'code':-1,'message':'Login needed'})
         sys.exit()
+    if 'test-live' in text:
+        extra = recv()
+        assert extra['method'] == 'session/prompt' and extra['params']['sessionId'] == session
+        assert extra['params']['prompt'][0]['text'] == 'addition'
+        if 'reject' in text:
+            send(jsonrpc='2.0',id=extra['id'],error={'code':-1,'message':'busy'})
+            update('first')
+            rpc(4,stopReason='end_turn')
+            sys.exit()
+        update('first')
+        rpc(4,stopReason='end_turn')
+        update(' plus')
+        rpc(extra['id'],stopReason='end_turn')
+        sys.exit()
     update('Ans')
     if not resumed:
         send(jsonrpc='2.0',id=33,method='session/request_permission',params={
@@ -66,6 +80,16 @@ else:
         send(type='result', subtype='success',is_error=True,result='Login needed')
         sys.exit()
     send(type='system',subtype='init',session_id=session)
+    if 'test-live' in text:
+        extra = recv()
+        assert '--replay-user-messages' in sys.argv
+        assert extra['type']=='user' and extra['message']['content'][0]['text']=='addition'
+        if 'reject' in text:
+            send(type='result',subtype='success',result='first',session_id=session)
+            sys.exit()
+        send(type='user',uuid=extra['uuid'],message=extra['message'],isReplay=True)
+        send(type='result',subtype='success',result='first plus',session_id=session)
+        sys.exit()
     send(type='stream_event',event={'type':'content_block_delta','delta':{'type':'text_delta','text':'Ans'}})
     if '--resume' in sys.argv:
         assert session in sys.argv

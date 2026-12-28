@@ -153,61 +153,104 @@ struct MaterialPreview: View {
 /// Scroll to a new turn once. During streaming, follow the end only while the
 /// reader is there, so scrolling back to a previous response stays possible.
 private struct ChatTranscript: View {
-    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     let session: TaskSession
     @State private var nearEnd = true
     @Namespace private var viewport
-    @Namespace private var end
+    @State private var end = UUID()
+    @State private var position: UUID?
+
+    @State private var layoutWidth: CGFloat?
 
     var body: some View {
         GeometryReader { bounds in
-            ScrollViewReader { scroll in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 16) {
-                        ForEach(session.chat.turns) { turn in
-                            ChatExchange(turn: turn, answer: turn.answer)
-                        }
-                        if let pending = session.chat.pending {
-                            ChatExchange(turn: pending, answer: session.output, streaming: true, liveImages: session.pictures)
-                        } else if session.chat.turns.isEmpty {
-                            LinkedAnswer(text: session.output, streaming: session.running).lineSpacing(4)
-                                .textSelection(.enabled)
-                        }
-                        Color.clear.frame(height: 1).id(end)
+            content
+                .frame(width: layoutWidth ?? bounds.size.width, height: bounds.size.height)
+                .task(id:bounds.size.width) {
+                    let width = bounds.size.width
+                    guard width > 0 else { return }
+                    // Keep the editor and window live. Coalesce expensive reflow
+                    // in the transcript only, with immediate large jumps (fullscreen).
+                    if let layoutWidth, abs(layoutWidth - width) < 180 {
+                        do { try await Task.sleep(for:.milliseconds(75)) } catch { return }
                     }
-                    .padding(.horizontal, 2).padding(.vertical, 5)
-                    .background {
+                    layoutWidth = width
+                }
+        }.clipped()
+    }
+
+    private var content: some View {
+        ScrollViewReader { scroll in
+            let transcript = ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    ForEach(session.chat.turns) { turn in
+                        ChatExchange(turn: turn, answer: turn.answer)
+                    }
+                    LiveExchange(session: session)
+                    Color.clear.frame(height: 1).id(end)
+                }
+                .scrollTargetLayout().padding(.horizontal, 2).padding(.vertical, 5)
+                .background {
+                    if #unavailable(macOS 15) {
                         GeometryReader { content in
                             Color.clear.preference(key: TranscriptBottom.self,
                                 value: content.frame(in: .named(viewport)).maxY)
                                 .onChange(of: content.size) { old, new in
-                                    guard nearEnd, old.width == new.width, new.height > bounds.size.height,
-                                          session.running || new.height > old.height else { return }
-                                    scroll.scrollTo(end, anchor: .bottom)
+                                    if nearEnd && old.width == new.width && session.running {
+                                        scroll.scrollTo(end, anchor: .bottom)
+                                    }
                                 }
                         }
                     }
                 }
-                .coordinateSpace(name: viewport)
-                .onPreferenceChange(TranscriptBottom.self) { y in
-                    let next = y <= bounds.size.height + 48
-                    if next != nearEnd { nearEnd = next }
-                }
-                .onChange(of: session.chat.latestID, initial: true) { _, id in
-                    guard id != nil else { return }
-                    nearEnd = true
-                    scroll.scrollTo(end, anchor: .bottom)
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if !nearEnd {
-                        Button {
-                            scroll.scrollTo(end, anchor: .bottom)
-                        } label: {
-                            Image(systemName: "arrow.down").frame(width: 22, height: 22)
-                        }.buttonBorderShape(.circle).help("Jump to latest").padding(8)
+            }
+            Group {
+                if #available(macOS 15, *) {
+                    transcript
+                        .scrollPosition(id:$position, anchor:.bottom)
+                        .onAppear { position = end }
+                        .defaultScrollAnchor(nearEnd && session.running ? .bottom : nil, for:.sizeChanges)
+                        .onScrollGeometryChange(for: Bool.self) { geometry in
+                            geometry.visibleRect.maxY + 48 >= geometry.contentSize.height
+                        } action: { _, value in nearEnd = value }
+                } else {
+                    GeometryReader { bounds in
+                        transcript.coordinateSpace(name: viewport)
+                            .onPreferenceChange(TranscriptBottom.self) { y in
+                                let next = y <= bounds.size.height + 48
+                                if next != nearEnd { nearEnd = next }
+                            }
+                            .onAppear { scroll.scrollTo(end, anchor:.bottom) }
                     }
                 }
             }
+            .onChange(of: session.chat.latestID) { _, id in
+                guard id != nil else { return }
+                nearEnd = true
+                scroll.scrollTo(end, anchor:.bottom)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !nearEnd {
+                    Button {
+                        nearEnd = true
+                        scroll.scrollTo(end, anchor:.bottom)
+                    } label: {
+                        Image(systemName: "arrow.down").frame(width: 22, height: 22)
+                    }.buttonBorderShape(.circle).help("Jump to latest").padding(8)
+                }
+            }
+        }
+    }
+}
+
+// Keep token-by-token changes out of the completed transcript's ForEach.
+private struct LiveExchange: View {
+    let session: TaskSession
+    var body: some View {
+        if let pending = session.chat.pending {
+            ChatExchange(turn: pending, answer: session.output, streaming: true, liveImages: session.pictures)
+        } else if session.chat.turns.isEmpty {
+            LinkedAnswer(text: session.output, streaming: session.running).lineSpacing(4)
+                .textSelection(.enabled)
         }
     }
 }

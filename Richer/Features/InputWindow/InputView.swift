@@ -28,7 +28,10 @@ struct InputView: View {
     @State private var pendingDrops = 0
     @State private var highlighted = 0
     @State private var showPalette = false
-    @State private var nextSkill: Skill?
+    private var nextSkill: Skill? {
+        get { viewModel.nextSkill }
+        nonmutating set { viewModel.nextSkill = newValue }
+    }
     @State private var writingOptions = false
     @State private var pausedCaption = false
     private var session: TaskSession { viewModel.session }
@@ -84,6 +87,8 @@ struct InputView: View {
                 completions.frame(maxHeight: 215)
             }
             VStack(alignment:.leading, spacing: 10) {
+                if !session.agentInput.unconfirmed.isEmpty || !session.agentInput.pending.isEmpty { agentMessages }
+                if !viewModel.followUps.isEmpty { followUpQueue }
                 inputBlock
                 attachments
                 if !viewModel.standard { completions.layoutPriority(-1) }
@@ -276,7 +281,7 @@ struct InputView: View {
     }
 
     private var placeholder:String {
-        if viewModel.parallelBusy { return String(localized: "Ask a follow-up") }
+        if session.running || viewModel.parallelBusy { return String(localized: "Ask a follow-up") }
         if session.usesLatestAnswer && !session.running { return String(localized: "Use the latest answer") }
         if engine == .codex { return String(localized:"Ask Codex · / commands · @ files · $ skills") }
         if let engine { return engine.title + String(localized:" · / commands · @ files") }
@@ -415,13 +420,17 @@ struct InputView: View {
 
 
     private func submit() {
-        guard !viewModel.parallelBusy else { return }
         guard pendingDrops == 0 else {
             session.error = "Receiving attachments…"
             return
         }
         if viewModel.isRecording {
             viewModel.toggleDictation()
+            return
+        }
+        if session.running || viewModel.parallelBusy {
+            if showPalette, choices.indices.contains(highlighted) { pick(choices[highlighted]); return }
+            viewModel.enqueue(modelContext)
             return
         }
         if nativeAgent {
@@ -773,11 +782,7 @@ struct InputView: View {
                     if completing { composer.dismiss() }
                     else if showPalette {
                         showPalette = false
-                    } else if viewModel.parallelBusy {
-                        viewModel.cancelAll()
-                    } else if session.running {
-                        session.stop()
-                    } else if !viewModel.standard {
+                    } else if !viewModel.standard && !session.running && !viewModel.parallelBusy {
                         viewModel.hide()
                     }
                 },
@@ -809,6 +814,49 @@ struct InputView: View {
         }.layoutPriority(1)
     }
 
+    @ViewBuilder private var agentMessages: some View {
+        let inbox = session.agentInput
+        if let item = inbox.unconfirmed.first {
+            HStack {
+                Label("Delivery unconfirmed",systemImage:"exclamationmark.circle")
+                Text(verbatim:String(item.text.prefix(60))).lineLimit(1)
+                Spacer(minLength:0)
+                Button("Move to input") {
+                    viewModel.inputText = item.text
+                    inbox.dismiss(item.id)
+                }.disabled(viewModel.hasDraft)
+                Button("Remove") { inbox.dismiss(item.id) }
+            }.font(.callout)
+        } else if let item = inbox.pending.first {
+            HStack {
+                Label("Sent to agent",systemImage:"arrow.up.circle")
+                Text(verbatim:String(item.text.prefix(60))).lineLimit(1)
+            }.font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var followUpQueue: some View {
+        if let first = viewModel.followUps.first {
+            HStack(spacing: 6) {
+                Image(systemName:session.running || viewModel.parallelBusy ? "text.line.first.and.arrowtriangle.forward" : "pause.circle")
+                Text(viewModel.queuePaused || (!session.running && !viewModel.parallelBusy) ? "Queue paused" : "Queued")
+                Text(verbatim:String(viewModel.followUps.count)).monospacedDigit()
+                Text(verbatim:String(first.text.prefix(90))).lineLimit(1).foregroundStyle(.secondary)
+                Spacer(minLength:0)
+                Menu {
+                    ForEach(viewModel.followUps) { item in
+                        Section(String(item.text.prefix(60))) {
+                            Button("Move to input") { viewModel.removeFollowUp(item.id,edit:true) }
+                                .disabled(viewModel.hasDraft)
+                            Button("Remove") { viewModel.removeFollowUp(item.id) }
+                        }
+                    }
+                } label: { Image(systemName:"ellipsis.circle") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Queued")
+            }.font(.callout)
+        }
+    }
+
     private var actionRow: some View {
         HStack(spacing: 12) {
             attachButton
@@ -836,10 +884,12 @@ struct InputView: View {
                     .lineLimit(1)
                     .help(activeMicName)
             }
-            if viewModel.parallelBusy {
-                Button("Stop") { viewModel.cancelAll() }
-            } else if session.running {
-                Button("Stop") { session.stop() }
+            if session.running || viewModel.parallelBusy {
+                iconButton(systemName:"stop.circle", help:"Stop") {
+                    if viewModel.parallelBusy { viewModel.cancelAll() } else { session.stop() }
+                }
+                iconButton(systemName:"arrow.up.circle.fill", help:session.agentInput.active == nil ? "Queue follow-up" : "Send to agent",
+                           enabled:pendingDrops == 0 && (viewModel.hasDraft || viewModel.isRecording), action:submit)
             } else {
                 Button(action: submit) {
                     HStack {

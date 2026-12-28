@@ -662,6 +662,10 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             """
             try await snapshot("table", AnswerView(source: tableSample).padding(), 610, 300)
             try await snapshot("tableNarrow", AnswerView(source: tableSample, streaming:true).padding(), 340, 300, dark:true)
+            let wide = "| 日期 | Count | Cost | Rate | Region | Orders | Average | Score |\n| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |\n"
+                + (1...12).map { "| 12/\($0) | 1,238 | 144 | 13% | 华东地区 | 301 | 3.84 | 98 |" }.joined(separator:"\n")
+            try await snapshot("dense",AnswerView(source:wide),860,515)
+            try await snapshot("denseDark",AnswerView(source:wide),480,515,dark:true)
             let cliTask = TaskSession()
             cliTask.override = .codex("test-model")
             let cliCatalog = CodexCatalog(models:["test-model","another"], skills:[
@@ -858,6 +862,9 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             slowSession.prepare(pendingVM,context:container.mainContext,clearDraft:true)
             precondition(slowSession.running,slowSession.error ?? "no running session")
             pendingVM.switchWindow()
+            if let editor = coordinator.inputController.window?.initialFirstResponder as? NSTextView {
+                editor.doCommand(by:#selector(NSResponder.cancelOperation(_:)))
+            } else { preconditionFailure("Missing editor while running") }
             precondition(slowSession.running && slowSession.materials.items.count == 1)
             precondition(coordinator.liveSessions.filter { $0.inProgress && $0.session.chat.id == activeID }.count == 1)
             pendingVM.newTask?()
@@ -869,6 +876,27 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(slowSession.output == "First second" && slowSession.chat.turns.count == 1)
             precondition(!pendingVM.inProgress)
             print("PASS: current and background runs listed once, completed task leaves In progress")
+            let queueSession = TaskSession { _,_ in EchoFixture() }
+            let queueVM = InputViewModel(providerStore:store,library:vm.library,session:queueSession)
+            queueSession.override = config
+            queueVM.inputText = "会议"
+            queueSession.prepare(queueVM,context:container.mainContext,clearDraft:true)
+            for message in ["再简短一点","后续"] {
+                queueVM.inputText = message
+                queueVM.enqueue(container.mainContext)
+            }
+            queueVM.inputText = "unsent"
+            for _ in 0..<300 where queueSession.running { try await Task.sleep(for:.milliseconds(10)) }
+            precondition(queueSession.chat.turns.map { $0.question } == ["会议","再简短一点","后续"])
+            precondition(queueVM.inputText == "unsent" && queueVM.followUps.isEmpty)
+            queueSession.prepare(queueVM,context:container.mainContext,clearDraft:true)
+            queueVM.inputText = "recover"
+            queueVM.enqueue(container.mainContext)
+            queueSession.stop()
+            precondition(queueVM.queuePaused && queueVM.followUps.count == 1)
+            queueVM.removeFollowUp(queueVM.followUps[0].id,edit:true)
+            precondition(queueVM.inputText == "recover" && queueVM.followUps.isEmpty)
+            print("PASS: Escape keeps generation, sequential follow-ups, unsent draft, explicit stop and recovery")
             let savedPages = try await SessionSummary.page(container,query:"PRIVATE_FIXTURE",limit:31)
             precondition(savedPages.isEmpty)
             let finishedPages = try await SessionSummary.page(container,query:"First second",limit:31)
@@ -1508,6 +1536,8 @@ extension AgentTests {
             restored.session.override = (engine == .openCode ? AgentEngine.claudeCode : .openCode).configuration(model:model)
             let changed = try restored.session.makePlan(restored)
             precondition(changed.cli?.resume == nil && restored.session.requiresReview(changed))
+            try await liveInputTest(make(),expected:"first plus")
+            try await liveInputTest(make(),expected:"first",reject:true)
             let stopped = make()
             stopped.inputText = "test-stop"
             stopped.session.prepare(stopped,context:db.mainContext)
@@ -1523,6 +1553,22 @@ extension AgentTests {
             precondition(denied.session.error == "Login needed" && denied.session.chat.turns.isEmpty)
             print("PASS: \(engine.title) native streaming, one-time permission, history restore, switch isolation, cancellation and login errors")
         }
+    }
+
+    @MainActor static func liveInputTest(_ vm:InputViewModel, expected:String, reject:Bool = false) async throws {
+        let db = try ModelContainer(for:HistoryEntry.self, configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        let context = db.mainContext
+        vm.inputText = reject ? "test-live-reject" : "test-live"
+        vm.session.prepare(vm, context:context,clearDraft:true)
+        precondition(vm.session.agentInput.active != nil)
+        vm.inputText = "addition"
+        vm.enqueue(context)
+        precondition(vm.inputText.isEmpty && vm.followUps.isEmpty)
+        for _ in 0..<500 where vm.session.running { try await Task.sleep(for:.milliseconds(10)) }
+        precondition(vm.session.output.trimmingCharacters(in:.whitespacesAndNewlines) == expected && !vm.session.running,vm.session.error ?? vm.session.output)
+        precondition(vm.session.chat.turns.count == 1 && vm.session.chat.turns[0].question.contains("addition") == !reject)
+        precondition(vm.session.agentInput.unconfirmed.count == (reject ? 1 : 0))
+        print("PASS: \(vm.session.lastProvider!.label) live input, no duplicate turn, rejected=\(reject)")
     }
 
     @MainActor static func codexTests(_ store: ProviderStore, folder: URL) async throws {
@@ -1554,6 +1600,8 @@ extension AgentTests {
         compose.replace("@readme ",vm:input)
         precondition(input.inputText == "📦 @readme  next")
         print("PASS: Codex caret replacement, CJK, emoji, email exclusion, paths, skill tokens and terminal draft controls")
+        try await liveInputTest(make(),expected:"Result")
+        try await liveInputTest(make(),expected:"Result",reject:true)
         let review = make()
         review.inputText = "/review changes"
         review.session.materials.add(Material.files([folder]))

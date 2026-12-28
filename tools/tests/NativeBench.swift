@@ -91,6 +91,10 @@ private struct StreamFixture: LLMClient {
                 keychainKeyId: nil))
         let container = try ModelContainer(
             for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        if CommandLine.arguments.contains("--transcript") {
+            try await transcript(store, preferences, container)
+            return
+        }
         let controller = InputWindowController()
         func makeVM() -> InputViewModel {
             InputViewModel(
@@ -186,7 +190,11 @@ private struct StreamFixture: LLMClient {
             t = now()
             field.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
             render(panel)
-            guard !vm.session.running else { throw TaskIssue("Escape failed") }
+            guard vm.session.running else { throw TaskIssue("Escape cancelled the active run") }
+            t = now()
+            vm.session.stop()
+            render(panel)
+            guard !vm.session.running else { throw TaskIssue("Explicit stop failed") }
             stop.append(now() - t)
             let frozen = vm.session.output
             try await Task.sleep(for: .milliseconds(12))
@@ -241,5 +249,70 @@ private struct StreamFixture: LLMClient {
         for (values, budget) in [(wake, 100.0), (firstKey, 50.0), (feedback, 50.0), (stop, 100.0)] {
             guard values.sorted()[94] <= budget else { throw TaskIssue("P95 over budget") }
         }
+    }
+
+    // Drive real AppKit events in an isolated process. Report paced event-loop
+    // latency including the 16 ms yield, not display frame times.
+    func transcript(_ store:ProviderStore, _ prefs:UserDefaults, _ db:ModelContainer) async throws {
+        let vm = InputViewModel(providerStore:store,library:SkillLibrary(defaults:prefs),toolDefaults:prefs)
+        let heading = "|Date|Count|Cost|Rate|Orders|Region|Average|Channel|Change|Score|\n|---|---:|---:|---:|---:|---|---:|---|---:|---:|\n"
+        let table = heading + (1...80).map { "|2026-12-\($0)|\($0)|27.45|43.6%|159|华东地区|0.5|Web|+0.6%|81|" }.joined(separator:"\n")
+        let prose = String(repeating:"这是第一个测试。 **Hello** This is a fairly long paragraph to measure resizing. ",count:10)
+        let turns = (1...180).map { ChatSession.Turn(id:UUID(),question:"Sample \($0)",attachments:[],
+            skill:"Ask Richer",skillID:"free",model:"Test",target:"",notes:"",answer:$0 % 15 == 0 ? table : prose) }
+        func entry(_ name:String) -> HistoryEntry {
+            HistoryEntry(kind:.agent,originalText:name,resultText:table,modeOrTargetLang:"free",providerLabel:"Test",modelID:"Test")
+        }
+        vm.session.restore(entry("Test"),turns:turns,vm:vm)
+        let coordinator = Coordinator(providerStore:store)
+        coordinator.modelContainer = db
+        defer { coordinator.stop() }
+        for i in 1...45 {
+            let row = entry("Test \(i)")
+            row.updateSummary([])
+            db.mainContext.insert(row)
+        }
+        try db.mainContext.save()
+        coordinator.openInputWindow(transferred:vm)
+        vm.switchWindow()
+        try await Task.sleep(for:.seconds(2))
+        guard let window = coordinator.inputController.window, let root = window.contentView else { throw TaskIssue("Missing window") }
+        window.setContentSize(NSSize(width:1040,height:720))
+        try await Task.sleep(for:.milliseconds(420))
+        func scrollViews(_ view:NSView) -> [NSScrollView] {
+            if let scroll = view as? NSScrollView { return [scroll] }
+            return view.subviews.flatMap(scrollViews)
+        }
+        guard let scroll = scrollViews(root).max(by:{ ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
+              let document = scroll.documentView, document.bounds.height > 5000 else { throw TaskIssue("Missing transcript") }
+        let clip = scroll.contentView
+        func sample(_ name:String,_ action:(Int)->Void) async throws {
+            var times = [Double]()
+            let cpu = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+            for i in 0..<60 {
+                let start = now()
+                action(i)
+                window.displayIfNeeded()
+                try await Task.sleep(for:.milliseconds(16))
+                times.append(now()-start)
+            }
+            times.sort()
+            print(name,"cpu_ms",(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)-cpu)/1000000,
+                  "paced_ms_p50",times[29],"p95",times[56],"max",times[59],"footprint_KiB",footprint())
+        }
+        func wheel(_ delta:Int32) {
+            if let event = CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,wheel1:delta,wheel2:0,wheel3:0),
+               let wheel = NSEvent(cgEvent:event) { scroll.scrollWheel(with:wheel) }
+        }
+        try await sample("resize") { window.setContentSize(NSSize(width:990+abs($0%30-15)*10,height:720)) }
+        try await Task.sleep(for:.milliseconds(300))
+        guard abs(document.bounds.maxY-clip.bounds.maxY) < 60 else { throw TaskIssue("Lost bottom anchor") }
+        try await sample("scroll") { wheel($0 < 30 ? 160 : -160) }
+        try await sample("long scroll") { _ in wheel(225) }
+        guard document.bounds.maxY-clip.bounds.maxY > 2000 else { throw TaskIssue("Scroll did not move") }
+        try await Task.sleep(for:.seconds(2))
+        let start = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+        try await Task.sleep(for:.seconds(3))
+        print("idle_cpu_percent",Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)-start)/3e7,"footprint_KiB",footprint())
     }
 }

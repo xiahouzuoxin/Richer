@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 typealias AgentObject = [String: Any]
 
@@ -85,6 +86,20 @@ class AgentPipe {
         }
     }
 
+    // Serialize live input and approval replies even when a large JSON line
+    // needs several nonblocking writes. Keep encoding and I/O off the UI actor.
+    @MainActor private var lastWrite: Task<Void,Error>?
+    @MainActor func interactiveSend(_ object: AgentObject) async throws {
+        let previous = lastWrite
+        let write = Task {
+            _ = await previous?.result
+            try Task.checkCancellation()
+            try await send(object)
+        }
+        lastWrite = write
+        try await withTaskCancellationHandler { try await write.value } onCancel: { write.cancel() }
+    }
+
     func send(_ object: AgentObject) async throws {
         let message = try JSONSerialization.data(withJSONObject: object) + Data([10])
         try await sendBytes(message)
@@ -136,5 +151,64 @@ class AgentPipe {
             else { throw TaskIssue(name + " · " + String(localized:"Check the CLI installation and login.")) }
         }
         throw URLError(.timedOut)
+    }
+}
+
+/// One reader owns stdout throughout a turn. Additional prompts share that
+/// reader and use independent request IDs, never another process or turn.
+@MainActor @Observable final class AgentInput {
+    struct Message: Identifiable {
+        let id: Int
+        let uuid = UUID().uuidString
+        let text: String
+    }
+    private(set) var pending = [Message]()
+    private(set) var unconfirmed = [Message]()
+    private(set) var active: UUID?
+    @ObservationIgnored private var next = -2
+    @ObservationIgnored private var writer: ((Message) async throws -> Void)?
+    @ObservationIgnored private var writes: Task<Void,Never>?
+
+    func begin(_ id: UUID) {
+        close()
+        active = id
+    }
+    func connect(_ id: UUID, write:@escaping (Message) async throws -> Void) {
+        guard active == id else { return }
+        writer = write
+        for item in pending { dispatch(item) }
+    }
+    func submit(_ text:String) {
+        guard active != nil else { return }
+        let item = Message(id:next,text:text)
+        next -= 1
+        pending.append(item)
+        dispatch(item)
+    }
+    private func dispatch(_ item:Message) {
+        guard let writer, let active else { return }
+        let previous = writes
+        writes = Task { [weak self] in
+            await previous?.value
+            guard let self, self.active == active, !Task.isCancelled else { return }
+            do { try await writer(item) }
+            catch { _ = resolve(item.id, accepted:false) }
+        }
+    }
+    func resolve(_ id:Int, accepted:Bool) -> String? {
+        guard let index = pending.firstIndex(where:{ $0.id == id }) else { return nil }
+        let item = pending.remove(at:index)
+        if accepted { return item.text }
+        unconfirmed.append(item)
+        return nil
+    }
+    func dismiss(_ id:Int) { unconfirmed.removeAll { $0.id == id } }
+    func close() {
+        active = nil
+        writes?.cancel()
+        writes = nil
+        writer = nil
+        unconfirmed += pending
+        pending.removeAll()
     }
 }

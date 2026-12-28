@@ -29,7 +29,7 @@ struct CLIExecution {
         var args = ["acp"]
         if engine == .claudeCode {
             args = ["-p","--verbose","--input-format","stream-json","--output-format","stream-json",
-                    "--include-partial-messages","--permission-mode","default","--permission-prompt-tool","stdio"]
+                    "--include-partial-messages","--replay-user-messages","--permission-mode","default","--permission-prompt-tool","stdio"]
             if let bridge {
                 let spec:Object = ["type":"stdio","command":"/usr/bin/nc","args":["-U",bridge]]
                 args += ["--mcp-config",try MCPClient.json(["mcpServers":["richer_task":spec]])]
@@ -116,9 +116,22 @@ struct CLIExecution {
         try await pipe.send(["type":"control_request","request_id":"init","request":["subtype":"initialize"]])
         var id = resume
         var sent = false
+        var previous = ""
+        var awaitingReplay = false
         while true {
-            let event = try await pipe.receive()
+            let event: Object
+            do {
+                event = try await pipe.receive(until:.now.advanced(by:.seconds(awaitingReplay ? 5 : 300)))
+            } catch {
+                // Some CLI versions do not replay every user message. Preserve
+                // the completed response and leave unconfirmed input recoverable.
+                if awaitingReplay && !Task.isCancelled { return id }
+                throw error
+            }
             try stream.check()
+            if ["user","stream_event","control_request","assistant"].contains(event["type"] as? String ?? "") {
+                awaitingReplay = false
+            }
             switch event["type"] as? String {
             case "control_response":
                 guard !sent, let reply = event["response"] as? Object, reply["request_id"] as? String == "init" else { continue }
@@ -130,6 +143,16 @@ struct CLIExecution {
                 let message:Object = ["role":"user","content":blocks]
                 try await pipe.send(["type":"user","message":message,"parent_tool_use_id":NSNull(),"session_id":id ?? ""])
                 sent = true
+                stream.session.agentInput.connect(stream.plan.id) { item in
+                    let message:Object = ["role":"user","content":[["type":"text","text":item.text]]]
+                    try await pipe.interactiveSend(["type":"user","uuid":item.uuid,"message":message,
+                                                    "parent_tool_use_id":NSNull(),"session_id":id ?? ""])
+                }
+            case "user":
+                if let uuid = event["uuid"] as? String,
+                   let item = stream.session.agentInput.pending.first(where: { $0.uuid == uuid }) {
+                    stream.session.acknowledge(item.id,accepted:true)
+                }
             case "system":
                 if let current = event["session_id"] as? String, UUID(uuidString:current) != nil { id = current }
             case "control_request":
@@ -139,7 +162,7 @@ struct CLIExecution {
                 try await stream.approve(name,input)
                 let answer:Object = ["behavior":"allow","updatedInput":input]
                 let reply:Object = ["subtype":"success","request_id":key,"response":answer]
-                try await pipe.send(["type":"control_response","response":reply])
+                try await pipe.interactiveSend(["type":"control_response","response":reply])
             case "stream_event":
                 guard let data = event["event"] as? Object else { continue }
                 if let delta = data["delta"] as? Object, delta["type"] as? String == "text_delta" {
@@ -155,8 +178,16 @@ struct CLIExecution {
                     let error = event["result"] as? String ?? (event["errors"] as? [String])?.first ?? "Check Claude Code login."
                     throw TaskIssue(String(error.prefix(600)))
                 }
-                if let final = event["result"] as? String, !final.isEmpty { stream.text = final }
                 if let current = event["session_id"] as? String, UUID(uuidString:current) != nil { id = current }
+                if let final = event["result"] as? String, !final.isEmpty { stream.text = previous + final }
+                if !stream.session.agentInput.pending.isEmpty {
+                    // A result can precede the replay of the next user message.
+                    // Wait for the CLI to consume it instead of dropping stdin.
+                    previous = stream.text + "\n\n"
+                    stream.text = previous
+                    awaitingReplay = true
+                    continue
+                }
                 return id
             default: continue
             }
@@ -167,6 +198,13 @@ struct CLIExecution {
         var id = resume
         func call(_ n:Int, _ method:String, _ params:Object) async throws -> Object {
             try await pipe.send(["jsonrpc":"2.0","id":n,"method":method,"params":params])
+            var original: Object?
+            if method == "session/prompt", let current = id {
+                stream.session.agentInput.connect(stream.plan.id) { item in
+                    let body:Object = ["sessionId":current, "prompt":[["type":"text","text":item.text]]]
+                    try await pipe.interactiveSend(["jsonrpc":"2.0","id":item.id,"method":"session/prompt","params":body])
+                }
+            }
             while true {
                 let event = try await pipe.receive()
                 try stream.check()
@@ -180,7 +218,7 @@ struct CLIExecution {
                         else { throw TaskIssue("Unsupported OpenCode permission request.") }
                         try await stream.approve(tool["title"] as? String ?? "OpenCode",tool)
                         let outcome = ["outcome":"selected","optionId":option]
-                        try await pipe.send(["jsonrpc":"2.0","id":key,"result":["outcome":outcome]])
+                        try await pipe.interactiveSend(["jsonrpc":"2.0","id":key,"result":["outcome":outcome]])
                     } else if same, incoming == "session/update", let update = body["update"] as? Object {
                         switch update["sessionUpdate"] as? String {
                         case "agent_message_chunk":
@@ -193,11 +231,21 @@ struct CLIExecution {
                     }
                     continue
                 }
+                if let key = event["id"] as? Int, key < -1, method == "session/prompt" {
+                    let result = event["result"] as? Object
+                    stream.session.acknowledge(key,accepted:event["error"] == nil && result?["stopReason"] as? String == "end_turn")
+                    if let original, stream.session.agentInput.pending.isEmpty { return original }
+                    continue
+                }
                 guard event["id"] as? Int == n else { continue }
                 if let error = event["error"] as? Object {
                     throw TaskIssue(String((error["message"] as? String ?? "OpenCode error").prefix(600)))
                 }
                 guard let result = event["result"] as? Object else { throw TaskIssue("Invalid OpenCode response.") }
+                if method == "session/prompt", !stream.session.agentInput.pending.isEmpty {
+                    original = result
+                    continue
+                }
                 return result
             }
         }

@@ -187,6 +187,13 @@ final class TaskSession {
     }
 
     private(set) var chat = ChatSession()
+    let agentInput = AgentInput()
+
+    func acknowledge(_ id:Int, accepted:Bool) {
+        if let text = agentInput.resolve(id,accepted:accepted) {
+            chat.appendInstruction(text)
+        }
+    }
     var lastProvider: ProviderConfig?
     var lastSkill: Skill?
     var entry: DictionaryEntry?
@@ -264,6 +271,7 @@ final class TaskSession {
     }
 
     func stop() {
+        agentInput.close()
         task?.cancel()
         consent?.resume(throwing: CancellationError())
         consent = nil
@@ -532,6 +540,9 @@ final class TaskSession {
             }
             chat.begin(plan, attachments: fresh.filter { $0.jpeg == nil }.map(\.name), inputs: inputs)
         } else { chat = ChatSession() }
+        if parent == nil, plan.batches == 0, plan.codex != nil || plan.cli != nil {
+            agentInput.begin(plan.id)
+        }
         activeRevision = plan.revision
         running = true
         entry = nil
@@ -681,6 +692,7 @@ final class TaskSession {
                 if plan.provider.kind.engine != nil { self.output = "" }
                 self.error = error.localizedDescription
             }
+            self.agentInput.close()
             self.running = false
             self.finished?()
         }

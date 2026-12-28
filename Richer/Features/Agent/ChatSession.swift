@@ -13,7 +13,7 @@ struct ChatSession {
 
     struct Turn: Identifiable, Codable {
         let id: UUID
-        let question: String
+        var question: String
         var attachments: [String]
         let skill: String
         let skillID: String
@@ -75,6 +75,10 @@ struct ChatSession {
             return [.init(role: .user, content: parts.joined(separator: "\n")),
                     .init(role: .assistant, content: turn.answer)]
         }
+    }
+
+    mutating func appendInstruction(_ text:String) {
+        pending?.question += "\n\n" + text
     }
 
     mutating func begin(_ plan: TaskPlan, attachments: [String], inputs: [InputPicture] = []) {

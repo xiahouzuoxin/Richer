@@ -142,6 +142,11 @@ struct CodexExecution {
         }
         guard let turnID = (started["turn"] as? CodexObject)?["id"] as? String else { throw TaskIssue("Invalid Codex turn.") }
         turn = turnID
+        session.agentInput.connect(work.id) { item in
+            let extra: CodexObject = ["type":"text", "text":item.text, "text_elements":[]]
+            let args: CodexObject = ["threadId":id, "expectedTurnId":turnID, "input":[extra]]
+            try await server.interactiveSend(["id":item.id, "method":"turn/steer", "params":args])
+        }
         var answer = "", partial = "", active = ""
         var diffs = [String:String]()
         var last = ContinuousClock.now
@@ -154,6 +159,11 @@ struct CodexExecution {
             try check()
             let event = try await server.event()
             try check()
+            if event["method"] == nil, let key = event["id"] as? Int, key < -1 {
+                let result = event["result"] as? CodexObject
+                session.acknowledge(key,accepted:event["error"] == nil && result?["turnId"] as? String == turnID)
+                continue
+            }
             guard let method = event["method"] as? String, let data = event["params"] as? CodexObject else { continue }
             let same = data["threadId"] as? String == id && (data["turnId"] as? String ?? turnID) == turnID
             if let key = event["id"] {
@@ -165,7 +175,7 @@ struct CodexExecution {
                     let patch = diffs[data["itemId"] as? String ?? ""]
                     let detail = [data["reason"] as? String, data["cwd"] as? String, data["grantRoot"] as? String, command, patch].compactMap { $0 }.joined(separator:"\n")
                     guard command != nil || patch != nil, detail.utf8.count < 100_000 else {
-                        try await server.send(["id":key,"result":["decision":"decline"]]); continue
+                        try await server.interactiveSend(["id":key,"result":["decision":"decline"]]); continue
                     }
                     try await session.authorize(command == nil ? String(localized: "File changes") : String(localized: "Run command"),
                                                 detail: detail, destination: "Codex · " + directory.lastPathComponent)
@@ -184,7 +194,7 @@ struct CodexExecution {
                     result = ["action":confirm ? "accept" : "decline", "content":confirm ? CodexObject() as Any : NSNull(), "_meta":NSNull()]
                 default: try await server.reject(key); continue
                 }
-                try await server.send(["id":key,"result":result])
+                try await server.interactiveSend(["id":key,"result":result])
                 continue
             }
             guard same else { continue }

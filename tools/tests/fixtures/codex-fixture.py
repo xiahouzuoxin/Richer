@@ -48,6 +48,8 @@ for line in sys.stdin:
         text = p["input"][0]["text"]
         assert p["threadId"] == thread and "Result" not in text
         send(id=msg["id"],result={"turn":{"id":turn}})
+        if "test-live" in text:
+            continue
         if "fixture-one" in text:
             assert not resume and not ephemeral and not writable
             assert p["input"][-1]["type"] == "skill"
@@ -65,6 +67,14 @@ for line in sys.stdin:
             raise ValueError("Unexpected fixture")
     elif msg.get("id") in (501,502):
         assert msg["result"]["decision"] == "accept"
+        complete()
+    elif method == "turn/steer":
+        assert p["threadId"] == thread and p["expectedTurnId"] == turn
+        assert p["input"][0]["text"] == "addition"
+        if "reject" in text:
+            send(id=msg["id"],error={"code":-1,"message":"busy"})
+        else:
+            send(id=msg["id"],result={"turnId":turn})
         complete()
     elif method == "turn/interrupt":
         assert p == scope

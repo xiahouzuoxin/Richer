@@ -146,7 +146,7 @@ final class Coordinator {
     private func slot(_ vm: InputViewModel) -> TaskSlot {
         let session = vm.session
         let unsent = session.materials.items.contains { !session.sourceIDs.contains($0.id) }
-        if !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
+        if !session.agentInput.unconfirmed.isEmpty || !vm.followUps.isEmpty || !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
             || session.temporary || unsent || vm.isRecording || vm.parallel
             || (session.output.isEmpty && !session.notes.isEmpty) { return .draft(vm) }
         if !session.chat.turns.isEmpty { return .saved(session.chat.id) }

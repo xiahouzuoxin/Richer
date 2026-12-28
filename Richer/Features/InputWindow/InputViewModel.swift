@@ -39,7 +39,7 @@ final class InputViewModel {
     }
 
     var inProgress: Bool {
-        session.running || parallelBusy || hasDraft || session.pending != nil || session.retry != nil ||
+        session.running || parallelBusy || !followUps.isEmpty || !session.agentInput.unconfirmed.isEmpty || hasDraft || session.pending != nil || session.retry != nil ||
         (session.temporary && !session.chat.turns.isEmpty) ||
         session.materials.items.contains { material in
             !session.sourceIDs.contains(material.id) && !lanes.contains { $0.session.sourceIDs.contains(material.id) }
@@ -78,6 +78,80 @@ final class InputViewModel {
         let servers = (try? JSONDecoder().decode([MCPServer].self, from:data)) ?? []
         cachedServers = (data,servers)
         return servers
+    }
+
+    struct FollowUp: Identifiable {
+        let id = UUID()
+        let text: String
+        let revision: UUID
+        let models: [ProviderConfig]
+        let skills: [Skill]
+        let options: CodexOptions
+    }
+    private(set) var followUps = [FollowUp]()
+    private(set) var queuePaused = false
+    var nextSkill: Skill?
+
+    func enqueue(_ context: ModelContext) {
+        let text = inputText.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !text.isEmpty, session.running || parallelBusy else { return }
+        if session.agentInput.active != nil, nextSkill == nil, !parallel,
+           session.activeRevision == session.materials.revision {
+            session.agentInput.submit(text)
+            inputText = ""
+            return
+        }
+        followUps.append(FollowUp(text:text, revision:session.materials.revision,
+                                   models:selectedModels, skills:nextSkill.map { [$0] } ?? selectedSkills,
+                                   options:session.codexOptions))
+        inputText = ""
+        if !parallel {
+            session.finished = { [weak self] in self?.advanceQueue(context) }
+        }
+    }
+
+    func removeFollowUp(_ id: UUID, edit: Bool = false) {
+        guard let i = followUps.firstIndex(where:{ $0.id == id }), !edit || inputText.isEmpty else { return }
+        let item = followUps.remove(at:i)
+        if edit { inputText = item.text }
+        if followUps.isEmpty {
+            session.finished = nil
+            queuePaused = false
+        }
+    }
+
+    // Only build plans after commit so that the preceding reply is in context.
+    // A changed destination, review or failed run requires a fresh user action.
+    func advanceQueue(_ context: ModelContext) {
+        guard !queuePaused, !session.running, !parallelBusy, let item = followUps.first else { return }
+        queuePaused = true
+        guard session.error == nil, session.status != "Stopped",
+              lanes.allSatisfy({ $0.session.error == nil && $0.session.status != "Stopped" }),
+              session.materials.revision == item.revision, selectedModels == item.models,
+              session.codexOptions == item.options,
+              !(session.materials.items.contains(where: { $0.automaticPreview }) && Materials.requestsFullDocument(item.text))
+        else { return }
+        if let nextSkill, item.skills == [nextSkill] {
+            select(nextSkill)
+            self.nextSkill = nil
+            session.codexOptions.skill = nil
+        }
+        guard selectedSkills == item.skills, selectedModels == item.models else { return }
+        if parallel {
+            guard let batch = prepareLanes(submitted:item.text) else { return }
+            removeFollowUp(item.id)
+            queuePaused = false
+            execute(batch, context:context, consume:false)
+        } else {
+            do {
+                let plan = try session.makePlan(self,submitted:item.text)
+                guard !session.requiresReview(plan) else { return }
+                session.run(plan,store:providerStore,context:context)
+                guard session.running else { return }
+                removeFollowUp(item.id)
+                queuePaused = false
+            } catch { session.error = error.localizedDescription }
+        }
     }
 
     var multipleSkills = false
@@ -251,6 +325,10 @@ final class InputViewModel {
     }
 
     func resetForFreshInput() {
+        session.finished = nil
+        followUps.removeAll()
+        queuePaused = false
+        nextSkill = nil
         session.invalidate()
         session.temporary = false
         session.materials.clear()

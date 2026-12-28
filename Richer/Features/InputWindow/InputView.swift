@@ -20,7 +20,6 @@ struct InputView: View {
     @State private var showMCP = false
     @State private var showSkills = false
     @State private var dropping = false
-    @State private var importFiles = false
     @State private var batch: ComparisonBatch?
     @State private var pendingDrops = 0
     @State private var highlighted = 0
@@ -105,12 +104,6 @@ struct InputView: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $dropping) { providers in
             receive(providers)
             return true
-        }
-        .fileImporter(isPresented: $importFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) {
-            result in
-            do { session.materials.add(Material.files(try result.get())) } catch {
-                session.error = error.localizedDescription
-            }
         }
         .sheet(isPresented: $showComparison) {
             ComparisonSettingsView(store: viewModel.comparisonStore, library: viewModel.library, providerStore: viewModel.providerStore)
@@ -585,7 +578,17 @@ struct InputView: View {
     }
 
     private var attachButton: some View {
-        iconButton(systemName: "plus", help: "Attach files") { importFiles = true }
+        iconButton(systemName: "plus", help: "Attach files or folders") {
+            guard let window = NSApp.keyWindow else { return }
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = true
+            panel.allowsMultipleSelection = true
+            let task = session.chat.id
+            panel.beginSheetModal(for: window) { result in
+                if result == .OK && task == session.chat.id { session.materials.add(Material.files(panel.urls)) }
+            }
+        }
             .frame(width: 30, height: 30)
             .background(Color.primary.opacity(0.065), in: Circle())
     }

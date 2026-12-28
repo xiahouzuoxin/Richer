@@ -21,19 +21,11 @@ struct ConnectionMenu: View {
     @State private var modelID = ""
     @State private var refreshing = false
     @State private var refreshMessage = ""
-    private var filtered: [ProviderConfig] {
-        store.providers.filter {
-            $0.kind.isDictionaryKind == dictionary
-                && (query.isEmpty
-                    || ([$0.label, $0.kind.displayName] + $0.modelChoices)
-                        .joined(separator: " ").localizedCaseInsensitiveContains(query))
-        }
-    }
     var body: some View {
         Button {
             query = ""
             refreshMessage = ""
-            modelID = selected?.defaultModel ?? ""
+            customID = nil
             choosing = true
         } label: {
             AccentMenuLabel(title: title, limit: 210)
@@ -64,104 +56,126 @@ struct ConnectionMenu: View {
             }
     }
 
-    var pickerContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            TextField("Search models or accounts", text: $query).textFieldStyle(.roundedBorder)
-            if let selected, !dictionary,
-                let config = store.providers.first(where: { $0.id == selected.id })
-            {
-                HStack {
-                    TextField("Model ID", text: $modelID).textFieldStyle(.roundedBorder)
-                        .onSubmit { useModel(config) }
-                    Button("Use") { useModel(config) }
-                        .disabled(modelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                HStack {
-                    Menu("Available models") {
-                        ForEach(config.modelChoices, id: \.self) { model in
-                            Button(model) {
-                                modelID = model
-                                useModel(config)
-                            }
+    @State private var customID: UUID?
+    private var accounts: [ProviderConfig] {
+        store.providers.filter { $0.kind.isDictionaryKind == dictionary }
+    }
+
+    func models(for config: ProviderConfig) -> [String] {
+        let list = config.modelChoices
+        guard let selected, selected.id == config.id, !selected.defaultModel.isEmpty,
+              !list.contains(selected.defaultModel) else { return list }
+        return [selected.defaultModel] + list
+    }
+
+    var needsSearch: Bool {
+        let items = accounts
+        return items.count > 5 || (!dictionary && items.contains { models(for: $0).count > 12 })
+    }
+
+    private func matches(_ config: ProviderConfig) -> Bool {
+        query.isEmpty || config.label.localizedCaseInsensitiveContains(query)
+            || config.kind.displayName.localizedCaseInsensitiveContains(query)
+    }
+
+    private func row(_ config: ProviderConfig) -> some View {
+        let active = selected?.id == config.id
+        let current = active ? selected?.defaultModel ?? config.defaultModel : config.defaultModel
+        let options = models(for: config).filter { matches(config) || $0.localizedCaseInsensitiveContains(query) }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    var choice = config
+                    choice.defaultModel = current
+                    choose(choice)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: active ? "checkmark" : "circle").foregroundStyle(.tint).frame(width: 18)
+                        Text(verbatim: config.label).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 0)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                Menu {
+                    if !dictionary {
+                        Button("Enter model ID…") {
+                            modelID = current
+                            customID = config.id
                         }
                         if config.kind == .chatgpt {
-                            Divider()
-                            Button("Refresh models") { refresh(config) }.disabled(refreshing)
+                            Button("Refresh models") { refresh(config) }.disabled(refreshing || config.keychainKeyId == nil)
                         }
-                    }.menuStyle(.borderlessButton)
-                    if config.kind == .chatgpt {
-                        if refreshing { ProgressView().controlSize(.small) }
-                        else {
-                            Button { refresh(config) } label: { Image(systemName: "arrow.clockwise") }
-                                .help("Refresh models").accessibilityLabel("Refresh models")
-                        }
+                        Divider()
                     }
                     Button("Edit connection…") { edit(config) }
-                }
-                if !refreshMessage.isEmpty { Text(refreshMessage).font(.caption).foregroundStyle(.secondary) }
-                Divider()
+                    Button("Remove connection…", role: .destructive) {
+                        choosing = false
+                        removing = config
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }.menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden)
+                    .accessibilityLabel("Edit connection…")
             }
-            if filtered.isEmpty {
-                Text("No matching connections").foregroundStyle(.secondary).padding(.vertical, 6)
-            } else {
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(filtered) { config in
-                            HStack {
-                                Button {
-                                    var choice = config
-                                    if let selected, selected.id == config.id {
-                                        choice.defaultModel = selected.defaultModel
-                                    }
-                                    choose(choice)
-                                } label: {
-                                    HStack {
-                                        Image(systemName: selected?.id == config.id ? "checkmark" : "circle")
-                                            .foregroundStyle(.tint).frame(width: 18)
-                                        VStack(alignment: .leading) {
-                                            Text(config.label).fontWeight(.medium)
-                                            Text(
-                                                (selected?.id == config.id ? selected?.defaultModel : nil)
-                                                    ?? config.defaultModel
-                                            )
-                                            .foregroundStyle(.secondary).font(.callout)
-                                        }
-                                        Spacer()
-                                    }.lineLimit(1).contentShape(Rectangle())
-                                }.buttonStyle(.plain)
-                                Menu {
-                                    if !dictionary {
-                                        ForEach(
-                                            config.modelChoices,
-                                            id: \.self
-                                        ) { model in
-                                            Button(model) {
-                                                var copy = config
-                                                copy.defaultModel = model
-                                                choose(copy)
-                                            }
-                                        }
-                                        Divider()
-                                    }
-                                    Button("Edit connection…") {
-                                        edit(config)
-                                    }
-                                    Button("Remove connection…", role: .destructive) {
-                                        choosing = false
-                                        removing = config
-                                    }
-                                } label: {
-                                    Image(systemName: "ellipsis.circle")
-                                }
-                                .menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden)
-                            }.padding(8).background(
-                                Color.accentColor.opacity(selected?.id == config.id ? 0.1 : 0),
-                                in: .rect(cornerRadius: 8))
+            if !dictionary {
+                Menu {
+                    ForEach(options, id: \.self) { model in
+                        Button {
+                            var choice = config
+                            choice.defaultModel = model
+                            choose(choice)
+                        } label: {
+                            if model == current { Label(model, systemImage: "checkmark") }
+                            else { Text(verbatim: model) }
                         }
                     }
-                }.frame(height: min(210, CGFloat(filtered.count * 55)))
+                    if options.isEmpty {
+                        Button("Enter model ID…") { modelID = current; customID = config.id }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(verbatim: current.isEmpty ? String(localized: "Choose model") : current)
+                            .lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }.font(.callout).foregroundStyle(.tint)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).padding(.leading, 26)
+                    .help("Available models")
+                if customID == config.id {
+                    HStack {
+                        TextField("Model ID", text: $modelID).textFieldStyle(.roundedBorder)
+                            .onSubmit { useModel(config) }
+                        Button("Use") { useModel(config) }
+                            .disabled(modelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button { customID = nil } label: { Image(systemName: "xmark") }.help("Cancel")
+                    }
+                }
             }
-            Divider()
+        }.padding(8).background(Color.accentColor.opacity(active ? 0.1 : 0), in: .rect(cornerRadius: 8))
+    }
+
+    var pickerContent: some View {
+        let visible = accounts.filter { config in
+            matches(config) || (!dictionary && models(for: config).contains { $0.localizedCaseInsensitiveContains(query) })
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            if needsSearch || !query.isEmpty {
+                TextField("Search models or accounts", text: $query).textFieldStyle(.roundedBorder)
+            }
+            if visible.isEmpty {
+                if !query.isEmpty { Text("No matching connections").foregroundStyle(.secondary) }
+            } else {
+                if visible.count <= 3 {
+                    VStack(spacing: 4) { ForEach(visible) { config in row(config) } }
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 4) { ForEach(visible) { config in row(config) } }
+                    }.frame(height: 236)
+                }
+                Divider()
+            }
+            if refreshing { ProgressView().controlSize(.small) }
+            if !refreshMessage.isEmpty { Text(refreshMessage).font(.caption).foregroundStyle(.secondary) }
+
             if dictionary {
                 Button("Connect Eudic…") { create(.eudic) }
             } else {
@@ -226,7 +240,7 @@ struct ConnectionMenu: View {
                 let models = try await ChatGPTAuth.shared.models(account: account)
                 guard !models.isEmpty else { throw TaskIssue("No models returned. Enter a model ID manually.") }
                 store.cacheModels(models.map(\.id), for: config)
-                refreshMessage = String(localized: "Updated. Choose a model from Available models.")
+                refreshMessage = String(localized: "Model list updated.")
             } catch { refreshMessage = error.localizedDescription }
         }
     }

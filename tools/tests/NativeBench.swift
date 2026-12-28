@@ -39,6 +39,16 @@ private struct StreamFixture: LLMClient {
         }
     }
     func now() -> Double { CACurrentMediaTime() * 1000 }
+    func footprint() -> Int {
+        var info = task_vm_info()
+        var size = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / 4)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(size)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &size)
+            }
+        }
+        return result == KERN_SUCCESS ? Int(info.phys_footprint) / 1024 : -1
+    }
     func rss() -> Int {
         var info = mach_task_basic_info()
         var size = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / 4)
@@ -84,20 +94,32 @@ private struct StreamFixture: LLMClient {
         let controller = InputWindowController()
         func makeVM() -> InputViewModel {
             InputViewModel(
-                providerStore: store, comparisonStore: ComparisonStore(),
+                providerStore: store, comparisonStore: ComparisonStore(defaults: preferences),
                 library: SkillLibrary(defaults: preferences),
                 session: TaskSession { _, _ in StreamFixture() })
         }
         let vm = makeVM()
-        let prep = now()
-        controller.prepare(viewModel: vm, modelContainer: container, onOpenHistory: {})
-        try await Task.sleep(for: .milliseconds(40))
-        print("prepare_including_settle_ms", now() - prep)
-        guard controller.panel?.isVisible == false else { throw TaskIssue("Prewarming showed the panel") }
+        print("startup_KiB", footprint(), "rss_KiB", rss())
         let start = now()
         controller.show(viewModel: vm, modelContainer: container, onOpenHistory: {})
         let (panel, editor) = try await ready(controller)
         print("first_panel_ms", now() - start, "screens", NSScreen.screens.count, "key", panel.isKeyWindow)
+        let repository = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: repository) }
+        let fixture = Data(String(repeating: "let example = 1\n", count: 512).utf8)
+        for i in 0..<4096 {
+            try fixture.write(to: repository.appendingPathComponent("\(i).swift"))
+        }
+        let base = footprint()
+        let attach = now()
+        let item = try await MaterialReader.shared.read(Material.files([repository])[0])
+        guard let folder = item.folder, item.text.isEmpty, item.bytes == 0 else { throw TaskIssue("Eager folder read") }
+        print("folder_4096_files_attach_ms", now() - attach, "delta_KiB", footprint() - base)
+        let scan = now()
+        let result = try await folder.run(.init(folder: 1, action: "search", query: "absent keyword"))
+        guard result.contains("Partial") else { throw TaskIssue("Scan budget exceeded") }
+        print("bounded_search_ms", now() - scan, "delta_KiB", footprint() - base)
         let label = NSTextField(labelWithString: "Richer offline test 2026")
         label.font = .systemFont(ofSize: 36)
         label.frame = CGRect(x: 0, y: 0, width: 520, height: 72)
@@ -166,6 +188,7 @@ private struct StreamFixture: LLMClient {
             let sorted = values.sorted()
             print(key, "p50", sorted[49], "p95", sorted[94], "max", sorted[99])
         }
+        print("after_load_KiB", footprint(), "rss_KiB", rss())
         controller.close()
         let instances = NSHashTable<InputViewModel>.weakObjects()
         for i in 1...50 {
@@ -183,7 +206,17 @@ private struct StreamFixture: LLMClient {
             }
         }
         try await Task.sleep(for: .seconds(1))
-        print("retained_after_settle", instances.allObjects.count)
+        print("retained_after_settle", instances.allObjects.count, "footprint_KiB", footprint())
+        vm.inputText = "preserve my draft"
+        controller.prepare(viewModel: vm, modelContainer: container, onOpenHistory: {})
+        controller.minimize()
+        try await Task.sleep(for: .seconds(6))
+        guard controller.panel == nil, controller.viewModel === vm else { throw TaskIssue("Hidden window retained") }
+        let restore = now()
+        controller.prepare(viewModel: vm, modelContainer: container, onOpenHistory: {})
+        guard controller.panel != nil, vm.inputText == "preserve my draft" else { throw TaskIssue("Draft lost") }
+        print("restore_draft_ms", now() - restore)
+        controller.close()
         guard keys == 100 else { throw TaskIssue("Lost key window") }
         try await load.value
         print("vision_and_pdf_samples", 100)

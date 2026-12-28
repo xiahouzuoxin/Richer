@@ -5,6 +5,7 @@ import SwiftUI
 final class InputWindowController: NSObject, NSWindowDelegate {
     private(set) var panel: InputPanel?
     private(set) var viewModel: InputViewModel?
+    private var retirement: Task<Void, Never>?
     private var globalMonitor: Any?
     private var isPinned: Bool = false
     var onCloseTasks: () -> Void = {}
@@ -32,6 +33,8 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         viewModel: InputViewModel, modelContainer: ModelContainer,
         onOpenHistory: @escaping @MainActor () -> Void
     ) {
+        retirement?.cancel()
+        retirement = nil
         if panel != nil && self.viewModel === viewModel { return }
         self.viewModel?.resize = { _ in }
         self.viewModel?.hide = {}
@@ -84,7 +87,9 @@ final class InputWindowController: NSObject, NSWindowDelegate {
 
     /// Full close: tear the panel down and let next show() create a fresh one.
     func close() {
-        guard panel != nil else { return }
+        retirement?.cancel()
+        retirement = nil
+        guard panel != nil || viewModel != nil else { return }
         removeOutsideMonitor()
         onCloseTasks()
         isPinned = false
@@ -92,24 +97,42 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         viewModel?.session.stop()
         viewModel?.session.materials.clear()
         viewModel?.stopDictation()
+        releasePanel()
+        viewModel = nil
+        restoreActivationPolicy()
+    }
+
+    private func releasePanel() {
         panel?.delegate = nil
         panel?.initialFirstResponder = nil
         panel?.makeFirstResponder(nil)
         panel?.close()
         panel?.contentView = nil
         panel = nil
-        viewModel = nil
-        restoreActivationPolicy()
+        // Let AppKit finish releasing backing stores before returning idle heap pages.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.3) {
+            _ = malloc_zone_pressure_relief(nil, 0)
+        }
     }
 
-    /// Hide without destroying: next show() reuses the panel and preserves all state
-    /// (typed text, expanded cards, streamed results).
+    /// Keep short hides instant, then release the presentation, never the draft.
     func minimize() {
         guard let panel else { return }
         removeOutsideMonitor()
         viewModel?.stopDictation()
         panel.orderOut(nil)
         restoreActivationPolicy()
+        retirement?.cancel()
+        retirement = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard let self, let panel = self.panel, !panel.isVisible, let vm = self.viewModel else { return }
+                guard panel.attachedSheet == nil, !vm.session.running, !vm.isRecording,
+                      !vm.comparisons.values.contains(where: { $0.isStreaming }) else { continue }
+                self.releasePanel()
+                return
+            }
+        }
     }
 
     private func restoreActivationPolicy() {

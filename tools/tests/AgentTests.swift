@@ -90,7 +90,7 @@ import SwiftUI
             try await Task.sleep(for: .milliseconds(20))
         }
         precondition(files.items.count == 4 && files.issue != nil)
-        precondition(files.items[1].error != nil && files.items[2].error != nil)
+        precondition(files.items[1].error != nil && files.items[2].folder != nil)
         files.remove(files.items[2].id)
         files.remove(files.items[1].id)
         precondition(files.issue == nil && files.items[1].text.contains("[p.1]"))
@@ -183,6 +183,7 @@ import SwiftUI
         label.cacheDisplay(in: label.bounds, to: bitmap)
         let png = bitmap.representation(using: .png, properties: [:])!
         try await testFiles(folder: folder, pdf: pdf, png: png)
+        try await testRepository(folder, store, config)
         let photo = Material(name: "sample.png", source: .image(png))
         direct.materials.add([photo])
         for _ in 0..<500 where direct.materials.items.last?.ready != true {
@@ -843,6 +844,22 @@ import SwiftUI
             try await snapshot("connection", MCPServerEditor(server: demoServer, existing: [], save: { _ in }), 500, 275)
             try await snapshot("orderSkills", SettingsScene(initial: .skills), 950, 640)
             try await snapshot("orderProviders", SettingsScene(initial: .providers), 950, 640)
+            let oneSuite = suite + ".single"
+            let onePrefs = UserDefaults(suiteName: oneSuite)!
+            defer { onePrefs.removePersistentDomain(forName: oneSuite) }
+            let single = ProviderStore(defaults: onePrefs)
+            var pickerAccount = fixture.providers.first { $0.kind == .chatgpt }!
+            pickerAccount.label = "ChatGPT"
+            pickerAccount.defaultModel = "gpt-6.2-astra"
+            pickerAccount.availableModels = ["other-model"]
+            single.add(pickerAccount)
+            let quick = ConnectionMenu(store: single, selected: pickerAccount, select: { _ in })
+            precondition(!quick.needsSearch && quick.models(for: pickerAccount).contains("other-model"))
+            try await snapshot("quick", quick.pickerContent, 310, 218)
+            pickerAccount.availableModels = (1...15).map { "test-\($0)" }
+            single.update(pickerAccount)
+            precondition(quick.needsSearch)
+            print("PASS: compact single account and automatic search for large model catalogs")
             try await snapshot(
                 "models", ConnectionMenu(store: fixture, selected: fixture.activeProvider, select: { _ in }).pickerContent, 310, 465)
             try await snapshot("providers", SettingsScene(initial: .providers), 900, 548)
@@ -1068,5 +1085,85 @@ extension AgentTests {
             precondition((try? DocumentReader.read(data, name: "pretend.txt")) == nil)
         }
         print("PASS: DOCX, XLSX shared and numeric cells, PPTX, OpenDocument, binary, archive and DTD rejection")
+    }
+}
+
+private struct RepositoryFixture: LLMClient {
+    func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
+        AsyncThrowingStream { stream in
+            let context = request.messages.dropFirst().map(\.content).joined(separator: "\n")
+            precondition(!context.contains("NEVER_SEND") && !context.contains("/private/"))
+            let answer: String
+            if request.messages[0].content.contains("Decide whether a tool") {
+                if context.contains("2: return 42") { answer = #"{"done":true}"# }
+                else if context.contains("Sources/value.swift:1:") {
+                    answer = #"{"folder":1,"action":"read","path":"Sources/value.swift","start":2,"count":1}"#
+                } else if context.contains("Sources/") {
+                    answer = #"{"folder":1,"action":"search","query":"func value"}"#
+                } else {
+                    precondition(!context.contains("value.swift"))
+                    answer = #"{"folder":1,"action":"list","path":""}"#
+                }
+            } else {
+                precondition(context.contains("2: return 42"))
+                answer = "42"
+            }
+            stream.yield(.init(text: answer))
+            stream.finish()
+        }
+    }
+}
+
+extension AgentTests {
+    @MainActor static func testRepository(_ parent: URL, _ store: ProviderStore, _ config: ProviderConfig) async throws {
+        let folder = parent.appendingPathComponent("Repo")
+        let fm = FileManager.default
+        for name in ["Sources", "node_modules", ".git"] {
+            try fm.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.writeObjects([folder as NSURL])
+        let task = TaskSession(clientFactory: { _, _ in RepositoryFixture() })
+        let vm = InputViewModel(providerStore: store, comparisonStore: ComparisonStore(), library: SkillLibrary(), session: task)
+        task.override = config
+        task.materials.add(Material.pasteboard(board))
+        for _ in 0..<200 where task.materials.items.first?.ready != true { try await Task.sleep(for: .milliseconds(5)) }
+        guard let item = task.materials.items.first, let repo = item.folder else { fatalError("Missing folder") }
+        precondition(item.text.isEmpty && item.bytes == 0 && task.materials.issue == nil)
+        let code = "func value() {\nreturn 42\n}\nNEVER_SEND"
+        try Data(code.utf8).write(to: folder.appendingPathComponent("Sources/value.swift"))
+        let outside = parent.appendingPathComponent("outside.txt")
+        try Data("NEVER_SEND".utf8).write(to: outside)
+        try fm.createSymbolicLink(at: folder.appendingPathComponent("jump"), withDestinationURL: parent)
+        try fm.createSymbolicLink(at: folder.appendingPathComponent("link"), withDestinationURL: outside)
+        try fm.linkItem(at: outside, to: folder.appendingPathComponent("hard"))
+        try Data("*.local\n/Sources/ignored.swift\n".utf8).write(to: folder.appendingPathComponent(".gitignore"))
+        try Data("omitted.swift\n".utf8).write(to: folder.appendingPathComponent("Sources/.gitignore"))
+        for name in ["config.local", "Sources/ignored.swift", "Sources/omitted.swift", ".env", "cert.pem", ".git/config", "node_modules/private", "credentials.json"] {
+            try Data("func value NEVER_SEND".utf8).write(to: folder.appendingPathComponent(name))
+        }
+        try Data([0,1,2] + Array("NEVER_SEND".utf8)).write(to: folder.appendingPathComponent("binary.txt"))
+        for path in ["config.local","Sources/ignored.swift","Sources/omitted.swift","../outside.txt",outside.path,"jump/outside.txt","link","hard",".env","cert.pem","node_modules/private",".git/config","binary.txt","credentials.json","Sources/../../outside.txt"] {
+            let text = try await repo.run(.init(folder:1,action:"read",path:path))
+            precondition(!text.contains("NEVER_SEND"),path)
+        }
+        let listing = try await repo.run(.init(folder:1,action:"list"))
+        precondition(listing.contains("Sources/") && !listing.contains("jump") && !listing.contains("cert.pem"))
+        print("PASS: folder paste, zero-content attachment, live listing and traversal, hidden, link, key, dependency and binary exclusions")
+        vm.inputText = "What does the value function return?"
+        let plan = try task.makePlan(vm)
+        precondition(plan.privateSession && plan.runtime != nil && !plan.original.contains("42"))
+        let db = try ModelContainer(for: HistoryEntry.self, configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        task.run(plan,store:store,context:db.mainContext)
+        for _ in 0..<200 where task.running { try await Task.sleep(for:.milliseconds(10)) }
+        precondition(task.output == "42" && task.steps.count == 3,task.error ?? task.status)
+        let records = try db.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
+        precondition(records == 0)
+        task.materials.remove(item.id)
+        precondition(plan.runtime?.current() == false)
+        vm.resetForFreshInput()
+        precondition(task.materials.items.isEmpty)
+        print("PASS: on-demand list, literal search, requested line only, no history, removal invalidates plans, fresh task isolation")
     }
 }

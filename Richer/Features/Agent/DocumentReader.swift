@@ -34,7 +34,7 @@ enum DocumentReader {
         return try decode(data, name: name)
     }
 
-    private static func readable(_ text: String) -> Bool {
+    static func readable(_ text: String) -> Bool {
         !text.unicodeScalars.contains {
             switch $0.value {
             case 0...8, 11, 14...26, 28...31, 127...159, 0xfffe, 0xffff: return true

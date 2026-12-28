@@ -1,6 +1,12 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "On demand": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "按需读取"}}}},
+    "Folder unavailable. Choose a local folder directly.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "无法访问此文件夹，请直接选择本地目录。"}}}},
+    "Only attach trusted folders. Hidden files, links and common keys are excluded. Other private files may still be readable.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请仅添加可信文件夹。已排除隐藏文件、链接和常见密钥文件，其他私密文件仍可能被读取。"}}}},
+    "When you run a task, the model can list files, search text and request excerpts. Names and excerpts go to the selected provider. Remove the folder to end access.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "运行任务后，模型可以列出文件、搜索文本、按行读取片段。文件名与片段会发送给所选服务商。移除文件夹即可停止访问。"}}}},
+    "Read-only · This task": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "只读 · 仅本任务"}}}},
+    "Attach files or folders": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "添加文件或文件夹"}}}},
     "Compare": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "并行对比"}}}},
     "Auto-select skill": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "自动选择技能"}}}},
     "Configure comparison…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "配置对比…"}}}},
@@ -141,7 +147,7 @@
     "Sign in through your browser. Save to use the new login without opening the old Keychain entry." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在浏览器中重新登录，保存后启用新凭据，无需读取旧钥匙串条目。"}}}},
     "Reconnect ChatGPT…" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "重新连接 ChatGPT…"}}}},
     "%lld models" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 个模型"}}}},
-    "Updated. Choose a model from Available models." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已刷新，请在可用模型中选择。"}}}},
+    "Model list updated." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "模型列表已更新。"}}}},
     "Enter model ID…" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "输入模型 ID…"}}}},
     "The base prompt is shared with Skills. Tone and length are optional." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "基础提示词与技能同步，语气和长度按需添加。"}}}},
     "Enter a token for this endpoint." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请为此地址输入密钥。"}}}},

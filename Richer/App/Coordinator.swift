@@ -52,14 +52,6 @@ final class Coordinator {
         comparisonStore.onChange = { [weak self] in self?.bindShortcuts() }
         skills.onChange = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
-        // Prepare the native editor after the menu bar is installed. Do not
-        // activate the app, touch the pasteboard or start a model request.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.inputController.panel == nil, let container = self.modelContainer else { return }
-            self.inputController.prepare(
-                viewModel: self.makeInput(), modelContainer: container,
-                onOpenHistory: { [weak self] in self?.openHistoryWindow() })
-        }
     }
 
     private func registerShortcuts() {

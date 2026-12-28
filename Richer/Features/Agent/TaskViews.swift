@@ -2,6 +2,23 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct AttachmentThumbnail: View {
+    let data: Data
+    @State private var thumbnail: CGImage?
+    var body: some View {
+        Group {
+            if let thumbnail {
+                Image(decorative: thumbnail, scale: 2).resizable().scaledToFill()
+            } else { Image(systemName: "photo") }
+        }
+        .frame(width: 36, height: 26).clipShape(.rect(cornerRadius: 4))
+        .task(id: data) {
+            let result = await ConversationPicture.thumbnail(data, size: 80)
+            if !Task.isCancelled { thumbnail = result }
+        }
+    }
+}
+
 struct MaterialsBar: View {
     @Bindable var materials: Materials
     @State private var preview: Material?
@@ -14,13 +31,12 @@ struct MaterialsBar: View {
                         Button {
                             preview = item
                         } label: {
-                            if let data = item.jpeg, let image = NSImage(data: data) {
-                                Image(nsImage: image).resizable().scaledToFill().frame(width: 36, height: 26)
-                                    .clipShape(.rect(cornerRadius: 4))
+                            if let data = item.jpeg {
+                                AttachmentThumbnail(data: data)
                                 Text(verbatim: item.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 145)
                             } else {
-                                Label(item.name, systemImage: !item.usable && (item.ready || item.error != nil)
-                                    ? "exclamationmark.triangle" : "doc.text")
+                                Label(item.folder == nil ? item.name : item.name + " · " + String(localized: "On demand"), systemImage: !item.usable && (item.ready || item.error != nil)
+                                    ? "exclamationmark.triangle" : item.folder == nil ? "doc.text" : "folder")
                                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 175)
                             }
                         }.help(item.error ?? "Preview")
@@ -63,7 +79,7 @@ struct MaterialPreview: View {
     @State private var end = 1
     var body: some View {
         VStack(alignment: .leading) {
-            Label(item.name, systemImage: item.type == "PDF" ? "doc.richtext" : "doc.text").font(
+            Label(item.name, systemImage: item.folder != nil ? "folder" : item.type == "PDF" ? "doc.richtext" : "doc.text").font(
                 .title3.weight(.semibold))
             if let format = item.format {
                 Text(verbatim: format + " · " + ByteCountFormatter.string(fromByteCount: Int64(item.bytes), countStyle: .file))
@@ -92,10 +108,17 @@ struct MaterialPreview: View {
                     end = item.range?.upperBound ?? max(1, min(100, item.pages))
                 }
             }
-            ScrollView {
-                Text(item.text).textSelection(.enabled).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-            }.background(.background, in: .rect(cornerRadius: 10))
+            if item.folder != nil {
+                Label("Read-only · This task", systemImage: "lock").foregroundStyle(.secondary)
+                Text("When you run a task, the model can list files, search text and request excerpts. Names and excerpts go to the selected provider. Remove the folder to end access.")
+                Text("Only attach trusted folders. Hidden files, links and common keys are excluded. Other private files may still be readable.").foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                ScrollView {
+                    Text(item.text).textSelection(.enabled).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                }.background(.background, in: .rect(cornerRadius: 10))
+            }
             HStack {
                 Button("Retry") {
                     materials.load(item, range: item.range)
@@ -253,6 +276,7 @@ struct TaskResultView: View {
             }
             if !session.steps.isEmpty {
                 Text(verbatim: session.steps.joined(separator: " → ")).font(.caption).lineLimit(2).foregroundStyle(.secondary)
+                    .help(session.steps.joined(separator: "\n"))
             }
             if let grant = session.grant { ToolGrantView(session: session, grant: grant) }
             if let error = session.error { Text(error).foregroundStyle(.orange).textSelection(.enabled) }

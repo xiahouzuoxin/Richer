@@ -11,7 +11,8 @@ struct Material: Identifiable, Sendable {
     }
     let id = UUID()
     let name: String
-    let source: Source
+    var source: Source
+    var folder: FolderSource?
     var text = ""
     var bytes = 0
     var pages = 0
@@ -30,8 +31,8 @@ struct Material: Identifiable, Sendable {
         case .file(let url): return url.pathExtension.lowercased() == "pdf" ? "PDF" : "File"
         }
     }
-    var usable: Bool { ready && error == nil && (!text.isEmpty || (includeImage && jpeg != nil)) }
-    var payload: String { "[\(name)]\n" + text }
+    var usable: Bool { ready && error == nil && (folder != nil || !text.isEmpty || (includeImage && jpeg != nil)) }
+    var payload: String { folder == nil ? "[\(name)]\n" + text : "[Read-only folder: \(name)]" }
 }
 
 struct TaskIssue: LocalizedError {
@@ -55,9 +56,17 @@ actor MaterialReader {
         case .image(let bytes): data = bytes
         case .file(let url):
             let attrs = try url.resourceValues(forKeys: [
-                .isRegularFileKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey,
+                .isDirectoryKey, .isRegularFileKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey,
             ])
-            guard attrs.isRegularFile == true else { throw TaskIssue(String(localized: "Choose a file, not a folder.")) }
+            if attrs.isDirectory == true {
+                item.folder = try FolderSource(url)
+                item.detectedType = "Text"
+                item.includeImage = false
+                item.ready = true
+                item.bytes = 0
+                return item
+            }
+            guard attrs.isRegularFile == true else { throw DocumentReader.binary }
             guard attrs.ubiquitousItemDownloadingStatus != .notDownloaded else {
                 throw TaskIssue("Download in Finder first.")
             }
@@ -122,6 +131,8 @@ actor MaterialReader {
             else { throw DocumentReader.invalid }
             item.jpeg = NSBitmapImageRep(cgImage: image).representation(
                 using: .jpeg, properties: [.compressionFactor: 0.87])
+            // Clipboard TIFF/PNG originals can be much larger than the bounded vision attachment.
+            if case .image = item.source, let jpeg = item.jpeg { item.source = .image(jpeg) }
             do { item.text = try await OCRService.recognize(image) } catch OCRError.noText { item.text = "" }
         }
         guard item.text.utf8.count <= Self.maxBytes else { throw DocumentReader.tooLarge }
@@ -181,6 +192,7 @@ final class Materials {
         reads[item.id]?.cancel()
         revision = UUID()
         var pending = item
+        pending.folder = nil
         pending.text = ""
         pending.jpeg = nil
         pending.detectedType = nil

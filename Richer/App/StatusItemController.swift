@@ -4,9 +4,19 @@ import SwiftUI
 @MainActor
 final class StatusItemController: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let popover = NSPopover()
+    private let coordinator: Coordinator
+    private let container: ModelContainer
+    private lazy var popover: NSPopover = {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(
+            rootView: MenuBarContent().environment(coordinator).modelContainer(container))
+        return popover
+    }()
 
     init(coordinator: Coordinator, container: ModelContainer) {
+        self.coordinator = coordinator
+        self.container = container
         super.init()
         guard let button = item.button else { return }
         button.image = NSImage(named: "MenuBarIcon")
@@ -21,10 +31,6 @@ final class StatusItemController: NSObject {
         target.reveal = { [weak coordinator] in coordinator?.openInputWindow() }
         target.receive = { [weak coordinator] in coordinator?.attach($0) }
         button.addSubview(target)
-        popover.behavior = .transient
-        popover.contentViewController = NSHostingController(
-            rootView: MenuBarContent()
-                .environment(coordinator).modelContainer(container))
     }
 
     @objc private func toggle() {

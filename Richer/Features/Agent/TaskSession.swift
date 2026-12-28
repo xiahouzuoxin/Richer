@@ -228,7 +228,7 @@ final class TaskSession {
             throw TaskIssue(String(localized: "Choose a vision model or use OCR only."))
         }
         let sourceSize = items.reduce(0, { $0 + $1.text.utf8.count })
-        if sourceSize > 110_000, skill.id == "summary", sourceSize <= 600_000, images.isEmpty, input.utf8.count < 4000 {
+        if !items.contains(where: { $0.folder != nil }), sourceSize > 110_000, skill.id == "summary", sourceSize <= 600_000, images.isEmpty, input.utf8.count < 4000 {
             let batches = Self.summaryBatches(
                 items: items, model: provider.defaultModel, instruction: skill.instruction, input: input)
             return TaskPlan(
@@ -364,7 +364,7 @@ final class TaskSession {
         error = nil
         retry = nil
         steps = []
-        if plan.runtime != nil && (!routing.servers.isEmpty) { privateTools = true }
+        if plan.runtime != nil && (!routing.servers.isEmpty || materials.items.contains { $0.folder != nil }) { privateTools = true }
         if retainsConversation && plan.skill.id != "dictionary" {
             let fresh = materials.items.filter { !displayedIDs.contains($0.id) }
             let inputs = fresh.compactMap { item in
@@ -421,7 +421,8 @@ final class TaskSession {
                         self.pictures = []
                         self.textParts = nil
                         var answer = ""
-                        var last = ContinuousClock.now
+                        var last: ContinuousClock.Instant?
+                        var embeddedImage = false
                         for try await delta in client.stream(request) {
                             try Task.checkCancellation()
                             if let image = delta.image, self.pictures.count < 4 {
@@ -429,8 +430,13 @@ final class TaskSession {
                                 self.pictures.append(image)
                             }
                             answer += delta.text
-                            if self.output.isEmpty || last.duration(to: .now) >= .milliseconds(32) {
-                                self.output = VisualAnswer.preview(cleaner.clean(answer, streaming: true))
+                            // A data URL has no more visible preview until final parsing.
+                            guard !embeddedImage else { continue }
+                            let interval: Duration = answer.utf8.count > 12_000 ? .milliseconds(125) : .milliseconds(50)
+                            if last == nil || last!.duration(to: .now) >= interval {
+                                let value = cleaner.clean(answer, streaming: true)
+                                embeddedImage = value.contains("data:image/")
+                                self.output = embeddedImage || !self.pictures.isEmpty ? VisualAnswer.preview(value) : value
                                 last = .now
                             }
                         }

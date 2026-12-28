@@ -30,7 +30,21 @@ final class InputViewModel {
     var nextTask: (() -> Void)?
     var resize: (CGFloat) -> Void = { _ in }
     var hide: () -> Void = {}
-    var inputText: String = ""
+    private(set) var hasDraft = false
+    var inputText: String = "" {
+        didSet {
+            // The sidebar only needs draft membership on empty/nonempty transitions.
+            if oldValue.isEmpty != inputText.isEmpty { hasDraft = !inputText.isEmpty }
+        }
+    }
+
+    var inProgress: Bool {
+        session.running || parallelBusy || hasDraft || session.pending != nil || session.retry != nil ||
+        (session.temporary && !session.chat.turns.isEmpty) ||
+        session.materials.items.contains { material in
+            !session.sourceIDs.contains(material.id) && !lanes.contains { $0.session.sourceIDs.contains(material.id) }
+        }
+    }
     var pinned: Bool = false
     var standard = false
     var switchWindow: () -> Void = {}

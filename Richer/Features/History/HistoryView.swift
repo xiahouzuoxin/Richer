@@ -1,9 +1,8 @@
 import SwiftData
 import SwiftUI
 
-struct HistoryView: View {
+struct HistoryPreferences: View {
     @Environment(\.modelContext) private var context
-    @Environment(Coordinator.self) private var coordinator
     @AppStorage(HistoryWriter.retentionKey) private var days = 0
     @AppStorage(HistoryWriter.enabledKey) private var save = true
     @AppStorage(HistoryWriter.toolsKey) private var tools = true
@@ -14,12 +13,12 @@ struct HistoryView: View {
     @State private var failure: String?
 
     var body: some View {
-        Form {
+        Group {
             Section {
                 Toggle("Save chat history", isOn:$save)
                 Toggle("Save chats using MCP", isOn:$tools).disabled(!save)
                 Toggle("Remember local file paths", isOn:$paths).disabled(!save)
-            } footer: {
+            } header: { Text("History") } footer: {
                 Text("Richer keeps visible answers, file names and tool activity locally. Answers may quote private data. Original attachments and raw tool responses are excluded. Local agents may keep their own history.")
             }
             Section {
@@ -33,11 +32,9 @@ struct HistoryView: View {
                     Text("1 day").tag(1)
                     ForEach([7,30,90,365], id:\.self) { Text("\($0) days").tag($0) }
                 }
-                Button("Search chats") { coordinator.openHistoryWindow() }
                 Button("Clear history…", role:.destructive) { clear = true }
             }
         }
-        .formStyle(.grouped)
         .onChange(of:days) { _,_ in NotificationCenter.default.post(name:HistoryWriter.retentionChanged,object:nil) }
         .confirmationDialog("Delete expired sessions?", isPresented:$confirm) {
             Button("Apply and delete", role:.destructive) {
@@ -114,6 +111,7 @@ struct SessionSidebar: View {
     @Environment(\.modelContext) private var context
     @Environment(\.openSettings) private var settings
     @AppStorage("richer.groupByAgent") private var agents = true
+    @State private var selection: Task<Void, Never>?
     @State private var rows = [SessionSummary]()
     @State private var query = ""
     @State private var limit = 30
@@ -147,16 +145,15 @@ struct SessionSidebar: View {
                 }
             }.padding(7).background(.quaternary,in:.rect(cornerRadius:8)).padding(.horizontal,10)
             List {
-                let live = coordinator.liveSessions.filter { vm in
-                    vm.session.running || vm.parallelBusy || !vm.inputText.isEmpty || vm.session.temporary || vm.session.chat.turns.isEmpty || vm.session.pending != nil || vm.session.retry != nil || vm.session.materials.items.contains { !vm.session.sourceIDs.contains($0.id) }
-                }
+                let live = coordinator.liveSessions.filter(\.inProgress)
                 if query.isEmpty && !live.isEmpty {
                     Section("In progress") {
                         ForEach(live,id:\.session.chat.id) { vm in
                             Button { select(vm.session.chat.id) } label: {
-                                Label(liveTitle(vm),
-                                      systemImage:vm.session.running || vm.parallelBusy ? "ellipsis.circle" : "pencil")
-                                    .lineLimit(1).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                                LiveChatLabel(vm:vm)
+                                    .padding(.horizontal,6).padding(.vertical,5)
+                                    .background(state.selected == vm.session.chat.id ? Color.accentColor.opacity(0.18) : .clear,
+                                                in:.rect(cornerRadius:7))
                             }.buttonStyle(.plain)
                         }
                     }
@@ -170,7 +167,7 @@ struct SessionSidebar: View {
                 }
                 if rows.count > limit {
                     Button("Load more chats") { limit += 30 }.buttonStyle(.link)
-                } else if rows.isEmpty && live.isEmpty {
+                } else if rows.isEmpty && (live.isEmpty || !query.isEmpty) {
                     Text(query.isEmpty ? "No history yet" : "No matching chats").foregroundStyle(.secondary)
                 }
             }.listStyle(.sidebar).scrollContentBackground(.hidden)
@@ -180,10 +177,10 @@ struct SessionSidebar: View {
             }.buttonStyle(.plain).padding(14)
         }
         .background { RicherSurface().overlay(Color.primary.opacity(0.035)) }
-        .overlay(alignment:.trailing) { Rectangle().fill(.separator).frame(width:1) }
         .onChange(of:state.searchRequest, initial:true) { _,value in
             if value > 0 { query = ""; focused = true }
         }
+        .onDisappear { selection?.cancel() }
         .onChange(of:query) { _,_ in limit = 30; rows = [] }
         .onReceive(NotificationCenter.default.publisher(for:HistoryWriter.changed)) { _ in revision += 1 }
         .task(priority:.utility) {
@@ -219,12 +216,6 @@ struct SessionSidebar: View {
         Binding(get:{ !collapsed.contains(name) },set:{ if $0 { collapsed.remove(name) } else { collapsed.insert(name) } })
     }
 
-    private func liveTitle(_ vm: InputViewModel) -> String {
-        let name = vm.inputText.isEmpty ? vm.session.lastInput : vm.inputText
-        if !name.isEmpty { return String(name.prefix(60)) }
-        return vm.session.materials.items.first?.name ?? String(localized:"Draft")
-    }
-
     private func group(_ row: SessionSummary) -> String {
         if row.pinned { return String(localized:"Pinned") }
         if agents { return AgentEngine(rawValue:row.agent)?.title ?? "Richer" }
@@ -236,8 +227,13 @@ struct SessionSidebar: View {
         groups.keys.sorted { (groups[$0]?.first?.pinnedAtOrDate ?? .distantPast) > (groups[$1]?.first?.pinnedAtOrDate ?? .distantPast) }
     }
     private func select(_ id: UUID) {
-        do { try coordinator.selectSession(id,context:context); focused = false }
-        catch { failure = error.localizedDescription }
+        selection?.cancel()
+        focused = false
+        selection = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            do { try await coordinator.selectSession(id,context:context) }
+            catch is CancellationError {} catch { failure = error.localizedDescription }
+        }
     }
     private func edit(_ id: UUID, change:(HistoryEntry)throws -> Void) {
         do {
@@ -263,6 +259,21 @@ struct SessionSidebar: View {
             Divider()
             Button("Delete",role:.destructive) { edit(row.id) { context.delete($0) } }
         }
+    }
+}
+
+private struct LiveChatLabel: View {
+    let vm: InputViewModel
+
+    private var title: String {
+        let previous = vm.lanes.first?.session.lastInput ?? vm.session.lastInput
+        let text = previous.isEmpty ? vm.inputText : previous
+        return text.isEmpty ? vm.session.materials.items.first?.name ?? String(localized:"Draft") : String(text.prefix(60))
+    }
+
+    var body: some View {
+        Label(title, systemImage:vm.session.running || vm.parallelBusy ? "ellipsis.circle" : "pencil")
+            .lineLimit(1).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
     }
 }
 

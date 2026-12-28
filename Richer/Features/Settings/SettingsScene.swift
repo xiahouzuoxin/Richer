@@ -9,7 +9,7 @@ struct SettingsScene: View {
     init(initial: Pane = .general) { _pane = State(initialValue: initial) }
 
     enum Pane: String, CaseIterable, Identifiable {
-        case general, appearance, agents, skills, providers, mcp, hotkeys, privacy, history
+        case general, appearance, agents, skills, providers, mcp, hotkeys, privacy
         var id: Self { self }
         var title: LocalizedStringKey {
             switch self {
@@ -21,7 +21,6 @@ struct SettingsScene: View {
             case .mcp: "MCP"
             case .hotkeys: "Hotkeys"
             case .privacy: "Privacy"
-            case .history: "History"
             }
         }
         var symbol: String {
@@ -34,7 +33,6 @@ struct SettingsScene: View {
             case .mcp: "wrench.and.screwdriver"
             case .hotkeys: "keyboard"
             case .privacy: "hand.raised"
-            case .history: "clock.arrow.circlepath"
             }
         }
     }
@@ -63,16 +61,21 @@ struct SettingsScene: View {
         case .mcp: MCPSettings(addServer:route?.addServer == true).id(route?.id)
         case .hotkeys: HotkeysSettingsView()
         case .privacy: PrivacySettingsView()
-        case .history: HistoryView()
         }
     }
 
     var body: some View {
         HStack(spacing: 0) {
-            List(Pane.allCases, selection: $pane) { item in
-                Label(item.title, systemImage: item.symbol)
-                    .settingsSelection(pane == item).tag(item)
-                    .listRowSeparator(.hidden)
+            List(selection: $pane) {
+                ForEach(Pane.allCases) { item in
+                    Label(item.title, systemImage: item.symbol)
+                        .settingsSelection(pane == item).tag(item)
+                        .listRowSeparator(.hidden)
+                }
+                Button { coordinator.openHistoryWindow() } label: {
+                    Label("History", systemImage:"clock.arrow.circlepath")
+                        .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                }.buttonStyle(.plain).settingsSelection(false).listRowSeparator(.hidden)
             }
             .listStyle(.inset)
             .frame(width: 173)

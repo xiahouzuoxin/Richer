@@ -431,6 +431,10 @@ final class Coordinator {
     var liveSessions: [InputViewModel] {
         var seen = Set<UUID>()
         var result = [InputViewModel]()
+        if let current = inputController.viewModel {
+            seen.insert(current.session.chat.id)
+            result.append(current)
+        }
         for item in back.reversed() + forward.reversed() {
             if case .draft(let vm) = item, seen.insert(vm.session.chat.id).inserted {
                 result.append(vm)
@@ -439,12 +443,12 @@ final class Coordinator {
         return result
     }
 
-    func selectSession(_ id: UUID, context: ModelContext) throws {
+    func selectSession(_ id: UUID, context: ModelContext) async throws {
         if inputController.viewModel?.session.chat.id == id { return }
         if let vm = liveSessions.first(where: { $0.session.chat.id == id }) {
             select(vm)
         } else if let entry = try context.fetch(FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == id })).first {
-            try resume(entry)
+            try await resume(entry)
         }
     }
 
@@ -468,9 +472,22 @@ final class Coordinator {
         openInputWindow(transferred:vm, returning:true)
     }
 
-    func resume(_ entry: HistoryEntry) throws {
+    private nonisolated static func decodeTranscript(_ data: Data) async throws -> [ChatSession.Turn] {
+        try Task.checkCancellation()
+        return try JSONDecoder().decode([ChatSession.Turn].self, from:data)
+    }
+
+    func resume(_ entry: HistoryEntry) async throws {
+        let token = presentation
+        let turns: [ChatSession.Turn]
+        if let data = entry.transcript {
+            turns = try await Self.decodeTranscript(data)
+        } else {
+            turns = try entry.conversation()
+        }
+        guard !Task.isCancelled, token == presentation, !entry.isDeleted else { return }
         let vm = makeInput()
-        vm.session.restore(entry, turns:try entry.conversation(),vm:vm)
+        vm.session.restore(entry, turns:turns,vm:vm)
         select(vm)
     }
 

@@ -771,7 +771,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await snapshot("chat", InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
             let record = try container.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first { $0.id == chatVM.session.chat.id }!
             coordinator.modelContainer = container
-            try coordinator.resume(record)
+            try await coordinator.resume(record)
             try await Task.sleep(for: .milliseconds(180))
             guard let warm = coordinator.inputController.viewModel else { fatalError("No panel") }
             precondition(warm.session.chat.turns.count == 2 && warm.inputText.isEmpty && !warm.session.running)
@@ -817,6 +817,17 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let workspaceBody = standard.contentView!
             workspaceBody.layoutSubtreeIfNeeded()
             precondition(editorHost.bounds.width > 540 && editorHost.bounds.height > 300)
+            let split = workspaceBody as! NSSplitView
+            let width = split.subviews[0].frame.width
+            let target: CGFloat = width > 260 ? 212 : 278
+            split.setPosition(target, ofDividerAt:0)
+            try await Task.sleep(for:.milliseconds(120))
+            precondition(abs(split.subviews[0].frame.width - target) < 2, "Sidebar drag")
+            precondition(abs(editorHost.frame.minX - target - split.dividerThickness) < 2)
+            if let editor = standard.initialFirstResponder as? NSTextView {
+                precondition(editor.convert(editor.bounds,to:nil).midY < 200, "Bottom composer")
+            } else { preconditionFailure("Missing editor") }
+            print("PASS: resizable sidebar and bottom composer")
             let shot = workspaceBody.bitmapImageRepForCachingDisplay(in: workspaceBody.bounds)!
             workspaceBody.cacheDisplay(in:workspaceBody.bounds,to:shot)
             try shot.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:path).deletingLastPathComponent().appendingPathComponent("panel.workspace.png"))
@@ -828,6 +839,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await Task.sleep(for:.milliseconds(100))
             precondition(editorHost.bounds.width > 900, "Collapsed sidebar")
             draftVM.toggleSidebar()
+            precondition(abs(split.subviews[0].frame.width - target) < 2, "Restored divider")
             draftVM.switchWindow()
             precondition(coordinator.inputController.panel?.contentView === editorHost && coordinator.inputController.window == nil)
             precondition(draftVM.inputText == "edited draft" && draftVM.session.chat.id == preserved)
@@ -844,12 +856,16 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(slowSession.running,slowSession.error ?? "no running session")
             pendingVM.switchWindow()
             precondition(slowSession.running && slowSession.materials.items.count == 1)
+            precondition(coordinator.liveSessions.filter { $0.inProgress && $0.session.chat.id == activeID }.count == 1)
             pendingVM.newTask?()
+            precondition(coordinator.liveSessions.filter { $0.inProgress && $0.session.chat.id == activeID }.count == 1)
             precondition(coordinator.inputController.viewModel !== pendingVM)
-            try coordinator.selectSession(activeID,context:container.mainContext)
+            try await coordinator.selectSession(activeID,context:container.mainContext)
             precondition(coordinator.inputController.viewModel === pendingVM)
             for _ in 0..<300 where slowSession.running { try await Task.sleep(for:.milliseconds(10)) }
             precondition(slowSession.output == "First second" && slowSession.chat.turns.count == 1)
+            precondition(!pendingVM.inProgress)
+            print("PASS: current and background runs listed once, completed task leaves In progress")
             let savedPages = try await SessionSummary.page(container,query:"PRIVATE_FIXTURE",limit:31)
             precondition(savedPages.isEmpty)
             let finishedPages = try await SessionSummary.page(container,query:"First second",limit:31)
@@ -1079,12 +1095,11 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             container.mainContext.insert(HistoryEntry(kind: .agent, originalText: "设计一个图标", resultText: fenced,
                 modeOrTargetLang: "free", providerLabel: "Fixture", modelID: "Fixture"))
             try container.mainContext.save()
-            try await snapshot("history", HistoryView())
-            try await snapshot("historySettings", SettingsScene(initial: .history), 900, 548)
+            try await snapshot("historySettings", SettingsScene(initial: .general), 900, 548)
             let chrome = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 548),
                                   styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
             chrome.isReleasedWhenClosed = false
-            let root = NSHostingView(rootView: SettingsScene(initial: .history).environment(coordinator).modelContainer(container))
+            let root = NSHostingView(rootView: SettingsScene(initial: .general).environment(coordinator).modelContainer(container))
             root.sizingOptions = []
             chrome.contentView = root
             try await Task.sleep(for: .milliseconds(250))

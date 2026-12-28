@@ -4,7 +4,8 @@ import Observation
 
 @MainActor @Observable final class SidebarState {
     var searchRequest = 0
-    var selected: UUID?
+    var current: InputViewModel?
+    var selected: UUID? { current?.session.chat.id }
 }
 
 final class ChatWindow: NSWindow, ChatEditorWindow {
@@ -24,17 +25,22 @@ final class ChatWindow: NSWindow, ChatEditorWindow {
 }
 
 @MainActor
-final class InputWindowController: NSObject, NSWindowDelegate {
+final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     private(set) var panel: InputPanel?
     private(set) var window: ChatWindow?
     weak var coordinator: Coordinator?
     private var sidebar: NSView?
-    private var workspace: NSStackView?
+    private var workspace: NSSplitView?
+    private static let widthKey = "richer.chatSidebarWidth"
+    private var sidebarWidth: CGFloat = {
+        let saved = UserDefaults.standard.double(forKey: InputWindowController.widthKey)
+        return saved > 0 ? saved : 228
+    }()
     let browser = SidebarState()
     private var wantsPanel = false
     private var floatingSize = NSSize(width: 660, height: 170)
     private var host: NSView?
-    private(set) var viewModel: InputViewModel?
+    var viewModel: InputViewModel? { browser.current }
     private var relief: Task<Void,Never>?
     private var retirement: Task<Void, Never>?
     private var globalMonitor: Any?
@@ -79,14 +85,10 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         retirement = nil
         relief?.cancel()
         relief = nil
-        if host != nil && self.viewModel === viewModel {
-            browser.selected = viewModel.session.chat.id
-            return
-        }
+        if host != nil && self.viewModel === viewModel { return }
         viewModel.standard = window != nil
         viewModel.switchWindow = { [weak self] in self?.toggleMode() }
         viewModel.toggleSidebar = { [weak self] in self?.toggleSidebar() }
-        browser.selected = viewModel.session.chat.id
         self.viewModel?.resize = { _ in }
         self.viewModel?.hide = {}
         viewModel.pinned = isPinned
@@ -119,13 +121,15 @@ final class InputWindowController: NSObject, NSWindowDelegate {
 
         let hosting = NSHostingView(rootView: view)
         hosting.sizingOptions = []
-        self.viewModel = viewModel
+        browser.current = viewModel
         if let workspace, let window {
             window.makeFirstResponder(nil)
             window.initialFirstResponder = nil
             if let host { host.removeFromSuperview() }
             host = hosting
-            workspace.addArrangedSubview(hosting)
+            hosting.frame = workspace.bounds
+            workspace.addSubview(hosting)
+            layoutPanes(workspace)
         } else {
             host = hosting
             attachPanel()
@@ -150,14 +154,52 @@ final class InputWindowController: NSObject, NSWindowDelegate {
 
     func openBrowser() {
         if window == nil { toggleMode() } else { present() }
-        sidebar?.isHidden = false
+        if sidebar?.superview == nil { toggleSidebar() }
         browser.searchRequest += 1
     }
 
     func toggleSidebar() {
-        guard let sidebar else { return }
-        sidebar.isHidden.toggle()
-        if sidebar.isHidden, let editor = window?.initialFirstResponder { window?.makeFirstResponder(editor) }
+        guard let sidebar, let workspace else { return }
+        if sidebar.superview == nil {
+            workspace.addSubview(sidebar, positioned:.below, relativeTo:host)
+        } else {
+            if let editor = window?.initialFirstResponder { window?.makeFirstResponder(editor) }
+            sidebar.removeFromSuperview()
+        }
+        layoutPanes(workspace)
+    }
+
+    private func maximumSidebar(_ split: NSSplitView) -> CGFloat {
+        max(190, min(440, split.bounds.width - 580 - split.dividerThickness))
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat,
+                   ofSubviewAt dividerIndex: Int) -> CGFloat { 190 }
+
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat,
+                   ofSubviewAt dividerIndex: Int) -> CGFloat { maximumSidebar(splitView) }
+
+    func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
+        layoutPanes(splitView)
+    }
+
+    private func layoutPanes(_ split: NSSplitView) {
+        guard let sidebar, let host, host.superview === split else { return }
+        var frame = split.bounds
+        if sidebar.superview === split {
+            let width = min(maximumSidebar(split), max(190, sidebarWidth))
+            sidebar.frame = NSRect(x:0,y:0,width:width,height:frame.height)
+            frame.origin.x = width + split.dividerThickness
+            frame.size.width = max(0, frame.width - frame.origin.x)
+        }
+        host.frame = frame
+    }
+
+    func splitViewDidResizeSubviews(_ notification: Notification) {
+        guard let split = workspace, let sidebar, sidebar.superview === split,
+              split === notification.object as? NSSplitView, !split.inLiveResize,
+              sidebar.frame.width >= 190, sidebar.frame.width <= maximumSidebar(split) else { return }
+        sidebarWidth = sidebar.frame.width
     }
 
     func toggleMode(presentPanel: Bool = true) {
@@ -197,16 +239,16 @@ final class InputWindowController: NSObject, NSWindowDelegate {
             win.setFrameAutosaveName("RicherWorkspace")
             let list = NSHostingView(rootView: SessionSidebar(state:browser).environment(coordinator).modelContainer(container))
             list.sizingOptions = []
-            list.widthAnchor.constraint(equalToConstant:228).isActive = true
-            let split = NSStackView(views:[list, host])
-            split.orientation = .horizontal
-            split.alignment = .height
-            split.spacing = 0
-            split.distribution = .fill
-            host.setContentHuggingPriority(.defaultLow, for:.horizontal)
+            let split = NSSplitView(frame:win.contentView!.bounds)
+            split.isVertical = true
+            split.dividerStyle = .thin
+            split.addSubview(list)
+            split.addSubview(host)
             win.contentView = split
             workspace = split
             sidebar = list
+            split.delegate = self
+            layoutPanes(split)
             window = win
             win.delegate = self
         }
@@ -223,6 +265,8 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         wantsPanel = false
         window?.delegate = nil
         window?.makeFirstResponder(nil)
+        workspace?.delegate = nil
+        UserDefaults.standard.set(sidebarWidth, forKey:Self.widthKey)
         host?.removeFromSuperview()
         window?.close()
         window?.contentView = nil
@@ -258,7 +302,7 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         viewModel?.stopDictation()
         if window != nil { releaseWindow() }
         releasePanel()
-        viewModel = nil
+        browser.current = nil
         restoreActivationPolicy()
     }
 

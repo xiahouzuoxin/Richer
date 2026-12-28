@@ -71,30 +71,45 @@ struct InputView: View {
         @Bindable var session = session
         VStack(alignment: .leading, spacing: 12) {
             topToolbar
-            if hasFiles || session.materials.notice != nil {
-                MaterialsBar(materials: session.materials, codex:engine == .codex ? session.codexOptions : nil, agent:engine)
-            }
             if !viewModel.lanes.isEmpty && !showPalette {
                 parallelResults
-                Divider()
+                if !viewModel.standard { Divider() }
             } else if !completing && (hasResult || session.retry != nil) {
                 TaskResultView(session: session, store: viewModel.providerStore)
-                Divider()
+                if !viewModel.standard { Divider() }
+            } else if viewModel.standard {
+                Spacer(minLength: 0)
             }
-            inputBlock
-            if completing { codexList.layoutPriority(-1) }
-            else if showPalette || !suggestions.isEmpty { skillList.layoutPriority(-1) }
-            if let error = session.error, (!hasResult || parallel) && session.retry == nil {
-                HStack {
-                    Text(error).lineLimit(2).help(error).foregroundStyle(.secondary)
-                    if error == String(localized: "Allow Accessibility to capture selections, or paste manually.") {
-                        PermissionButton(kind: .accessibility)
+            if viewModel.standard {
+                completions.frame(maxHeight: 215)
+            }
+            VStack(alignment:.leading, spacing: 10) {
+                inputBlock
+                attachments
+                if !viewModel.standard { completions.layoutPriority(-1) }
+                if let error = session.error, (!hasResult || parallel) && session.retry == nil {
+                    HStack {
+                        Text(error).lineLimit(2).help(error).foregroundStyle(.secondary)
+                        if error == String(localized: "Allow Accessibility to capture selections, or paste manually.") {
+                            PermissionButton(kind: .accessibility)
+                        }
+                        Spacer()
+                        Button("OK") { session.error = nil }
                     }
-                    Spacer()
-                    Button("OK") { session.error = nil }
+                }
+                actionRow
+            }
+            .padding(viewModel.standard ? 14 : 0)
+            .background {
+                if viewModel.standard {
+                    RoundedRectangle(cornerRadius:20, style:.continuous)
+                        .fill(Color(nsColor:.textBackgroundColor).opacity(0.65))
+                        .strokeBorder(.separator, lineWidth:0.5)
                 }
             }
-            actionRow
+            .frame(maxWidth:viewModel.standard ? 960 : .infinity)
+            .frame(maxWidth:.infinity)
+            .layoutPriority(1)
         }
         .padding(.horizontal, 21).padding(.vertical, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -730,8 +745,19 @@ struct InputView: View {
 
     // MARK: - Input block
 
+    @ViewBuilder private var attachments: some View {
+            if hasFiles || session.materials.notice != nil {
+                MaterialsBar(materials: session.materials, codex:engine == .codex ? session.codexOptions : nil, agent:engine)
+            }
+    }
+
+    @ViewBuilder private var completions: some View {
+            if completing { codexList }
+            else if showPalette || !suggestions.isEmpty { skillList }
+    }
+
     private var inputBlock: some View {
-        let expandable = viewModel.lanes.isEmpty && !hasResult && !showPalette && !completing && session.retry == nil && suggestions.isEmpty
+        let expandable = !viewModel.standard && viewModel.lanes.isEmpty && !hasResult && !showPalette && !completing && session.retry == nil && suggestions.isEmpty
         return ZStack(alignment: .topLeading) {
             RicherTextEditor(
                 text: $viewModel.inputText,

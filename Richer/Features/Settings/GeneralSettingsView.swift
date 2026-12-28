@@ -52,6 +52,7 @@ struct GeneralSettingsView: View {
             } footer: {
                 Text("Applies to new attachments. Each PDF page, slide or worksheet counts as one page. Text without page breaks uses 4,000 characters per page. You can always choose a range or read the entire document.")
             }
+            HistoryPreferences()
             Section("General") {
                 Toggle("Show Dock icon", isOn: $showDockIcon)
                     .onChange(of: showDockIcon) { _, newValue in

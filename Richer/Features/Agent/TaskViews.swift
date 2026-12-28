@@ -180,15 +180,18 @@ private struct ChatTranscript: View {
                         GeometryReader { content in
                             Color.clear.preference(key: TranscriptBottom.self,
                                 value: content.frame(in: .named(viewport)).maxY)
-                                .onChange(of: content.size.height) { _, _ in
-                                    if nearEnd { scroll.scrollTo(end, anchor: .bottom) }
+                                .onChange(of: content.size) { old, new in
+                                    guard nearEnd, old.width == new.width, new.height > bounds.size.height,
+                                          session.running || new.height > old.height else { return }
+                                    scroll.scrollTo(end, anchor: .bottom)
                                 }
                         }
                     }
                 }
                 .coordinateSpace(name: viewport)
                 .onPreferenceChange(TranscriptBottom.self) { y in
-                    nearEnd = y <= bounds.size.height + 48
+                    let next = y <= bounds.size.height + 48
+                    if next != nearEnd { nearEnd = next }
                 }
                 .onChange(of: session.chat.latestID, initial: true) { _, id in
                     guard id != nil else { return }

@@ -21,6 +21,7 @@ struct ChatSession {
         let target: String
         let notes: String
         var answer = ""
+        var pictures: [Data]?
     }
 
     private(set) var turns: [Turn] = []
@@ -46,9 +47,10 @@ struct ChatSession {
                        target: plan.target, notes: plan.skill.id == "reply" ? plan.notes : "")
     }
 
-    mutating func commit(_ plan: TaskPlan, answer: String) {
+    mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = []) {
         guard var turn = pending, turn.id == plan.id else { return }
         turn.answer = answer
+        turn.pictures = pictures.isEmpty ? nil : pictures
         turns.append(turn)
         pending = nil
         provider = plan.provider

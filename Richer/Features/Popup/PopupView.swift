@@ -32,7 +32,7 @@ struct PopupView: View {
             content
         }
         .ignoresSafeArea(.container, edges: .top)
-        .background(.regularMaterial)
+        .richerSurface()
         .clipShape(.rect(cornerRadius: 17))
         .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
@@ -218,7 +218,10 @@ struct PopupView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         ScrollView {
-            Text(viewModel.result.streamingText.isEmpty ? "…" : viewModel.result.streamingText)
+            ForEach(viewModel.session.pictures.indices, id: \.self) { index in
+                    OutputPicture(data: viewModel.session.pictures[index])
+                }
+                AnswerView(source: viewModel.result.streamingText.isEmpty ? "…" : viewModel.result.streamingText, streaming: viewModel.isStreaming)
                 .font(.system(size: 17)).lineSpacing(4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
@@ -227,6 +230,7 @@ struct PopupView: View {
 
         HStack(spacing: 8) {
             Spacer()
+            if !viewModel.isStreaming { AnswerExport(answer: viewModel.result.asText) }
             let isPlaying = SpeechSynthesizer.shared.isPlaying(viewModel.result.asText)
             Button {
                 SpeechSynthesizer.shared.toggle(viewModel.result.asText)

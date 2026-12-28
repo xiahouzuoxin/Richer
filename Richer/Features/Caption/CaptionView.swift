@@ -6,6 +6,7 @@ struct CaptionView: View {
     var onSendToInput: () -> Void
     var onClose: () -> Void
 
+    var caption = CaptionStyle()
     @State private var hovering = false
     @FocusState private var focused: Bool
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -16,7 +17,7 @@ struct CaptionView: View {
             HStack(spacing: 10) {
                 micControl
                 Text(viewModel.isRecording ? "Listening…" : "Paused")
-                    .foregroundStyle(viewModel.isRecording ? Color.red : .secondary)
+                    .foregroundStyle(viewModel.isRecording ? Color.red : caption.foreground.opacity(0.72))
                     .font(.callout.weight(.medium))
                 if hovering || focused || voiceOver || !viewModel.isRecording {
                     if viewModel.errorMessage == SpeechRecognitionError.microphoneDenied.errorDescription {
@@ -26,7 +27,7 @@ struct CaptionView: View {
                         PermissionButton(kind: .speech)
                     }
                     Text(Locale.current.localizedString(forIdentifier: viewModel.sttLocale) ?? viewModel.sttLocale)
-                        .lineLimit(1).foregroundStyle(.secondary)
+                        .lineLimit(1).foregroundStyle(caption.foreground.opacity(0.72))
                     languageDeviceMenu
                     Spacer()
                     iconButton(systemName: "doc.on.doc", help: "Copy", action: onCopy)
@@ -41,10 +42,10 @@ struct CaptionView: View {
         }
         .padding(.horizontal, 20).padding(.vertical, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial, in: .rect(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.white.opacity(0.12)))
+        .foregroundStyle(caption.foreground)
+        .background(caption.surface).clipShape(.rect(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.primary.opacity(0.12)))
         .onHover { hovering = $0 }
-        .environment(\.colorScheme, .dark)
     }
 
     // MARK: - Mic toggle
@@ -55,7 +56,7 @@ struct CaptionView: View {
         } label: {
             Image(systemName: viewModel.isRecording ? "mic.fill" : "mic")
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(viewModel.isRecording ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                .foregroundStyle(viewModel.isRecording ? AnyShapeStyle(.red) : AnyShapeStyle(caption.foreground.opacity(0.72)))
                 .frame(width: 22, height: 22)
                 .contentShape(.rect)
         }
@@ -105,7 +106,7 @@ struct CaptionView: View {
         } label: {
             Image(systemName: "chevron.down")
                 .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(caption.foreground.opacity(0.72))
                 .frame(width: 12, height: 22)
                 .contentShape(.rect)
         }
@@ -118,13 +119,9 @@ struct CaptionView: View {
 
     // MARK: - Caption text
 
-    /// Caption font size — also drives the bar's overall height because the layout
-    /// reserves three lines of this font no matter what.
-    private let captionFontSize: CGFloat = 19
-    /// Reserved minimum height for the caption area: 3 lines × line height + a touch
-    /// of headroom. Without this, the bar visibly grows from 1-line to 3-line as text
-    /// wraps in, which is distracting.
-    private var captionMinHeight: CGFloat { captionFontSize * 1.35 * 3 + 4 }
+    private var captionFontSize: CGFloat { caption.fontSize }
+    /// Keep the panel stable as text wraps and font preferences change.
+    private var captionMinHeight: CGFloat { 81 }
 
     @ViewBuilder
     private var captionText: some View {
@@ -139,7 +136,7 @@ struct CaptionView: View {
         } else if viewModel.displayText.isEmpty {
             Text(viewModel.isRecording ? "Listening…" : "Click the mic to start.")
                 .font(.system(size: captionFontSize - 3))
-                .foregroundStyle(Color.white.opacity(0.55))
+                .foregroundStyle(caption.foreground.opacity(0.72))
                 .frame(maxWidth: .infinity, minHeight: captionMinHeight, alignment: .bottomLeading)
         } else {
             ScrollViewReader { proxy in
@@ -151,8 +148,7 @@ struct CaptionView: View {
                         Spacer(minLength: 0)
                         Text(viewModel.displayText)
                             .font(.system(size: captionFontSize, weight: .medium))
-                            .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.75), radius: 1.5, x: 0, y: 1)
+                            .foregroundStyle(caption.foreground)
                             .multilineTextAlignment(.leading)
                             .textSelection(.enabled)
                             .lineSpacing(3)
@@ -178,7 +174,7 @@ struct CaptionView: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(caption.foreground.opacity(0.72))
                 .frame(width: 22, height: 22)
                 .contentShape(.rect)
         }

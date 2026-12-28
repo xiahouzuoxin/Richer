@@ -60,7 +60,7 @@ struct ConnectionMenu: View {
                         Spacer()
                         Button("Cancel") { showing = false }.keyboardShortcut(.cancelAction)
                     }.padding()
-                }.frame(width: 530, height: 490)
+                }.frame(width: 530, height: 490).richerSurface()
             }
     }
 

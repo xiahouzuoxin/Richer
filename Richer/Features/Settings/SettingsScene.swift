@@ -7,11 +7,12 @@ struct SettingsScene: View {
     init(initial: Pane = .general) { _pane = State(initialValue: initial) }
 
     enum Pane: String, CaseIterable, Identifiable {
-        case general, skills, providers, cards, hotkeys, privacy, history
+        case general, appearance, skills, providers, cards, hotkeys, privacy, history
         var id: Self { self }
         var title: LocalizedStringKey {
             switch self {
             case .general: "General"
+            case .appearance: "Appearance"
             case .skills: "Skills"
             case .providers: "Providers"
             case .cards: "Cards"
@@ -23,6 +24,7 @@ struct SettingsScene: View {
         var symbol: String {
             switch self {
             case .general: "gearshape"
+            case .appearance: "circle.lefthalf.filled"
             case .skills: "sparkles"
             case .providers: "server.rack"
             case .cards: "rectangle.stack"
@@ -38,11 +40,13 @@ struct SettingsScene: View {
             List(Pane.allCases, selection: $pane) { item in
                 Label(item.title, systemImage: item.symbol).padding(.vertical, 4).tag(item)
             }
+            .richerSurface()
             .navigationSplitViewColumnWidth(min: 148, ideal: 173, max: 210)
         } detail: {
             Group {
                 switch pane ?? .general {
                 case .general: GeneralSettingsView()
+                case .appearance: AppearanceSettingsView()
                 case .skills: SkillsView(library: coordinator.skills, store: coordinator.providerStore)
                 case .providers: ProvidersSettingsView()
                 case .cards: CardsSettingsView()
@@ -50,7 +54,7 @@ struct SettingsScene: View {
                 case .privacy: PrivacySettingsView()
                 case .history: HistoryView()
                 }
-            }.navigationTitle((pane ?? .general).title)
+            }.richerSurface().navigationTitle((pane ?? .general).title)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }.navigationSplitViewStyle(.balanced).frame(minWidth: 830, idealWidth: 960, minHeight: 460, idealHeight: 660)
     }

@@ -1,25 +1,7 @@
 import SwiftUI
 
 /// Parse completed answers only. Keep the original string for copy, history and replay.
-struct MarkdownAnswer: View {
-    let source: String
-    @State private var formatted: AttributedString?
-
-    var body: some View {
-        Group {
-            if let formatted { Text(formatted) }
-            else { Text(verbatim: source) }
-        }
-        .environment(\.openURL, OpenURLAction { url in
-            ["http", "https"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
-        })
-        .task(id: source) {
-            formatted = nil
-            let value = await Self.render(source)
-            if !Task.isCancelled { formatted = value }
-        }
-    }
-
+enum MarkdownAnswer {
     nonisolated static func render(_ source: String) async -> AttributedString? {
         // Keep plain prose (including line breaks) byte-for-byte when no formatting is present.
         guard source.rangeOfCharacter(from: CharacterSet(charactersIn: "*_~#[]>`|-+.")) != nil,

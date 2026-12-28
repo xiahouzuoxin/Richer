@@ -73,10 +73,20 @@ final class Coordinator {
         cleanup?.cancel()
     }
 
+    func openAsk() {
+        openInputWindow()
+        fillIfEnabled()
+    }
+
+    private func fillIfEnabled() {
+        guard UserDefaults.standard.bool(forKey: "richer.clipboardOnWake"), !IsSecureEventInputEnabled() else { return }
+        inputController.viewModel?.fillFromClipboard(.general)
+    }
+
     func invoke(_ skill: Skill) {
         events.emitEvent("Shortcut")
         if NSApp.keyWindow is InputPanel || (skill.id == "free" && UserDefaults.standard.bool(forKey: "richer.blank")) {
-            openInputWindow(skill: skill.id == "free" ? nil : skill)
+            if skill.id == "free" { openAsk() } else { openInputWindow(skill: skill) }
             return
         }
         Task {
@@ -91,12 +101,13 @@ final class Coordinator {
             guard presentation == destination else { return }
             if !AccessibilityGuard.isTrusted && !IsSecureEventInputEnabled() && captured.isEmpty {
                 if !quick { openInputWindow(skill: skill.id == "free" ? nil : skill) }
+                if skill.id == "free" { fillIfEnabled() }
                 inputController.viewModel?.session.error = String(
                     localized: "Allow Accessibility to capture selections, or paste manually.")
                 return
             }
             if quick {
-                inputController.viewModel?.session.materials.add(captured)
+                if captured.isEmpty { fillIfEnabled() } else { inputController.viewModel?.session.materials.add(captured) }
                 return
             }
             if captured.count == 1, case .selection(let text) = captured[0].source, skill.direct,
@@ -105,7 +116,8 @@ final class Coordinator {
                 openPopup(with: text, intent: .dictionary, providerID: skill.providerID)
                 return
             }
-            openInputWindow(skill: captured.isEmpty && skill.id == "free" ? nil : skill)
+            if captured.isEmpty && skill.id == "free" { openAsk(); return }
+            openInputWindow(skill: skill)
             guard let vm = inputController.viewModel else { return }
             if captured.count == 1, case .selection(let text) = captured[0].source, skill.id != "free" {
                 vm.inputText = text
@@ -131,6 +143,31 @@ final class Coordinator {
             inputController = InputWindowController()
         } else {
             vm.resetForFreshInput()
+        }
+    }
+
+    private func captureAttachment() {
+        guard let vm = inputController.viewModel else { return }
+        let token = presentation
+        Task {
+            if !ScreenCaptureGuard.isTrusted && PermissionKind.screen.canRequest {
+                await PermissionKind.screen.request()
+            }
+            guard token == presentation else { return }
+            guard ScreenCaptureGuard.isTrusted else {
+                vm.session.error = String(localized: "Enable Screen Recording in Privacy to capture a region.")
+                return
+            }
+            inputController.minimize()
+            let rect = await regionController.pickRegion()
+            defer { if presentation == token { openInputWindow(returning: true) } }
+            guard let rect, presentation == token else { return }
+            guard let image = await ScreenshotCapture.capture(rect: rect),
+                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+            else { vm.session.error = String(localized: "Screenshot failed."); return }
+            if presentation == token {
+                vm.session.materials.add([Material(name: String(localized: "Screenshot"), source: .image(png))])
+            }
         }
     }
 
@@ -247,6 +284,7 @@ final class Coordinator {
         let vm = transferred ?? inputController.viewModel ?? makeInput()
         if let skill { vm.session.skill = skill }
         if let text = prefilledText { vm.inputText += (vm.inputText.isEmpty ? "" : "\n") + text }
+        vm.onScreenshot = { [weak self] in self?.captureAttachment() }
         vm.onCaptions = { [weak self] in self?.openCaptionBar() }
         vm.caption = { [weak self] in self?.captionController.viewModel }
         vm.previousTask =

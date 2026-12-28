@@ -159,8 +159,12 @@ final class Materials {
                 break
             }
             revision = UUID()
-            items.append(item)
-            load(item)
+            var incoming = item
+            if incoming.type == "Image" {
+                incoming.includeImage = UserDefaults.standard.object(forKey: "richer.sendImage") as? Bool ?? true
+            }
+            items.append(incoming)
+            load(incoming)
         }
     }
 
@@ -229,9 +233,11 @@ extension Material {
         {
             return files(urls)
         }
-        if let data = board.data(forType: .png) ?? board.data(forType: .tiff) {
-            return [Material(name: "Image", source: .image(data))]
+        let types: [NSPasteboard.PasteboardType] = [.png, .init("public.jpeg"), .init("public.heic"),
+                                                   .init("org.webmproject.webp"), .tiff]
+        return (board.pasteboardItems ?? []).compactMap { item in
+            guard let type = item.availableType(from: types), let data = item.data(forType: type) else { return nil }
+            return Material(name: String(localized: "Image"), source: .image(data))
         }
-        return []
     }
 }

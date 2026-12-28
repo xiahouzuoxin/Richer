@@ -97,7 +97,7 @@ struct MaterialPreview: View {
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }
-        }.padding().frame(width: 520, height: 430)
+        }.padding().frame(width: 520, height: 430).richerSurface()
     }
 }
 
@@ -168,7 +168,6 @@ private struct ChatExchange: View {
     let turn: ChatSession.Turn
     let answer: String
     var streaming = false
-    @AppStorage("richer.markdown") private var markdown = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -189,6 +188,7 @@ private struct ChatExchange: View {
                 Text(verbatim: turn.model).lineLimit(1)
                 Spacer()
                 if !answer.isEmpty {
+                    if !streaming && turn.pictures == nil { AnswerExport(answer: answer) }
                     Button {
                         SpeechSynthesizer.shared.toggle(answer)
                     } label: {
@@ -200,11 +200,11 @@ private struct ChatExchange: View {
                     } label: { Image(systemName: "doc.on.doc") }.help("Copy result")
                 }
             }.buttonStyle(.borderless).font(.callout).foregroundStyle(.secondary)
+            if let pictures = turn.pictures {
+                ForEach(pictures.indices, id: \.self) { i in OutputPicture(data: pictures[i]) }
+            }
             if !answer.isEmpty {
-                Group {
-                    if markdown && !streaming { MarkdownAnswer(source: answer) }
-                    else { Text(verbatim: answer) }
-                }.font(.system(size: 16)).lineSpacing(4).textSelection(.enabled)
+                AnswerView(source: answer, streaming: streaming).lineSpacing(4).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -300,6 +300,6 @@ struct SendReview: View {
                 Button("Cancel") { session.pending = nil }.keyboardShortcut(.cancelAction)
                 Button("Send and run", action: send).buttonStyle(.borderedProminent)
             }
-        }.padding(22).frame(width: 540, height: 430)
+        }.padding(22).frame(width: 540, height: 430).richerSurface()
     }
 }

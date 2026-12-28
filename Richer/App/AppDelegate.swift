@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let servicesHandler = ServicesHandler()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppAppearance.apply(UserDefaults.standard.string(forKey: "richer.theme") ?? "system")
         NSApp.setActivationPolicy(UserDefaults.standard.bool(forKey: "richer.showDockIcon") ? .regular : .accessory)
         NSApp.servicesProvider = servicesHandler
         servicesHandler.coordinator = coordinator
@@ -44,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.start()
         statusItem = StatusItemController(coordinator: coordinator, container: modelContainer)
         if CommandLine.arguments.contains("--review-permissions") {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: PrivacySettingsView()))
+            let window = NSWindow(contentViewController: NSHostingController(rootView: PrivacySettingsView().richerSurface()))
             window.title = "Richer · " + String(localized: "Privacy")
             window.setContentSize(NSSize(width: 650, height: 650))
             window.isReleasedWhenClosed = false

@@ -55,6 +55,9 @@ struct Skill: Codable, Identifiable, Equatable {
             instruction: ReplyPrompts.defaultInstruction + "\n" + ReplyPrompts.guardrails, direct: true,
             symbol: "arrowshape.turn.up.left"),
         Skill(id: "dictionary", name: "Dictionary", direct: true, types: ["Text"], symbol: "book"),
+    ]
+    // Old customized copies remain editable, but these are no longer installed.
+    static let retired = [
         Skill(
             id: "summary", name: "Summarize",
             instruction: "Summarize the key points and action items with sources.",
@@ -83,7 +86,7 @@ final class SkillLibrary {
         let stored =
             defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([Skill].self, from: $0) }
             ?? []
-        list = stored + Skill.defaults.filter { item in !stored.contains { $0.id == item.id } }
+        list = stored.filter { !Skill.retired.contains($0) } + Skill.defaults.filter { item in !stored.contains { $0.id == item.id } }
         if !defaults.bool(forKey: "richer.writingSkillsMigrated") {
             let old = [
                 "translate": "Translate the input.", "refine": "Polish the input.",

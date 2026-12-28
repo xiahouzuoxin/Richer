@@ -23,6 +23,7 @@ struct LLMRequest: Sendable {
 
 struct TextDelta: Sendable, Equatable {
     let text: String
+    var image: Data?
 }
 
 protocol LLMClient: Sendable {

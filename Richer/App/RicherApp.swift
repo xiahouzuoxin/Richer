@@ -24,7 +24,7 @@ struct MenuBarContent: View {
             menuRow(
                 title: "Open Input Window",
                 shortcut: KeyboardShortcuts.getShortcut(for: .inputWindow),
-                action: { coordinator.openInputWindow() }
+                action: { coordinator.openAsk() }
             )
 
             Divider()
@@ -51,7 +51,7 @@ struct MenuBarContent: View {
                 .keyboardShortcut("q")
         }
         .padding(12)
-        .frame(width: 268)
+        .frame(width: 268).richerSurface()
     }
 
     @ViewBuilder

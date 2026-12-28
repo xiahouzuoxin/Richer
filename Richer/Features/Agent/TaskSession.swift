@@ -53,6 +53,7 @@ final class TaskSession {
     var options = RefineOptions.polish
     var notes = ""
     var output = ""
+    var pictures: [Data] = []
     var status = ""
     var error: String?
     var running = false
@@ -91,6 +92,7 @@ final class TaskSession {
         chat = ChatSession()
         sourceIDs = []
         entry = nil
+        pictures = []
         output = ""
         status = ""
         lastInput = ""
@@ -109,6 +111,7 @@ final class TaskSession {
         let restored = vm.library.list.first { $0.id == last.skillID && $0.enabled } ?? .free
         lastSkill = restored
         skill = restored.writing ? restored : .free
+        pictures = last.pictures ?? []
         output = last.answer
         lastInput = last.question
         notes = last.notes
@@ -309,6 +312,7 @@ final class TaskSession {
         } else { chat = ChatSession() }
         running = true
         entry = nil
+        pictures = []
         output = ""
         sourceIDs = Set(materials.items.map(\.id))
         lastInput = plan.input
@@ -343,10 +347,12 @@ final class TaskSession {
                             request.messages.append(ChatMessage(role: .user, content: "Draft:\n" + draft))
                         }
                         self.status = "\(work.step + 1)/\(work.requests.count) · " + plan.provider.destination
+                        self.pictures = []
                         var answer = ""
                         var last = ContinuousClock.now
                         for try await delta in client.stream(request) {
                             try Task.checkCancellation()
+                            if let image = delta.image, self.pictures.count < 4 { self.pictures.append(image) }
                             answer += delta.text
                             if self.output.isEmpty || last.duration(to: .now) >= .milliseconds(32) {
                                 self.output = cleaner.clean(answer, streaming: true)
@@ -355,6 +361,11 @@ final class TaskSession {
                         }
                         try Task.checkCancellation()
                         answer = cleaner.clean(answer)
+                        if let image = OutputPicture.inline(answer), self.pictures.count < 4 {
+                            self.pictures.append(image)
+                            answer = ""
+                        }
+                        if !self.pictures.isEmpty && answer.isEmpty { answer = String(localized: "Image") }
                         guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                             throw TaskIssue(String(localized: "Empty response. Try a different model."))
                         }
@@ -363,7 +374,7 @@ final class TaskSession {
                         work.step += 1
                     }
                 }
-                self.chat.commit(plan, answer: self.output)
+                self.chat.commit(plan, answer: self.output, pictures: self.pictures)
                 if !plan.privateSession {
                     let kind = HistoryKind(rawValue: plan.skill.id) ?? .agent
                     HistoryWriter.record(

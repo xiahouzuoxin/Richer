@@ -6,9 +6,26 @@ struct GeneralSettingsView: View {
 
     @AppStorage("richer.allowNetworkSpeech") private var networkSpeech = false
     @AppStorage("richer.blank") private var blank = false
+    @AppStorage("richer.markdown") private var automatic = true
+    @AppStorage("richer.clipboardOnWake") private var clipboard = false
+    @AppStorage("richer.sendImage") private var sendImage = true
+
     var body: some View {
         Form {
-            Section("Appearance") {
+            Section("Input & output") {
+                Picker("Answer display", selection: $automatic) {
+                    Text("Automatic").tag(true)
+                    Text("Source").tag(false)
+                }
+                Toggle("Open without selection", isOn: $blank)
+                Toggle("Fill empty tasks from clipboard", isOn: $clipboard)
+                Text("Only when opening Ask Richer without a selection. Nothing is sent until you run the task.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Include images with recognized text", isOn: $sendImage)
+                Text("Applies to new attachments. Turn off for OCR only, or change each image in its preview.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("General") {
                 Toggle("Show Dock icon", isOn: $showDockIcon)
                     .onChange(of: showDockIcon) { _, newValue in
                         NSApp.setActivationPolicy(newValue ? .regular : .accessory)
@@ -17,7 +34,6 @@ struct GeneralSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Toggle("Open without selection", isOn: $blank)
                 LanguageSection()
             }
 

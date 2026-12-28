@@ -23,7 +23,7 @@ struct ActionBarView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(.regularMaterial)
+        .richerSurface()
         .clipShape(.rect(cornerRadius: 15))
         .overlay(
             RoundedRectangle(cornerRadius: 15)

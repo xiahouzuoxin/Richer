@@ -28,6 +28,11 @@ struct ChatGPTProvider: LLMClient {
                         switch type {
                         case "response.output_text.delta":
                             if let delta = event["delta"] as? String { continuation.yield(TextDelta(text: delta)) }
+                        case "response.output_item.done":
+                            if let item = event["item"] as? [String: Any], item["type"] as? String == "image_generation_call",
+                               let result = item["result"] as? String, let image = OutputPicture.decode(result) {
+                                continuation.yield(TextDelta(text: "", image: image))
+                            }
                         case "response.completed": completed = true
                         case "response.failed", "response.incomplete", "error":
                             throw ChatGPTAuthError.message("ChatGPT could not complete this request. Check your plan usage and selected model.")

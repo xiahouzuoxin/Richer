@@ -69,7 +69,7 @@ import SwiftUI
         precondition(files.issue == nil && files.items[1].text.contains("[p.1]"))
         files.move(files.items[1].id, by: -1)
         precondition(files.items[0].name == "plan.pdf")
-        session.skill = Skill.defaults.first { $0.id == "compare" }!
+        session.skill = Skill.retired.first { $0.id == "compare" }!
         session.review = true
         let container = try ModelContainer(
             for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -160,7 +160,7 @@ import SwiftUI
         for _ in 0..<500 where direct.materials.items.last?.ready != true {
             try await Task.sleep(for: .milliseconds(10))
         }
-        direct.materials.toggleImage(photo.id)
+        if !direct.materials.items.last!.includeImage { direct.materials.toggleImage(photo.id) }
         let imagePlan = try direct.makePlan(vm)
         precondition(imagePlan.requests[0].images.count == 1 && !direct.requiresReview(imagePlan))
         for question in ["First question", "Follow-up"] {
@@ -192,7 +192,15 @@ import SwiftUI
         let previous = RefinePromptStore(defaults: defaults)
         previous.setInstruction("Earlier prompt", for: .polish)
         previous.setInstruction("Earlier tone", for: .casual)
+        var editedTemplate = Skill.retired[0]
+        editedTemplate.instruction = "My template"
+        defaults.set(try JSONEncoder().encode([editedTemplate, Skill.retired[1]]), forKey: "richer.skills.v1")
+        let migrated = SkillLibrary(defaults: defaults)
+        precondition(migrated.list.contains(editedTemplate) && !migrated.list.contains(Skill.retired[1]))
+        defaults.removeObject(forKey: "richer.skills.v1")
         let lib = SkillLibrary(defaults: defaults)
+        precondition(!lib.list.contains { ["summary", "compare"].contains($0.id) })
+        print("PASS: removed both stock templates and kept customized prompts")
         precondition(lib.list[0].primaryTarget == "fr" && lib.list[1].instruction.hasPrefix("Earlier prompt"))
         precondition(lib.list[1].adjustment(.casual) == "Earlier tone" && lib.list[2].instruction.hasPrefix("Previous reply"))
         for var skill in lib.list.filter(\.writing) {
@@ -315,6 +323,7 @@ import SwiftUI
         defer { board.releaseGlobally() }
         board.writeObjects([text as NSURL, pdf as NSURL])
         precondition(Material.pasteboard(board).map(\.name) == ["notes.md", "plan.pdf"])
+        try await testPresentation(png: png, store: store)
         let oversized = folder.appendingPathComponent("large.txt")
         try Data(count: 20 * 1024 * 1024 + 1).write(to: oversized)
         let rejected = try? await MaterialReader.shared.read(Material.files([oversized])[0])
@@ -462,6 +471,17 @@ import SwiftUI
             guard let editor = window.initialFirstResponder as? RicherInputTextView else {
                 fatalError("No initial editor")
             }
+            window.makeFirstResponder(editor)
+            let paste = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "v", charactersIgnoringModifiers: "v",
+                isARepeat: false, keyCode: 9)!
+            let handler = editor.accept
+            var pasted = false
+            editor.accept = { _ in pasted = true; return true }
+            let handled = window.performKeyEquivalent(with: paste)
+            editor.accept = handler
+            precondition(handled && pasted)
+            print("PASS: Command-V routes to focused InputPanel editor without reading user data")
             precondition(editor.accept?(board) == true && editor.accept?(board) == true)
             precondition(files.items.map(\.name) == ["notes.md", "plan.pdf"])
             precondition(!session.running && session.pending == nil)
@@ -548,6 +568,15 @@ import SwiftUI
             try await snapshot(
                 "caption", CaptionView(viewModel: captions, onCopy: {}, onSendToInput: {}, onClose: {}), 660, 148,
                 dark: true)
+            try await snapshot("appearance", SettingsScene(initial: .appearance).defaultAppStorage(uiDefaults), 930, 640)
+            uiDefaults.set(false, forKey: "richer.caption.follows")
+            uiDefaults.set(0x061531, forKey: "richer.caption.background")
+            uiDefaults.set(0xFFDE96, forKey: "richer.caption.text")
+            uiDefaults.set(0.15, forKey: "richer.caption.transparency")
+            try await snapshot("controls", AppearanceSettingsView().defaultAppStorage(uiDefaults), 670, 650)
+            try await snapshot("custom", SettingsScene(initial: .appearance).defaultAppStorage(uiDefaults), 930, 670)
+            try await snapshot("customCaption", CaptionView(viewModel: captions, onCopy: {}, onSendToInput: {}, onClose: {})
+                .defaultAppStorage(uiDefaults), 660, 148)
             try await snapshot("privacy", PrivacySettingsView())
             try await snapshot("general", GeneralSettingsView())
             try await snapshot("settings", SettingsScene(), 930, 640)
@@ -617,5 +646,51 @@ private struct EchoFixture: LLMClient {
             for part in ["<in", "put>", answer, "</input>"] { continuation.yield(.init(text: part)) }
             continuation.finish()
         }
+    }
+}
+
+extension AgentTests {
+    @MainActor static func testPresentation(png: Data, store: ProviderStore) async throws {
+        let vm = InputViewModel(providerStore: store, actionCardStore: ActionCardStore(), library: SkillLibrary())
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("synthetic", forType: .string)
+        vm.fillFromClipboard(board)
+        precondition(vm.inputText == "synthetic")
+        board.clearContents()
+        board.setData(png, forType: .png)
+        vm.fillFromClipboard(board)
+        precondition(vm.session.materials.items.isEmpty)
+        vm.inputText = ""
+        vm.fillFromClipboard(board)
+        precondition(vm.session.materials.items.count == 1 && !vm.session.running)
+        vm.resetForFreshInput()
+        board.clearContents()
+        board.setString("hidden", forType: .string)
+        board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+        vm.fillFromClipboard(board)
+        precondition(vm.inputText.isEmpty)
+        print("PASS: isolated clipboard text, screenshot, draft protection, concealed type and no auto-send")
+        AppAppearance.apply("dark")
+        precondition(NSApp.appearance?.name == .darkAqua)
+        AppAppearance.apply("light")
+        precondition(NSApp.appearance?.name == .aqua)
+        AppAppearance.apply("system")
+        precondition(NSApp.appearance == nil && AppAppearance.transparency(0.7, reduced: true) == 0)
+        print("PASS: application-wide dark / light / system switching and reduced transparency")
+        let table = "| 项目 | 状态 |\n| --- | --- |\n| 剪贴板 | 完成 |"
+        guard case .table(let rows) = await AnswerFormat.detect(table), rows.count == 2 else { fatalError("Table") }
+        guard case .code = await AnswerFormat.detect("{\"items\": [123]}") else { fatalError("JSON") }
+        guard case .plain = await AnswerFormat.detect("First line.\nSecond line.") else { fatalError("Prose") }
+        guard case .code = await AnswerFormat.detect("<html>example</html>") else { fatalError("HTML") }
+        guard case .rich = await AnswerFormat.detect("**Important**") else { fatalError("Bold") }
+        let result = try await AnswerImage.png(table, automatic: true, size: 16, scheme: .light)
+        precondition(NSImage(data: result) != nil)
+        let uri = "data:image/png;base64," + result.base64EncodedString()
+        precondition(OutputPicture.inline(uri) != nil && OutputPicture.inline("https://example.org/track") == nil)
+        if let path = ProcessInfo.processInfo.environment["RICHER_SNAPSHOT"] {
+            try result.write(to: URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("panel.export.png"))
+        }
+        print("PASS: plain/Markdown/JSON/table/HTML detection, PNG export, raster response, no remote loads")
     }
 }

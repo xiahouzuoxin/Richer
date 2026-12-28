@@ -31,6 +31,20 @@ final class InputPanel: NSPanel {
         self.isReleasedWhenClosed = false
     }
 
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "v",
+           attachedSheet == nil, let editor = initialFirstResponder as? RicherInputTextView {
+            if let field = firstResponder as? NSTextView, field !== editor && field.isEditable {
+                return super.performKeyEquivalent(with: event)
+            }
+            focusEditor()
+            editor.paste(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     func presentForTextInput() {
         level = Self.presentationLevel
         if isMiniaturized { deminiaturize(nil) }

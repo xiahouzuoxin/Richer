@@ -168,7 +168,7 @@ final class HistoryWindowController: NSObject, NSWindowDelegate {
             return
         }
 
-        let view = HistoryView()
+        let view = HistoryView().richerSurface()
             .environment(coordinator)
             .modelContainer(modelContainer)
 

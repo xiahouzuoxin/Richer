@@ -17,9 +17,16 @@ struct OpenAICompatibleProvider: LLMClient {
                         if payload == "[DONE]" { break }
                         guard let data = payload.data(using: .utf8) else { continue }
                         if let chunk = try? JSONDecoder().decode(ChatStreamChunk.self, from: data),
-                           let delta = chunk.choices.first?.delta.content,
-                           !delta.isEmpty {
-                            continuation.yield(TextDelta(text: delta))
+                           let delta = chunk.choices.first?.delta {
+                            if let text = delta.content, !text.isEmpty { continuation.yield(TextDelta(text: text)) }
+                            for part in delta.images ?? [] {
+                                guard let url = part.image_url?.url else { continue }
+                                if let image = OutputPicture.inline(url) {
+                                    continuation.yield(TextDelta(text: "", image: image))
+                                } else if url.hasPrefix("https://") {
+                                    continuation.yield(TextDelta(text: "\n" + url))
+                                }
+                            }
                         }
                     }
                     continuation.finish()
@@ -56,6 +63,13 @@ private struct ChatStreamChunk: Decodable {
     let choices: [Choice]
     struct Choice: Decodable {
         let delta: Delta
-        struct Delta: Decodable { let content: String? }
+        struct Delta: Decodable {
+            let content: String?
+            let images: [Picture]?
+            struct Picture: Decodable {
+                let image_url: Link?
+                struct Link: Decodable { let url: String? }
+            }
+        }
     }
 }

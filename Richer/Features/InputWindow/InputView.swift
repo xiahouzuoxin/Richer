@@ -39,9 +39,7 @@ struct InputView: View {
     private var hasResult: Bool { session.running || !session.output.isEmpty || !session.status.isEmpty }
     private var suggestions: [Skill] {
         guard hasFiles, !showPalette, !hasResult, session.skill.id == "free", session.error == nil else { return [] }
-        let ids =
-            session.materials.items.count > 1
-            ? ["compare", "summary", "translate"] : ["summary", "translate", "refine"]
+        let ids = ["translate", "refine", "reply"]
         return ids.compactMap { id in viewModel.library.list.first { $0.id == id && $0.enabled } }
     }
     private var editorHeight: CGFloat {
@@ -90,12 +88,12 @@ struct InputView: View {
         }
         .padding(.horizontal, 21).padding(.vertical, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(PanelMaterial().allowsHitTesting(false))
+        .background(RicherSurface())
         .ignoresSafeArea(.container, edges: .top)
         .overlay {
             if dropping {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12).fill(.regularMaterial)
+                    RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .windowBackgroundColor))
                     RoundedRectangle(cornerRadius: 12).stroke(.tint, lineWidth: 3)
                     Label("Drop to attach", systemImage: "arrow.down.doc").font(.title3)
                 }.allowsHitTesting(false)
@@ -118,7 +116,7 @@ struct InputView: View {
                     showSkills = false
                 }
                 Button("Done") { showSkills = false }.keyboardShortcut(.cancelAction)
-            }.padding().frame(width: 720, height: 525)
+            }.padding().frame(width: 720, height: 525).richerSurface()
         }
         .sheet(item: $batch) { group in
             VStack(alignment: .leading, spacing: 12) {
@@ -141,7 +139,7 @@ struct InputView: View {
                         execute(group)
                     }.buttonStyle(.borderedProminent)
                 }
-            }.padding().frame(width: 550, height: 410)
+            }.padding().frame(width: 550, height: 410).richerSurface()
         }
         .sheet(item: $session.pending) { plan in
             SendReview(plan: plan, session: session) {
@@ -284,9 +282,9 @@ struct InputView: View {
 
     private func hint(_ skill: Skill) -> String {
         switch skill.id {
-        case "compare": String(localized: "Compare differences with sources")
-        case "summary": String(localized: "Extract conclusions and next steps")
         case "translate": String(localized: "Translate extracted text")
+        case "refine": String(localized: "Improve the wording")
+        case "reply": String(localized: "Draft a response")
         default: ""
         }
     }
@@ -344,10 +342,10 @@ struct InputView: View {
                 Button("Save as skill…", action: saveSkill).buttonStyle(.link)
                 if !session.chat.turns.isEmpty {
                     Button { markdown.toggle() } label: {
-                        Label(markdown ? "Source" : "Markdown", systemImage: markdown ? "chevron.left.forwardslash.chevron.right" : "textformat")
+                        Label(markdown ? "Source" : "Automatic", systemImage: markdown ? "chevron.left.forwardslash.chevron.right" : "textformat")
                     }
                     .buttonStyle(.borderless)
-                    .help(markdown ? "Show source" : "Render Markdown")
+                    .help(markdown ? "Show source" : "Automatic")
                 }
             }
             if session.skill.writing {
@@ -532,6 +530,8 @@ struct InputView: View {
             }.layoutPriority(1)
             HStack(spacing: 12) {
                 attachButton
+                iconButton(systemName: "camera.viewfinder", help: "Attach screenshot", action: viewModel.onScreenshot)
+                    .disabled(session.running)
                 skillMenu
                 connection
                 dictationControl
@@ -586,7 +586,7 @@ struct InputView: View {
             targetPicker
         }
         .padding(8)
-        .background(.thinMaterial, in: .rect(cornerRadius: 8))
+        .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 8))
     }
 
     private var sourcePicker: some View {
@@ -677,7 +677,7 @@ struct InputView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity)
-        .background(.thinMaterial, in: .rect(cornerRadius: 10))
+        .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))
     }
 
     // MARK: - Helpers
@@ -741,21 +741,4 @@ enum LanguageOptions {
     static let codes: [String] = [
         "en", "zh", "ja", "ko", "es", "fr", "de", "pt", "ru", "it",
     ]
-}
-
-// One system backdrop for the entire panel. AppKit adapts the material to
-// appearance and accessibility settings without any per-frame drawing.
-private struct PanelMaterial: NSViewRepresentable {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let effect = NSVisualEffectView()
-        effect.material = .popover
-        effect.blendingMode = .behindWindow
-        effect.state = .active
-        return effect
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {
-        view.material = reduceTransparency ? .windowBackground : .popover
-    }
 }

@@ -84,6 +84,8 @@ struct ToolFailure: LocalizedError {
                     try runtime.verify()
                     return try MCPClient.content(response)
                 }
+                // Service activity can include shell transcripts. Only expose the result.
+                state.removeValue(forKey: "progress")
                 let result = try MCPClient.json(state)
                 completedRuns[prefix + id] = result
                 return result

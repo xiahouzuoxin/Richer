@@ -1669,7 +1669,9 @@ private struct NativeLoopFixture: LLMClient {
                 precondition(request.tools.contains { $0.name == tool })
                 stream.yield(.init(text:"",call:.init(id:"id\(index)", name:tool,arguments:"{}")))
             } else {
-                precondition(request.exchanges[1].output.contains("daily data") && request.exchanges[2].output == "standard result")
+                precondition(request.exchanges[1].output.contains("daily data") &&
+                             !request.exchanges[1].output.contains("private trace") &&
+                             request.exchanges[2].output == "standard result")
                 stream.yield(.init(text:"verified"))
             }
             stream.finish()

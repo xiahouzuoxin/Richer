@@ -21,25 +21,42 @@ struct InlineChart: Decodable {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var deferTranscriptPlots = false
+}
+
 struct NativePlot: View {
+    @Environment(\.deferTranscriptPlots) private var deferred
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var visible = false
     let spec: InlineChart
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(verbatim: spec.title).font(.headline)
-            Chart(spec.labels.indices, id: \.self) { i in
-                let x = PlottableValue.value("Category", spec.labels[i])
-                let y = PlottableValue.value("Value", spec.values[i])
-                if spec.type == .bar {
-                    BarMark(x: x, y: y).cornerRadius(3)
-                } else {
-                    LineMark(x: x, y: y).symbol(.circle)
-                }
+            if #available(macOS 15, *), deferred && !voiceOver {
+                Color.clear.frame(height: 192)
+                    .overlay { if visible { plot } }
+                    .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
+            } else {
+                plot
             }
-            .chartYAxisLabel(spec.unit)
-            .chartYScale(domain: .automatic(includesZero: spec.type == .bar))
-            .frame(height: 192)
         }
         .padding(12).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var plot: some View {
+        Chart(spec.labels.indices, id: \.self) { i in
+            let x = PlottableValue.value("Category", spec.labels[i])
+            let y = PlottableValue.value("Value", spec.values[i])
+            if spec.type == .bar {
+                BarMark(x: x, y: y).cornerRadius(3)
+            } else {
+                LineMark(x: x, y: y).symbol(.circle)
+            }
+        }
+        .chartYAxisLabel(spec.unit)
+        .chartYScale(domain: .automatic(includesZero: spec.type == .bar))
+        .frame(height: 192)
     }
 }
 

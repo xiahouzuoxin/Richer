@@ -441,7 +441,7 @@ final class Coordinator {
                 vm.session.override = providerStore.configuration(providerStore.defaultAgent)
             }
             configureNavigation(vm)
-            inputController.prepare(viewModel:vm, modelContainer:modelContainer,
+            inputController.prepare(viewModel:vm, modelContainer:modelContainer, openingStandard:true,
                                     onOpenHistory:{ [weak self] in self?.openHistoryWindow() })
         }
         inputController.showStandard(search: search)

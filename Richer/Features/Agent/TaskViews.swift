@@ -216,6 +216,7 @@ private struct TranscriptScroll: View, Equatable {
             Group {
                 if #available(macOS 15, *) {
                     transcript
+                        .environment(\.deferTranscriptPlots, true)
                         .scrollPosition(id:$position, anchor:.bottom)
                         .onAppear { position = end }
                         .defaultScrollAnchor(nearEnd && session.running ? .bottom : nil, for:.sizeChanges)

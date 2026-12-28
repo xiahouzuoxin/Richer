@@ -651,6 +651,11 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
                 panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 host.sizingOptions = []
                 panel.contentView = host
+                if name == "visiblePlot" {
+                    panel.ignoresMouseEvents = true
+                    panel.orderFrontRegardless()
+                }
+                defer { panel.orderOut(nil) }
                 try await Task.sleep(for: .milliseconds(160))
                 host.layoutSubtreeIfNeeded()
                 let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
@@ -957,7 +962,20 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(coordinator.inputController.viewModel !== pendingVM)
             try await coordinator.selectSession(activeID,context:container.mainContext)
             precondition(coordinator.inputController.viewModel === pendingVM)
+            pendingVM.inputText = "draft while running"
+            precondition(slowSession.running)
+            coordinator.inputController.window?.performClose(nil)
+            for _ in 0..<100 where coordinator.inputController.window != nil { try await Task.sleep(for:.milliseconds(10)) }
+            precondition(coordinator.inputController.window == nil && coordinator.inputController.panel == nil)
             for _ in 0..<300 where slowSession.running { try await Task.sleep(for:.milliseconds(10)) }
+            precondition(slowSession.output == "First second")
+            coordinator.openStandardWindow()
+            precondition(coordinator.inputController.window != nil && coordinator.inputController.panel == nil)
+            precondition(coordinator.inputController.viewModel === pendingVM && pendingVM.inputText == "draft while running")
+            precondition(slowSession.chat.id == activeID && slowSession.materials.items.count == 1)
+            precondition(pendingVM.inProgress)
+            pendingVM.inputText = ""
+            print("PASS: close during generation, complete offscreen and reopen directly with draft and attachment")
             precondition(slowSession.output == "First second" && slowSession.chat.turns.count == 1)
             precondition(!pendingVM.inProgress)
             print("PASS: current and background runs listed once, completed task leaves In progress")
@@ -1222,6 +1240,11 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(PlotBlock.first("```chart\n{")?.payload == nil && PlotBlock.first(fenced)?.payload == svg)
             precondition(PlotBlock.first("```swift\nprint(123)\n```") == nil)
             try await snapshot("plot", LinkedAnswer(text: chart, streaming: true), 520, 320)
+            if #available(macOS 15, *) {
+                try await snapshot("visiblePlot", ScrollView {
+                    LinkedAnswer(text: chart).environment(\.deferTranscriptPlots, true)
+                }, 520, 320)
+            }
             print("PASS: streaming SVG and chart placeholders, validated native chart and trailing prose")
             let line = "本机流式排版测试 Swift 123 🌱\n"
             try await snapshot("stream", LinkedAnswer(text: String(repeating: line, count: 16), streaming: true), 520, 510)

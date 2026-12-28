@@ -110,7 +110,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     }
 
     func prepare(
-        viewModel: InputViewModel, modelContainer: ModelContainer,
+        viewModel: InputViewModel, modelContainer: ModelContainer, openingStandard: Bool = false,
         onOpenHistory: @escaping @MainActor () -> Void
     ) {
         retirement?.cancel()
@@ -118,7 +118,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         relief?.cancel()
         relief = nil
         if host != nil && self.viewModel === viewModel { return }
-        viewModel.standard = window != nil
+        viewModel.standard = openingStandard || window != nil
         viewModel.switchWindow = { [weak self] in self?.toggleMode() }
         viewModel.toggleSidebar = { [weak self] in self?.toggleSidebar() }
         self.viewModel?.resize = { _ in }
@@ -161,6 +161,9 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             layoutPanes(workspace)
         } else {
             host = hosting
+            // Reopening a standard window needs just one layout at the final
+            // width. showStandard attaches this host before presenting it.
+            if openingStandard { return }
             attachPanel()
         }
         hosting.layoutSubtreeIfNeeded()
@@ -298,6 +301,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             split.isVertical = true
             split.dividerStyle = .thin
             split.addSubview(list)
+            host.frame = split.bounds
             split.addSubview(host)
             win.contentView = split
             workspace = split
@@ -306,6 +310,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             layoutPanes(split)
             window = win
             win.delegate = self
+            host.layoutSubtreeIfNeeded()
         }
         present()
     }
@@ -329,12 +334,12 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         window?.delegate = nil
         window?.initialFirstResponder = nil
         window?.makeFirstResponder(nil)
-        window?.orderOut(nil)
         workspace?.delegate = nil
         UserDefaults.standard.set(sidebarWidth, forKey:Self.widthKey)
         host?.removeFromSuperview()
-        window?.close()
         window?.contentView = nil
+        window?.orderOut(nil)
+        window?.close()
         window = nil
         workspace = nil
         sidebar = nil

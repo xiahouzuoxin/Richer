@@ -16,7 +16,7 @@ struct InputView: View {
     @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     @AppStorage("richer.markdown") private var markdown = true
     @State private var initialSkill: Skill?
-    @State private var showComputer = false
+    @State private var showComparison = false
     @State private var showMCP = false
     @State private var showSkills = false
     @State private var dropping = false
@@ -31,7 +31,7 @@ struct InputView: View {
     private var parallel: Bool { session.skill.id == Skill.parallel.id }
     private var choices: [Skill] {
         let query = viewModel.inputText.hasPrefix("/") ? String(viewModel.inputText.dropFirst()) : ""
-        return ([Skill.free] + viewModel.agentChoices + viewModel.library.list.filter(\.enabled) + [.parallel])
+        return ([Skill.free, .automatic] + viewModel.library.list.filter(\.enabled) + [.parallel])
             .filter {
                 query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
                     || $0.displayName.localizedCaseInsensitiveContains(query)
@@ -41,7 +41,7 @@ struct InputView: View {
     private var hasFiles: Bool { !session.materials.items.isEmpty }
     private var hasResult: Bool { session.running || !session.output.isEmpty || !session.status.isEmpty }
     private var suggestions: [Skill] {
-        guard session.agent == nil, hasFiles, !showPalette, !hasResult, session.skill.id == "free", session.error == nil else { return [] }
+        guard !session.routing.automatic, hasFiles, !showPalette, !hasResult, session.skill.id == "free", session.error == nil else { return [] }
         let ids = ["translate", "refine", "reply"]
         return ids.compactMap { id in viewModel.library.list.first { $0.id == id && $0.enabled } }
     }
@@ -82,7 +82,7 @@ struct InputView: View {
                     Button("OK") { session.error = nil }
                 }
             }
-            if parallel && viewModel.hasTranslationAgent { languageRow }
+            if parallel && viewModel.hasTranslation { languageRow }
             if parallel {
                 if let error = session.error { Text(error).foregroundStyle(.orange) }
                 comparisonList
@@ -112,11 +112,13 @@ struct InputView: View {
                 session.error = error.localizedDescription
             }
         }
-        .sheet(isPresented: $showComputer) { ComputerPicker(target: $session.computer) }
+        .sheet(isPresented: $showComparison) {
+            ComparisonSettingsView(store: viewModel.comparisonStore, library: viewModel.library, providerStore: viewModel.providerStore)
+        }
         .sheet(isPresented: $showMCP) { MCPTools(vm: viewModel) }
         .sheet(isPresented: $showSkills) {
             VStack {
-                SkillsView(library: viewModel.library, store: viewModel.providerStore, initial: initialSkill) {
+                SkillsView(library: viewModel.library, store: viewModel.providerStore, comparisons: viewModel.comparisonStore, initial: initialSkill) {
                     pick($0)
                     showSkills = false
                 }
@@ -177,8 +179,7 @@ struct InputView: View {
             if !session.sourceIDs.isEmpty { session.invalidate() }
         }
         .onChange(of: viewModel.library.list) { _, items in
-            if session.agent != nil { viewModel.refreshAgent() }
-            else if let updated = items.first(where: { $0.id == session.skill.id && $0.enabled }) {
+            if let updated = items.first(where: { $0.id == session.skill.id && $0.enabled }) {
                 session.skill = updated
             } else if !parallel {
                 session.skill = .free
@@ -191,13 +192,13 @@ struct InputView: View {
                 before.defaultModel != after.defaultModel && choice.defaultModel == before.defaultModel else { return }
             session.override = after
         }
-        .onChange(of: viewModel.agentStore.agents) { _, _ in viewModel.refreshAgent(); viewModel.rebuildViewModels() }
+        .onChange(of: viewModel.comparisonStore.items) { _, _ in viewModel.rebuildViewModels() }
         .onChange(of: session.running) { wasRunning, running in
             if wasRunning && !running && session.error == nil && !session.output.isEmpty && session.status != "Stopped"
             {
                 if viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines) == session.lastInput { viewModel.inputText = "" }
                 if session.skill.id != "dictionary" {
-                    if session.agent == nil && !session.skill.writing && session.skill.id != "free" {
+                    if !session.skill.writing && session.skill.id != "free" {
                         session.override = session.lastProvider
                         session.skill = .free
                     }
@@ -237,7 +238,6 @@ struct InputView: View {
         showPalette = false
         if parallel { viewModel.cancelAll() }
         viewModel.select(skill)
-        if parallel || session.skill.id == "dictionary" { session.computer = nil }
         if parallel { viewModel.rebuildViewModels() }
         session.error = nil
     }
@@ -301,24 +301,22 @@ struct InputView: View {
     private var skillMenu: some View {
         Menu {
             Button { pick(.free) } label: { Label(Skill.free.displayName, systemImage: Skill.free.symbol) }
-            Section("Agents") {
-                ForEach(viewModel.agentChoices) { choice in
-                    Button { pick(choice) } label: { Label(choice.displayName, systemImage: choice.symbol) }
-                }
-                Button { pick(.parallel) } label: { Label(Skill.parallel.displayName, systemImage: Skill.parallel.symbol) }
-            }
+            Button { pick(.automatic) } label: { Label(Skill.automatic.displayName, systemImage: Skill.automatic.symbol) }
             Section("Skills") {
                 ForEach(viewModel.library.list.filter(\.enabled)) { skill in
                     Button { pick(skill) } label: { Label(skill.displayName, systemImage: skill.symbol) }
                 }
             }
             Divider()
+            Button { pick(.parallel) } label: { Label(Skill.parallel.displayName, systemImage: Skill.parallel.symbol) }
+            Button("Configure comparison…") { showComparison = true }
+            Divider()
             Button("Edit skills…") {
                 initialSkill = viewModel.library.list.first { $0.id == session.skill.id }
                 showSkills = true
             }
         } label: {
-            AccentMenuLabel(title: session.agent?.title(viewModel.library.list) ?? session.skill.displayName, limit: 138)
+            AccentMenuLabel(title: session.routing.automatic ? Skill.automatic.displayName : session.skill.displayName, limit: 138)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).padding(.horizontal, 10).frame(height: 30)
         .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 8)).disabled(session.running)
@@ -352,10 +350,8 @@ struct InputView: View {
                 Text("New task").foregroundStyle(.secondary)
             }
             Spacer()
-            if let target = session.computer {
-                Button { showComputer = true } label: {
-                    Label(target.name, systemImage: "macwindow").lineLimit(1).frame(maxWidth: 120)
-                }.buttonStyle(.borderless).foregroundStyle(.blue).disabled(session.running)
+            if !session.routing.servers.isEmpty {
+                iconButton(systemName: "wrench.and.screwdriver.fill", help: "MCP Tools", active: true, enabled: !session.running) { showMCP = true }
             }
             if hasResult && !session.running && !session.chat.turns.isEmpty {
                 iconButton(systemName: markdown ? "chevron.left.forwardslash.chevron.right" : "text.alignleft",
@@ -380,7 +376,7 @@ struct InputView: View {
                     }.disabled(session.running)
             }
             if parallel {
-                iconButton(systemName: "arrow.clockwise", help: "Re-run expanded agents") { runExpandedOrAll() }
+                iconButton(systemName: "arrow.clockwise", help: "Re-run expanded comparisons") { runExpandedOrAll() }
             }
             HStack(spacing: 4) {
                 iconButton(systemName: "square.and.pencil", help: "New task") {
@@ -399,7 +395,6 @@ struct InputView: View {
             }
             Menu {
                 Button(action: onOpenHistory) { Label("History", systemImage: "clock.arrow.circlepath") }
-                Button("Computer Use") { showComputer = true }.disabled(session.running || parallel || session.skill.id == "dictionary")
                 Button("MCP Tools") { showMCP = true }.disabled(session.running || parallel || session.skill.id == "dictionary")
                 Button("Captions", action: viewModel.onCaptions)
                 Button("Save as skill…", action: saveSkill)
@@ -645,16 +640,16 @@ struct InputView: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    // MARK: - Agent comparisons
+    // MARK: - Comparisons
 
     private var comparisonList: some View {
         Group {
-            if viewModel.comparisonAgents.isEmpty {
+            if viewModel.comparisonItems.isEmpty {
                 emptyComparison
             } else {
                 ScrollView {
                     LazyVStack(spacing: 8) {
-                        ForEach(viewModel.comparisonAgents) { card in
+                        ForEach(viewModel.comparisonItems) { card in
                             if let cardVM = viewModel.comparisons[card.id] {
                                 ComparisonRow(
                                     viewModel: cardVM,
@@ -664,10 +659,10 @@ struct InputView: View {
                                         } else if cardVM.isStreaming || !cardVM.result.isEmpty {
                                             cardVM.isExpanded = true
                                         } else {
-                                            runAgents([cardVM])
+                                            runComparisons([cardVM])
                                         }
                                     },
-                                    onRerun: { runAgents([cardVM]) }
+                                    onRerun: { runComparisons([cardVM]) }
                                 )
                             }
                         }
@@ -684,12 +679,12 @@ struct InputView: View {
                 .font(.system(size: 22))
                 .foregroundStyle(.secondary)
             if viewModel.providerStore.providers.isEmpty {
-                Text("Add a provider in Settings → Providers, then create agents.")
+                Text("Add a provider in the Providers tab first.")
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
             } else {
-                Text("Create agents in Settings → Agents to start refining and translating.")
+                Button("Configure comparison…") { showComparison = true }
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
@@ -716,17 +711,17 @@ struct InputView: View {
     }
 
     private var cards: [ComparisonModel] {
-        viewModel.comparisonAgents.compactMap { viewModel.comparisons[$0.id] }
+        viewModel.comparisonItems.compactMap { viewModel.comparisons[$0.id] }
     }
 
     private func runExpandedOrAll() {
         let expanded = cards.filter(\.isExpanded)
-        runAgents(expanded.isEmpty ? cards : expanded)
+        runComparisons(expanded.isEmpty ? cards : expanded)
     }
 
-    private func runComparison() { runAgents(cards) }
+    private func runComparison() { runComparisons(cards) }
 
-    private func runAgents(_ cards: [ComparisonModel]) {
+    private func runComparisons(_ cards: [ComparisonModel]) {
         guard pendingDrops == 0 else { return }
         session.error = nil
         var entries: [(ComparisonModel, TaskPlan)] = []

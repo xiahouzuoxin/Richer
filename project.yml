@@ -7,6 +7,9 @@ options:
   groupSortPosition: top
 
 packages:
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation.git
+    exactVersion: 0.9.21
   Yams:
     url: https://github.com/jpsim/Yams.git
     exactVersion: 6.1.0
@@ -47,6 +50,7 @@ targets:
     dependencies:
       - package: KeyboardShortcuts
       - package: Yams
+      - package: ZIPFoundation
     info:
       path: Richer/Resources/Info.plist
       properties:

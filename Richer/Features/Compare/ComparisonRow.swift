@@ -64,9 +64,9 @@ struct ComparisonRow: View {
     @ViewBuilder
     private var expandedBody: some View {
         if let grant = viewModel.session.grant {
-            AgentGrantView(session: viewModel.session, grant: grant)
+            ToolGrantView(session: viewModel.session, grant: grant)
         } else if viewModel.isProviderMissing {
-            errorLabel(String(localized: "Provider missing — edit in Settings → Agents."))
+            errorLabel(String(localized: "Provider missing. Edit the comparison."))
         } else if let error = viewModel.errorMessage {
             errorLabel(error)
         } else if case .dictionary(let entry) = viewModel.result {

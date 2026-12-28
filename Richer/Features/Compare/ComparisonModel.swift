@@ -3,7 +3,7 @@ import Observation
 
 @Observable @MainActor
 final class ComparisonModel {
-    let card: AgentProfile
+    let card: ComparisonItem
     let session: TaskSession
     let store: ProviderStore
     var isExpanded = false
@@ -34,12 +34,13 @@ final class ComparisonModel {
         return session.skill.displayName
     }
 
-    init(card: AgentProfile, store: ProviderStore, materials: Materials, skill: Skill) {
+    init(card: ComparisonItem, store: ProviderStore, materials: Materials, skill: Skill) {
         self.card = card
         self.store = store
         session = TaskSession(materials: materials)
         session.retainsConversation = false
-        session.agent = card
+        session.modelID = card.model
+        session.routing = TaskRouting(automatic: card.automatic, skillIDs: card.skillIDs)
         session.skill = skill
         session.skill.providerID = card.providerID
         if case .refine(let options) = card.action { refineOptions = options }

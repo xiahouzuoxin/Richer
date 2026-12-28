@@ -34,7 +34,7 @@ struct Skill: Codable, Identifiable, Equatable {
     }
     var displayName: String {
         if Self.defaults.contains(where: { $0.id == id && $0.name == name }) || id == "free"
-            || id == "compare-agents"
+            || id == "compare-output" || id == "auto-skill"
         {
             return String(localized: String.LocalizationValue(name))
         }
@@ -74,7 +74,8 @@ struct Skill: Codable, Identifiable, Equatable {
     static let free = Skill(
         id: "free", name: "Ask Richer",
         instruction: "Help with the user's request. Match their language.")
-    static let parallel = Skill(id: "compare-agents", name: "Compare agents", symbol: "rectangle.stack")
+    static let automatic = Skill(id: "auto-skill", name: "Auto-select skill", symbol: "wand.and.stars")
+    static let parallel = Skill(id: "compare-output", name: "Compare", symbol: "rectangle.split.2x1")
 }
 
 @Observable @MainActor
@@ -161,15 +162,18 @@ struct SkillsView: View {
     let store: ProviderStore
     @State private var item = Skill(name: "")
     @State private var component = RefinePromptComponent.professional
+    let comparisons: ComparisonStore?
+    @State private var configuring = false
     @State private var installing = false
     @State private var deleting = false
     var trySkill: ((Skill) -> Void)?
     init(
-        library: SkillLibrary, store: ProviderStore, initial: Skill? = nil,
+        library: SkillLibrary, store: ProviderStore, comparisons: ComparisonStore? = nil, initial: Skill? = nil,
         trySkill: ((Skill) -> Void)? = nil
     ) {
         self.library = library
         self.store = store
+        self.comparisons = comparisons
         self.trySkill = trySkill
         _item = State(initialValue: initial ?? library.list.first ?? Skill(name: ""))
     }
@@ -191,6 +195,13 @@ struct SkillsView: View {
                             .tag(skill.id)
                     }.onMove(perform: library.move)
                 }.listStyle(.inset).scrollContentBackground(.hidden)
+                if let comparisons {
+                    Button { configuring = true } label: {
+                        Label("Configure comparison…", systemImage: "rectangle.split.2x1").frame(maxWidth: .infinity)
+                    }.padding(.horizontal, 10).sheet(isPresented: $configuring) {
+                        ComparisonSettingsView(store: comparisons, library: library, providerStore: store)
+                    }
+                }
                 Button { installing = true } label: {
                     Label("Install skill", systemImage: "square.and.arrow.down")
                         .frame(maxWidth: .infinity)
@@ -327,7 +338,7 @@ struct SkillsView: View {
             }
         }.sheet(isPresented: $installing) {
             SkillInstaller(library: library) { item = $0 }
-        }.confirmationDialog("Delete skill and disable its linked agents?", isPresented: $deleting) {
+        }.confirmationDialog("Delete skill and disable linked comparisons?", isPresented: $deleting) {
             Button("Delete", role: .destructive) {
                 library.remove(item)
                 item = Skill(name: "")
@@ -351,7 +362,7 @@ struct ShortcutRecorder: View {
     let name: KeyboardShortcuts.Name
     let label: LocalizedStringKey
     let library: SkillLibrary
-    var agents: AgentStore? = nil
+    var items: ComparisonStore? = nil
     @State private var previous: KeyboardShortcuts.Shortcut?
     @State private var conflict = ""
     var body: some View {
@@ -359,7 +370,7 @@ struct ShortcutRecorder: View {
             let extra: [(KeyboardShortcuts.Name, String)] = [
                 (.inputWindow, "Richer"), (.captionBar, "Captions"), (.screenshotOCR, "OCR"),
             ]
-            let profiles = (agents?.agents ?? AgentStore().agents).map { $0.choice(library.list) }
+            let profiles = (items?.items ?? ComparisonStore().items).map { $0.choice(library.list) }
             let names = extra + (library.list + profiles).map { ($0.shortcut, $0.displayName) }
             if let value,
                 let hit = names.first(where: {

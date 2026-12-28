@@ -1,28 +1,42 @@
 import SwiftUI
 
-struct AgentsSettingsView: View {
-    @Environment(Coordinator.self) private var coordinator
+struct ComparisonSettingsView: View {
+    let store: ComparisonStore
+    let library: SkillLibrary
+    let providerStore: ProviderStore
     @State private var selected: UUID?
     @State private var removing = false
-    private var store: AgentStore { coordinator.agentStore }
-    private var providers: [ProviderConfig] { coordinator.providerStore.providers }
+    private var providers: [ProviderConfig] { providerStore.providers }
 
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Label("Compare", systemImage: "rectangle.split.2x1").font(.headline)
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            }.padding(12)
+            Divider()
+            editor
+        }.frame(width: 710, height: 508).richerSurface()
+    }
+
+    private var editor: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 List(selection: $selected) {
-                    ForEach(store.agents) { agent in
+                    ForEach(store.items) { item in
                         HStack {
-                            Image(systemName: agent.automatic ? "sparkles" : agent.action.symbol).frame(width: 20)
+                            Image(systemName: item.automatic ? "sparkles" : item.action.symbol).frame(width: 20)
                             VStack(alignment: .leading) {
-                                Text(agent.title(coordinator.skills.list)).lineLimit(1)
-                                Text(providers.first { $0.id == agent.providerID }?.label ?? "—")
+                                Text(item.title(library.list)).lineLimit(1)
+                                Text(providers.first { $0.id == item.providerID }?.label ?? "—")
                                     .font(.caption).opacity(0.78).lineLimit(1)
                             }
                             Spacer()
-                            if agent.included { Image(systemName: "rectangle.split.2x1").help("Include in Compare") }
-                        }.opacity(agent.enabled ? 1 : 0.5).padding(.vertical, 3)
-                            .settingsSelection(selected == agent.id).tag(agent.id)
+                            if item.included { Image(systemName: "rectangle.split.2x1").help("Include in Compare") }
+                        }.opacity(item.enabled ? 1 : 0.5).padding(.vertical, 3)
+                            .settingsSelection(selected == item.id).tag(item.id)
                     }.onMove(perform: store.move)
                 }.listStyle(.inset).scrollContentBackground(.hidden)
                 Divider()
@@ -30,45 +44,42 @@ struct AgentsSettingsView: View {
                     Button { add() } label: { Image(systemName: "plus") }.disabled(providers.isEmpty)
                     Button { removing = true } label: { Image(systemName: "minus") }.disabled(selected == nil)
                     Spacer()
-                    Button("Suggested") { store.addSuggestedDefaults(from: providers); selected = selected ?? store.agents.first?.id }
+                    Button("Suggested") { store.addSuggestedDefaults(from: providers); selected = selected ?? store.items.first?.id }
                         .disabled(providers.isEmpty)
                 }.buttonStyle(.borderless).padding(.horizontal, 12).frame(height: 52)
             }.frame(width: 194)
             Divider()
-            if let agent = store.agents.first(where: { $0.id == selected }) {
-                AgentEditor(draft: agent).id(agent.id)
+            if let item = store.items.first(where: { $0.id == selected }) {
+                ComparisonEditor(store: store, library: library, providerStore: providerStore, draft: item).id(item.id)
             } else {
-                ContentUnavailableView("Agents", systemImage: "person.2", description:
-                    providers.isEmpty ? Text("Add a provider in the Providers tab first.") : Text("Use + to create an agent or choose Suggested."))
+                ContentUnavailableView("Compare", systemImage: "rectangle.split.2x1", description:
+                    providers.isEmpty ? Text("Add a provider in the Providers tab first.") : Text("Add a skill and model to compare."))
             }
-        }.onAppear { selected = selected ?? store.agents.first?.id }
-        .confirmationDialog("Delete agent?", isPresented: $removing) {
+        }.onAppear { selected = selected ?? store.items.first?.id }
+        .confirmationDialog("Delete comparison item?", isPresented: $removing) {
             Button("Delete", role: .destructive) {
                 if let selected { store.remove(selected) }
-                selected = store.agents.first?.id
+                selected = store.items.first?.id
             }
         }
     }
 
     private func add() {
         guard let provider = providers.first(where: { $0.kind.isLLMKind }) ?? providers.first else { return }
-        var profile = AgentProfile(providerID: provider.id, action: provider.kind.isLLMKind ? .skill("free") : .dictionary)
-        profile.name = String(localized: "Agent") + " \(store.agents.count + 1)"
-        profile.included = false
+        let profile = ComparisonItem(providerID: provider.id, action: provider.kind.isLLMKind ? .skill("free") : .dictionary)
         store.add(profile)
         selected = profile.id
     }
 }
 
-private struct AgentEditor: View {
-    @Environment(Coordinator.self) private var coordinator
-    @State var draft: AgentProfile
-    @AppStorage(MCPServer.key) private var data = Data()
-    private var servers: [MCPServer] { (try? JSONDecoder().decode([MCPServer].self, from: data)) ?? [] }
-    private var staleServers: Set<UUID> { draft.servers.subtracting(servers.map(\.id)) }
-    private var skills: [Skill] { coordinator.skills.list.filter(\.enabled) }
+private struct ComparisonEditor: View {
+    let store: ComparisonStore
+    let library: SkillLibrary
+    let providerStore: ProviderStore
+    @State var draft: ComparisonItem
+    private var skills: [Skill] { library.list.filter(\.enabled) }
     private var available: [Skill] { skills.filter { $0.id != "dictionary" } }
-    private var providers: [ProviderConfig] { coordinator.providerStore.providers.filter { draft.action.compatibleProviderKinds($0.kind) } }
+    private var providers: [ProviderConfig] { providerStore.providers.filter { draft.action.compatibleProviderKinds($0.kind) } }
     private var provider: ProviderConfig? { providers.first { $0.id == draft.providerID } }
     private var selection: Binding<String> {
         Binding(get: { draft.action.skillID }, set: { id in
@@ -85,12 +96,12 @@ private struct AgentEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             Form {
-                Section("Agent") {
+                Section("Comparison item") {
                     TextField("Name", text: $draft.name, prompt: Text(draft.title(skills)))
                     Toggle("Enabled", isOn: $draft.enabled)
                     Toggle("Include in Compare", isOn: $draft.included)
-                    ShortcutRecorder(name: draft.choice(skills).shortcut, label: "Shortcut", library: coordinator.skills,
-                                     agents: coordinator.agentStore)
+                    ShortcutRecorder(name: draft.choice(skills).shortcut, label: "Shortcut", library: library,
+                                     items: store)
                 }
                 Section("Skills") {
                     Picker("Skill", selection: selection) {
@@ -133,33 +144,6 @@ private struct AgentEditor: View {
                         }
                     }
                 }
-                if draft.action != .dictionary {
-                    Section("MCP") {
-                        if !staleServers.isEmpty {
-                            Button("Remove unavailable servers") {
-                                draft.autoRead.subtract(staleServers)
-                                draft.servers.subtract(staleServers)
-                            }
-                        }
-                        if servers.isEmpty { Text("Add a server in Settings → MCP.").foregroundStyle(.secondary) }
-                        ForEach(servers) { server in
-                            Toggle(server.name, isOn: Binding(get: { draft.servers.contains(server.id) }, set: {
-                                if $0 { draft.servers.insert(server.id) }
-                                else { draft.servers.remove(server.id); draft.autoRead.remove(server.id) }
-                            }))
-                            if draft.servers.contains(server.id) {
-                                Text(verbatim: server.endpoint).font(.caption).textSelection(.enabled)
-                                Toggle("Trust read-only tools", isOn: Binding(get: { draft.autoRead.contains(server.id) }, set: {
-                                    if $0 { draft.autoRead.insert(server.id) } else { draft.autoRead.remove(server.id) }
-                                }))
-                            }
-                        }
-                        Text("Enabled servers connect when you run this agent. Local programs start then. Trusted tools marked read-only can receive arguments without prompting. Other calls require approval.").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Section("Computer Use") {
-                        Text("Choose one running app from the input window’s More menu for this task. Each change requires approval.").foregroundStyle(.secondary)
-                    }
-                }
             }.formStyle(.grouped).toggleStyle(SettingsSwitch())
             Divider()
             HStack {
@@ -167,9 +151,9 @@ private struct AgentEditor: View {
                 Button("Save") {
                     draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
                     draft.model = draft.model.trimmingCharacters(in: .whitespacesAndNewlines)
-                    coordinator.agentStore.update(draft)
+                    store.update(draft)
                 }.disabled(provider == nil || (!draft.automatic && !skills.contains(where: { $0.id == draft.action.skillID }))
-                           || coordinator.agentStore.agents.contains(draft)).buttonStyle(.borderedProminent)
+                           || store.items.contains(draft)).buttonStyle(.borderedProminent)
             }.padding(.horizontal, 12).frame(height: 52)
         }
     }

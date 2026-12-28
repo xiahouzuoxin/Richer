@@ -48,18 +48,25 @@ final class InputViewModel {
     private var sttCommittedSuffix: String = ""
 
     let providerStore: ProviderStore
-    let agentStore: AgentStore
+    let comparisonStore: ComparisonStore
+    private let toolDefaults: UserDefaults
+    var mcpServers: [MCPServer] {
+        guard let data = toolDefaults.data(forKey: MCPServer.key) else { return [] }
+        return (try? JSONDecoder().decode([MCPServer].self, from: data)) ?? []
+    }
 
     private(set) var comparisons: [UUID: ComparisonModel] = [:]
 
     init(
         providerStore: ProviderStore,
-        agentStore: AgentStore, library: SkillLibrary, session: TaskSession? = nil
+        comparisonStore: ComparisonStore, library: SkillLibrary, session: TaskSession? = nil,
+        toolDefaults: UserDefaults = .standard
     ) {
         self.session = session ?? TaskSession()
+        self.toolDefaults = toolDefaults
         self.library = library
         self.providerStore = providerStore
-        self.agentStore = agentStore
+        self.comparisonStore = comparisonStore
     }
 
     var isRecording: Bool { speechRecognizer.isRecording }
@@ -196,39 +203,28 @@ final class InputViewModel {
         }
     }
 
-    var agentChoices: [Skill] {
-        agentStore.available(library.list).map { $0.choice(library.list) }
-    }
-
     func select(_ choice: Skill) {
-        let agent = agentStore.agents.first { $0.shortcutID == choice.id }
-        if session.agent != nil || agent != nil {
+        let preset = comparisonStore.available(library.list).first { $0.shortcutID == choice.id }
+        session.modelID = preset?.model ?? ""
+        session.routing.automatic = preset?.automatic ?? (choice.id == Skill.automatic.id)
+        session.routing.skillIDs = preset?.skillIDs
+        if let preset, let skill = preset.resolve(library.list) {
             session.override = nil
-            session.options = .polish
-        }
-        session.agent = agent
-        if let agent, let resolved = agent.resolve(library.list) {
-            session.skill = resolved
-            if case .refine(let options) = agent.action { session.options = options }
+            session.skill = skill
+            if case .refine(let options) = preset.action { session.options = options }
         } else {
-            session.skill = choice.id.hasPrefix("agent.") ? .free : choice
+            session.skill = session.routing.automatic || choice.id.hasPrefix("agent.") ? .free : choice
+        }
+        if session.skill.id == Skill.parallel.id || session.skill.id == "dictionary" {
+            session.routing = TaskRouting()
         }
         session.retry = nil
         session.pending = nil
     }
 
-    func refreshAgent() {
-        guard let profile = session.agent else { return }
-        let current = agentStore.agents.first { $0.id == profile.id }
-        if current != profile || current?.resolve(library.list) != session.skill {
-            session.stop()
-            select(current?.resolve(library.list) == nil ? .free : profile.choice(library.list))
-        }
-    }
-
     func rebuildViewModels() {
         var next: [UUID: ComparisonModel] = [:]
-        for card in comparisonAgents {
+        for card in comparisonItems {
             // Reuse the existing view model only if the card's content hasn't changed.
             // ComparisonModel snapshots `card` at init, so any edit (action, provider,
             // refine mode) needs a fresh view model to render correctly.
@@ -244,8 +240,8 @@ final class InputViewModel {
         comparisons = next
     }
 
-    var comparisonAgents: [AgentProfile] {
-        agentStore.available(library.list).filter(\.included)
+    var comparisonItems: [ComparisonItem] {
+        comparisonStore.available(library.list).filter(\.included)
     }
 
     func cancelAll() {
@@ -255,8 +251,8 @@ final class InputViewModel {
     func resetForFreshInput() {
         session.invalidate()
         session.materials.clear()
-        session.agent = nil
-        session.computer = nil
+        session.routing = TaskRouting()
+        session.modelID = ""
         session.skill = .free
         session.override = nil
         session.notes = ""
@@ -280,8 +276,8 @@ final class InputViewModel {
         }
     }
 
-    var hasTranslationAgent: Bool {
-        comparisonAgents.contains { card in
+    var hasTranslation: Bool {
+        comparisonItems.contains { card in
             if case .translate = card.action { return true } else { return false }
         }
     }

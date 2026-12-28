@@ -65,6 +65,10 @@ struct MaterialPreview: View {
         VStack(alignment: .leading) {
             Label(item.name, systemImage: item.type == "PDF" ? "doc.richtext" : "doc.text").font(
                 .title3.weight(.semibold))
+            if let format = item.format {
+                Text(verbatim: format + " · " + ByteCountFormatter.string(fromByteCount: Int64(item.bytes), countStyle: .file))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let error = item.error { Text(error).foregroundStyle(.orange) }
             if let jpeg = item.jpeg, let image = NSImage(data: jpeg) {
                 Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 180)
@@ -250,7 +254,7 @@ struct TaskResultView: View {
             if !session.steps.isEmpty {
                 Text(verbatim: session.steps.joined(separator: " → ")).font(.caption).lineLimit(2).foregroundStyle(.secondary)
             }
-            if let grant = session.grant { AgentGrantView(session: session, grant: grant) }
+            if let grant = session.grant { ToolGrantView(session: session, grant: grant) }
             if let error = session.error { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
             if let entry = session.entry {
                 ScrollView { DictionaryEntryView(entry: entry, onAddToWordbook: wordbookHandler) }

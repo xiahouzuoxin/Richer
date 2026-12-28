@@ -50,7 +50,7 @@ enum ActionKind: Codable, Equatable, Sendable {
     }
 }
 
-struct AgentProfile: Identifiable, Codable, Equatable, Sendable {
+struct ComparisonItem: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     var providerID: UUID
     var action: ActionKind
@@ -59,8 +59,6 @@ struct AgentProfile: Identifiable, Codable, Equatable, Sendable {
     var model = ""
     var included = true
     var skillIDs: Set<String>?
-    var servers: Set<UUID> = []
-    var autoRead: Set<UUID> = []
     var automatic: Bool { action.skillID == "free" }
     var shortcutID: String { "agent." + id.uuidString }
 
@@ -72,7 +70,7 @@ struct AgentProfile: Identifiable, Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, providerID, action, enabled, name, model, included, skillIDs, servers, autoRead
+        case id, providerID, action, enabled, name, model, included, skillIDs
     }
 
     init(from decoder: Decoder) throws {
@@ -84,8 +82,6 @@ struct AgentProfile: Identifiable, Codable, Equatable, Sendable {
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
         included = try c.decodeIfPresent(Bool.self, forKey: .included) ?? true
         skillIDs = try c.decodeIfPresent(Set<String>.self, forKey: .skillIDs)
-        servers = try c.decodeIfPresent(Set<UUID>.self, forKey: .servers) ?? []
-        autoRead = try c.decodeIfPresent(Set<UUID>.self, forKey: .autoRead) ?? []
         self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
     }
 }

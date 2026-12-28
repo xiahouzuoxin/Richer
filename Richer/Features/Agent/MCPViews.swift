@@ -169,6 +169,12 @@ struct MCPTools: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("MCP Tools", systemImage: "wrench.and.screwdriver").font(.title2.bold())
+            if let vm, !vm.session.routing.servers.isSubset(of: Set(servers.map(\.id))) {
+                Button("Remove unavailable servers") {
+                    vm.session.routing.servers.formIntersection(servers.map(\.id))
+                    vm.session.routing.autoRead.formIntersection(vm.session.routing.servers)
+                }
+            }
             if let current {
                 HStack {
                     Picker("Server", selection: Binding(get: { current.id }, set: { selected = $0 })) {
@@ -180,6 +186,19 @@ struct MCPTools: View {
                 if current.local {
                     Text("Connect starts a local program. Check its path and arguments.")
                     ScrollView { Text(verbatim: current.arguments).textSelection(.enabled) }.frame(maxHeight: 52)
+                }
+                if let vm {
+                    let session = vm.session
+                    Toggle("Use for this task", isOn: Binding(get: { session.routing.servers.contains(current.id) }, set: {
+                        session.routing.enable(current.id, enabled: $0)
+                    })).toggleStyle(SettingsSwitch())
+                    if session.routing.servers.contains(current.id) {
+                        Toggle("Trust read-only tools", isOn: Binding(get: { session.routing.autoRead.contains(current.id) }, set: {
+                            if $0 { session.routing.autoRead.insert(current.id) } else { session.routing.autoRead.remove(current.id) }
+                        })).toggleStyle(SettingsSwitch())
+                        Text("Run connects this server and shares tool results with your model. Trust skips confirmation for tools marked read-only by the server.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 if let tool, let client {
                     Picker("Tool", selection: $name) {

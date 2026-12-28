@@ -7,5 +7,5 @@ trap 'rm -rf "$temp"' EXIT
 sources=()
 while IFS= read -r path; do sources+=("$path"); done < <(find Richer -name '*.swift' ! -name RicherApp.swift ! -name AppDelegate.swift ! -name StatusItemController.swift)
 yaml="${RICHER_PACKAGES:-$products/../../../SourcePackages}/checkouts/Yams/Sources/CYaml/include"
-swiftc -swift-version 5 -O -whole-module-optimization -parse-as-library -I "$products" -I "$yaml" "$products/KeyboardShortcuts.o" "$products/Yams.o" "$products/CYaml.o" "${sources[@]}" tools/tests/NativeBench.swift -o "$temp/NativeBench"
+swiftc -swift-version 5 -O -whole-module-optimization -parse-as-library -I "$products" -I "$yaml" "$products/KeyboardShortcuts.o" "$products/ZIPFoundation.o" "$products/Yams.o" "$products/CYaml.o" "${sources[@]}" tools/tests/NativeBench.swift -o "$temp/NativeBench"
 "$temp/NativeBench"

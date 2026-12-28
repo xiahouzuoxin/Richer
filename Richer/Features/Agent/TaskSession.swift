@@ -29,8 +29,8 @@ struct TaskPlan: Identifiable {
     let options: RefineOptions
     let notes: String
     var privateSession: Bool
-    var runtime: AgentRuntime?
-    var agentID: UUID?
+    var runtime: TaskRuntime?
+    var routing: TaskRouting?
     var batches = 0
     var step = 0
     var completed: [String] = []
@@ -50,9 +50,9 @@ final class TaskSession {
         self.clientFactory = clientFactory
         self.materials = materials ?? Materials()
     }
-    var agent: AgentProfile?
-    var computer: ComputerTarget?
-    var grant: AgentGrant?
+    var routing = TaskRouting()
+    var modelID = ""
+    var grant: ToolGrant?
     var steps: [String] = []
     private(set) var privateTools = false
     private var consent: CheckedContinuation<Void, Error>?
@@ -61,7 +61,7 @@ final class TaskSession {
         try Task.checkCancellation()
         try await withCheckedThrowingContinuation { continuation in
             consent = continuation
-            grant = AgentGrant(title: title, detail: detail, destination: destination)
+            grant = ToolGrant(title: title, detail: detail, destination: destination)
         }
         try Task.checkCancellation()
     }
@@ -109,7 +109,7 @@ final class TaskSession {
         }
         if let id = skill.providerID {
             guard var provider = store.providers.first(where: { $0.id == id && $0.kind.isLLMKind }) else { return nil }
-            if let agent, !agent.model.isEmpty { provider.defaultModel = agent.model }
+            if !modelID.isEmpty { provider.defaultModel = modelID }
             return provider
         }
         return store.activeProvider.flatMap { $0.kind.isLLMKind ? $0 : nil }
@@ -143,14 +143,11 @@ final class TaskSession {
         chat = ChatSession(id: entry.id, turns: turns, provider: connection)
         lastProvider = connection
         override = connection
-        if let id = last.agentID, let agent = vm.agentStore.available(vm.library.list).first(where: {
-            $0.id == id && $0.providerID == connection?.id && $0.servers.isEmpty
-        }) {
-            self.agent = agent
-        } else { self.agent = nil }
+        routing = TaskRouting()
+        modelID = ""
         let restored = vm.library.list.first { $0.id == last.skillID && $0.enabled } ?? .free
         lastSkill = restored
-        skill = agent?.resolve(vm.library.list) ?? (restored.writing ? restored : .free)
+        skill = restored.writing ? restored : .free
         pictures = last.pictures ?? []
         textParts = last.textParts
         output = last.answer
@@ -199,14 +196,11 @@ final class TaskSession {
 
     func makePlan(_ vm: InputViewModel, resolved: Skill? = nil) throws -> TaskPlan {
         let skill = resolved ?? self.skill
-        if let agent, !vm.agentStore.agents.contains(agent) || agent.resolve(vm.library.list) != self.skill {
-            throw TaskIssue(String(localized: "Agent, input or permissions changed. Run again."))
-        }
         if let issue = materials.issue { throw TaskIssue(issue) }
         let items = materials.items
         let input = vm.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         let followup = retainsConversation && !chat.turns.isEmpty && skill.id != "dictionary"
-        guard !input.isEmpty || (!items.isEmpty && (skill.id != "free" || agent != nil)) else {
+        guard !input.isEmpty || (!items.isEmpty && (skill.id != "free" || routing.automatic)) else {
             throw TaskIssue(String(localized: "Enter a request or choose a skill."))
         }
         guard items.count + (items.isEmpty && !input.isEmpty ? 1 : 0) >= skill.minItems else {
@@ -312,11 +306,11 @@ final class TaskSession {
             steps[1].images = images
         }
         let runtime = (resolved == nil && skill.id != "dictionary")
-            ? try AgentRuntime(vm: vm, session: self, provider: provider, input: input) : nil
+            ? try TaskRuntime(vm: vm, session: self, provider: provider, input: input) : nil
         return TaskPlan(
             provider: provider, revision: materials.revision, skill: skill, input: input, original: original,
-            requests: steps, target: target, options: options, notes: notes, privateSession: !items.isEmpty || privateTools || computer != nil || agent?.servers.isEmpty == false,
-            runtime: runtime, agentID: agent?.id)
+            requests: steps, target: target, options: options, notes: notes, privateSession: !items.isEmpty || privateTools || !routing.servers.isEmpty,
+            runtime: runtime, routing: routing)
     }
 
     static func summaryBatches(items: [Material], model: String, instruction: String, input: String) -> [LLMRequest] {
@@ -362,7 +356,7 @@ final class TaskSession {
 
     func run(_ plan: TaskPlan, store: ProviderStore, context: ModelContext) {
         pending = nil
-        guard plan.revision == materials.revision, provider(store) == plan.provider, plan.skill == skill, !running
+        guard plan.revision == materials.revision, provider(store) == plan.provider, plan.skill == skill, plan.routing == nil || plan.routing == routing, !running
         else {
             error = "Inputs or connection changed. Run again."
             return
@@ -370,7 +364,7 @@ final class TaskSession {
         error = nil
         retry = nil
         steps = []
-        if plan.runtime != nil && (computer != nil || agent?.servers.isEmpty == false) { privateTools = true }
+        if plan.runtime != nil && (!routing.servers.isEmpty) { privateTools = true }
         if retainsConversation && plan.skill.id != "dictionary" {
             let fresh = materials.items.filter { !displayedIDs.contains($0.id) }
             let inputs = fresh.compactMap { item in

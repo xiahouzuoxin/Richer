@@ -81,7 +81,7 @@ import SwiftUI
         local.baseURL = "http://127.0.0.1:11434"
         precondition(local.isLocal)
         let vm = InputViewModel(
-            providerStore: store, agentStore: AgentStore(), library: SkillLibrary())
+            providerStore: store, comparisonStore: ComparisonStore(), library: SkillLibrary())
         let session = vm.session
         session.override = config
         let files = session.materials
@@ -148,30 +148,30 @@ import SwiftUI
         precondition(guarded.error != nil && !guarded.running && fake.calls == 0)
         precondition(vm.inputText == "Keep this draft" && guarded.materials.items.count == 1)
         print("PASS: review cancellation and stale model approval sent zero requests, draft retained")
-        let agent = TaskSession { _, _ in fake }
-        agent.override = config
-        agent.review = true
+        let item = TaskSession { _, _ in fake }
+        item.override = config
+        item.review = true
         vm.inputText = "compare"
-        agent.materials.add(Material.files([text]))
-        for _ in 0..<100 where agent.materials.issue != nil { try await Task.sleep(for: .milliseconds(10)) }
-        agent.prepare(vm, context: container.mainContext)
-        precondition(agent.pending == nil && agent.running)
-        for _ in 0..<100 where agent.running { try await Task.sleep(for: .milliseconds(5)) }
-        guard let retry = agent.retry else { fatalError("missing checkpoint") }
+        item.materials.add(Material.files([text]))
+        for _ in 0..<100 where item.materials.issue != nil { try await Task.sleep(for: .milliseconds(10)) }
+        item.prepare(vm, context: container.mainContext)
+        precondition(item.pending == nil && item.running)
+        for _ in 0..<100 where item.running { try await Task.sleep(for: .milliseconds(5)) }
+        guard let retry = item.retry else { fatalError("missing checkpoint") }
         precondition(retry.step == 1 && retry.completed == ["answer 1"])
-        agent.run(retry, store: store, context: container.mainContext)
-        for _ in 0..<100 where agent.running { try await Task.sleep(for: .milliseconds(5)) }
-        precondition(agent.output == "answer 3" && agent.chat.messages.count == 2)
+        item.run(retry, store: store, context: container.mainContext)
+        for _ in 0..<100 where item.running { try await Task.sleep(for: .milliseconds(5)) }
+        precondition(item.output == "answer 3" && item.chat.messages.count == 2)
         let count = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
         precondition(count == 0)
-        agent.review = false
-        let followup = try agent.makePlan(vm)
+        item.review = false
+        let followup = try item.makePlan(vm)
         precondition(followup.requests[0].messages.contains { $0.content == "answer 3" })
-        agent.run(followup, store: store, context: container.mainContext)
+        item.run(followup, store: store, context: container.mainContext)
         try await Task.sleep(for: .milliseconds(10))
-        agent.stop()
+        item.stop()
         try await Task.sleep(for: .milliseconds(200))
-        precondition(agent.output.isEmpty && !agent.running)
+        precondition(item.output.isEmpty && !item.running)
         print("PASS: staged streaming, failed-step retry, follow-up, private history, late response cancellation")
         let direct = TaskSession { _, _ in ScriptedClient() }
         direct.override = config
@@ -182,6 +182,7 @@ import SwiftUI
         let bitmap = label.bitmapImageRepForCachingDisplay(in: label.bounds)!
         label.cacheDisplay(in: label.bounds, to: bitmap)
         let png = bitmap.representation(using: .png, properties: [:])!
+        try await testFiles(folder: folder, pdf: pdf, png: png)
         let photo = Material(name: "sample.png", source: .image(png))
         direct.materials.add([photo])
         for _ in 0..<500 where direct.materials.items.last?.ready != true {
@@ -347,10 +348,10 @@ import SwiftUI
         lib.save(custom)
         precondition(SkillLibrary(defaults: defaults).list.last == custom)
         precondition(ProviderStore(defaults: defaults).activeProvider == config)
-        let legacy = AgentProfile(providerID: config.id, action: .refine(.polish), enabled: false)
-        let customCard = AgentProfile(providerID: config.id, action: .skill(custom.id))
+        let legacy = ComparisonItem(providerID: config.id, action: .refine(.polish), enabled: false)
+        let customCard = ComparisonItem(providerID: config.id, action: .skill(custom.id))
         let data = try JSONEncoder().encode([legacy, customCard])
-        let decoded = try JSONDecoder().decode([AgentProfile].self, from: data)
+        let decoded = try JSONDecoder().decode([ComparisonItem].self, from: data)
         precondition(decoded == [legacy, customCard] && decoded.last?.action.skillID == custom.id)
         let first = ComparisonModel(card: customCard, store: store, materials: files, skill: custom)
         let other = ComparisonModel(card: legacy, store: store, materials: files, skill: Skill.defaults[1])
@@ -410,27 +411,31 @@ import SwiftUI
             defer { extDefaults.removePersistentDomain(forName: extSuite) }
             SkillLibrary(defaults: extDefaults).save(imported)
             precondition(SkillLibrary(defaults: extDefaults).list.last == imported)
-            let profiles = AgentStore(defaults: extDefaults)
+            let profiles = ComparisonStore(defaults: extDefaults)
             let demoLibrary = SkillLibrary(defaults: extDefaults)
             let endpoint = servers[0]
             extDefaults.set(try JSONEncoder().encode([endpoint]), forKey: MCPServer.key)
-            var profile = AgentProfile(providerID: config.id, action: .skill("free"))
+            var profile = ComparisonItem(providerID: config.id, action: .skill("free"))
             profile.name = "Test workflow"
             profile.model = "test-model"
             profile.skillIDs = [imported.id]
-            profile.servers = [endpoint.id]
-            profile.autoRead = [endpoint.id]
             profiles.add(profile)
-            profiles.add(AgentProfile(providerID: config.id, action: .translate))
+            profiles.add(ComparisonItem(providerID: config.id, action: .translate))
             let robot = RoutingFixture()
             let task = TaskSession(clientFactory: { _, _ in robot })
-            let testVM = InputViewModel(providerStore: store, agentStore: profiles, library: demoLibrary, session: task)
-            testVM.select(testVM.agentChoices[0])
+            let testVM = InputViewModel(providerStore: store, comparisonStore: profiles, library: demoLibrary, session: task, toolDefaults: extDefaults)
+            testVM.select(profile.choice(demoLibrary.list))
+            precondition(task.provider(store)?.defaultModel == "test-model")
+            testVM.select(.automatic)
+            precondition(task.routing.automatic && task.routing.servers.isEmpty)
+            task.routing.skillIDs = [imported.id]
+            task.routing.enable(endpoint.id, enabled: true)
+            task.routing.autoRead = [endpoint.id]
+            task.override = config
             testVM.inputText = "Make notes from the test tool."
             testVM.rebuildViewModels()
-            precondition(testVM.comparisonAgents.count == 2 && testVM.comparisons.count == 2)
-            precondition(task.provider(store)?.defaultModel == "test-model")
-            let fixed = testVM.comparisons[testVM.comparisonAgents[1].id]!
+            precondition(testVM.comparisonItems.count == 2 && testVM.comparisons.count == 2)
+            let fixed = testVM.comparisons[testVM.comparisonItems[1].id]!
             let fixedPlan = try fixed.session.makePlan(testVM)
             precondition(fixedPlan.runtime == nil && fixedPlan.skill.id == "translate")
             let historySize = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
@@ -441,9 +446,7 @@ import SwiftUI
             let after = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
             precondition(after == historySize)
             print("PASS: auto skill selection, model override, trusted MCP call, final answer, private history and fixed-skill fast path")
-            profile.autoRead = []
-            profiles.update(profile)
-            testVM.refreshAgent()
+            task.routing.autoRead = []
             task.invalidate()
             task.prepare(testVM, context: container.mainContext)
             for _ in 0..<300 where task.grant == nil && task.running { try await Task.sleep(for: .milliseconds(10)) }
@@ -467,16 +470,19 @@ import SwiftUI
             fixture.baseURL = "http://127.0.0.1:\(port)"
             fixture.defaultModel = "success"
             store.update(fixture)
-            profile.servers = []
+            testVM.resetForFreshInput()
+            precondition(task.routing == TaskRouting() && task.modelID.isEmpty)
+            testVM.inputText = "Compare this request"
+            print("PASS: task-local MCP grants and automatic routing clear on New")
             profile.action = .reply
             profile.model = "side-a"
             profiles.update(profile)
-            var other = profiles.agents.last!
+            var other = profiles.items.last!
             other.model = "side-b"
             profiles.update(other)
             testVM.select(.parallel)
             testVM.rebuildViewModels()
-            let branches = testVM.comparisonAgents.compactMap { testVM.comparisons[$0.id]?.session }
+            let branches = testVM.comparisonItems.compactMap { testVM.comparisons[$0.id]?.session }
             let comparisonContainer = try ModelContainer(
                 for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
             let isolatedContext = ModelContext(comparisonContainer)
@@ -490,8 +496,8 @@ import SwiftUI
             other.included = false
             profiles.update(other)
             testVM.rebuildViewModels()
-            precondition(testVM.comparisons.count == 1 && testVM.agentChoices.count == 2)
-            print("PASS: parallel agents used separate model IDs, overlapped and respected Compare membership")
+            precondition(testVM.comparisons.count == 1 && testVM.comparisonStore.items.count == 2)
+            print("PASS: parallel items used separate model IDs, overlapped and respected Compare membership")
             vm.inputText = "Synthetic loopback test"
             let good = TaskSession()
             let failed = TaskSession()
@@ -579,7 +585,7 @@ import SwiftUI
                     baseURL: ProviderConfig.defaultBaseURL(for: kind), defaultModel: kind.defaultModels.first ?? "",
                     keychainKeyId: UUID().uuidString))
             }
-            let coordinator = Coordinator(providerStore: fixture, agentStore: AgentStore(defaults: UserDefaults(suiteName: suite + ".ui")!))
+            let coordinator = Coordinator(providerStore: fixture, comparisonStore: ComparisonStore(defaults: UserDefaults(suiteName: suite + ".ui")!))
             func snapshot<V: View>(
                 _ name: String, _ view: V, _ width: CGFloat = 730, _ height: CGFloat = 570,
                 dark: Bool = false
@@ -644,7 +650,7 @@ import SwiftUI
             }.padding(20).background(Color.indigo))
             card.scale = 2
             let cardPNG = NSBitmapImageRep(cgImage: card.cgImage!).representation(using: .png, properties: [:])!
-            let visualVM = InputViewModel(providerStore: store, agentStore: AgentStore(),
+            let visualVM = InputViewModel(providerStore: store, comparisonStore: ComparisonStore(),
                 library: vm.library, session: TaskSession { _, _ in PictureFixture(png: cardPNG) })
             let visual = visualVM.session
             visual.override = preview
@@ -673,7 +679,7 @@ import SwiftUI
             let loaded = try JSONDecoder().decode([ChatSession.Turn].self, from: saved)
             precondition(loaded[0].pictures == [cardPNG] && loaded[0].textParts == firstTurn.textParts)
             print("PASS: turn-specific previews, text/image/text answer, JPEG + PNG follow-up and Codable round trip")
-            let chatVM = InputViewModel(providerStore: store, agentStore: AgentStore(),
+            let chatVM = InputViewModel(providerStore: store, comparisonStore: ComparisonStore(),
                 library: vm.library, session: TaskSession { _, _ in EchoFixture() })
             chatVM.session.override = preview
             for text in ["帮我把这句话写得更自然：会议改到周五了。", "再简短一点"] {
@@ -816,22 +822,21 @@ import SwiftUI
                 _ = try await connection.connect()
                 try await snapshot("tools", MCPTools(vm: vm, connection: connection), 540, 530)
             }
-            var demoAgent = AgentProfile(providerID: fixture.providers[0].id, action: .skill("free"))
-            demoAgent.name = "写作助手"
-            demoAgent.servers = [demoServer.id]
-            coordinator.agentStore.add(demoAgent)
-            coordinator.agentStore.add(AgentProfile(providerID: fixture.providers[0].id, action: .translate))
-            try await snapshot("agents", SettingsScene(initial: .agents).defaultAppStorage(uiDefaults), 950, 660)
-            try await snapshot("smallAgents", SettingsScene(initial: .agents).defaultAppStorage(uiDefaults), 830, 460, dark: true)
-            let compareVM = InputViewModel(providerStore: fixture, agentStore: coordinator.agentStore, library: coordinator.skills)
+            var demoItem = ComparisonItem(providerID: fixture.providers[0].id, action: .skill("free"))
+            demoItem.name = "写作助手"
+            coordinator.comparisonStore.add(demoItem)
+            coordinator.comparisonStore.add(ComparisonItem(providerID: fixture.providers[0].id, action: .translate))
+            try await snapshot("items", ComparisonSettingsView(store: coordinator.comparisonStore, library: coordinator.skills, providerStore: fixture), 710, 508)
+            try await snapshot("smallSkills", SettingsScene(initial: .skills).defaultAppStorage(uiDefaults), 830, 460, dark: true)
+            let compareVM = InputViewModel(providerStore: fixture, comparisonStore: coordinator.comparisonStore, library: coordinator.skills)
             compareVM.select(.parallel)
             compareVM.rebuildViewModels()
             compareVM.inputText = "请帮我检查这份会议邀请。"
             try await snapshot("compare", InputView(viewModel: compareVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
-            compareVM.select(demoAgent.choice(coordinator.skills.list))
+            compareVM.select(demoItem.choice(coordinator.skills.list))
             compareVM.session.status = "准备调用"
             compareVM.session.running = true
-            compareVM.session.grant = AgentGrant(title: "Demo · search", detail: "{ \"query\": \"会议安排\" }", destination: "example.org → Ollama")
+            compareVM.session.grant = ToolGrant(title: "Demo · search", detail: "{ \"query\": \"会议安排\" }", destination: "example.org → Ollama")
             try await snapshot("permission", InputView(viewModel: compareVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
             try await snapshot("mcp", SettingsScene(initial: .mcp).defaultAppStorage(uiDefaults), 930, 640)
             try await snapshot("install", SkillInstaller(library: vm.library, installed: { _ in }), 560, 245)
@@ -843,7 +848,6 @@ import SwiftUI
             try await snapshot("providers", SettingsScene(initial: .providers), 900, 548)
             try await snapshot("providerDetail", ProvidersSettingsView(), 640, 458)
             try await snapshot("small", SettingsScene(initial: .providers), 830, 460)
-            try await snapshot("cards", AgentsSettingsView())
             try await snapshot("hotkeys", HotkeysSettingsView())
             try await snapshot("editor", SkillsView(library: vm.library, store: store, initial: Skill.defaults.last))
             for skill in Skill.defaults.filter(\.writing) {
@@ -935,7 +939,7 @@ private struct EchoFixture: LLMClient {
 
 extension AgentTests {
     @MainActor static func testPresentation(png: Data, store: ProviderStore) async throws {
-        let vm = InputViewModel(providerStore: store, agentStore: AgentStore(), library: SkillLibrary())
+        let vm = InputViewModel(providerStore: store, comparisonStore: ComparisonStore(), library: SkillLibrary())
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         board.setString("synthetic", forType: .string)
@@ -1016,5 +1020,53 @@ private struct RoutingFixture: LLMClient {
             stream.yield(.init(text: output))
             stream.finish()
         }
+    }
+}
+
+extension AgentTests {
+    static func testFiles(folder: URL, pdf: URL, png: Data) async throws {
+        func check(_ bytes: Data, _ name: String, _ expected: String) async throws {
+            let url = folder.appendingPathComponent(name)
+            try bytes.write(to: url)
+            let result = try await MaterialReader.shared.read(Material(name: name, source: .file(url), includeImage: true))
+            precondition(result.usable && !result.includeImage && result.text.contains(expected), name)
+        }
+        for name in ["Makefile", "app.swift", "app.csv", "file.unknown", "wrong.jpg"] {
+            try await check(Data("测试 sample\n".utf8), name, "测试 sample")
+        }
+        for encoding in [String.Encoding.utf16, .utf32, .utf16BigEndian,
+            .init(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))] {
+            try await check("hello world 中文".data(using: encoding)!, "test.log", "hello world 中文")
+        }
+        try await check(Data(#"{\rtf1\ansi Rich sample}"#.utf8), "rich", "Rich sample")
+        try await check(PropertyListSerialization.data(fromPropertyList: ["sample": "ok"], format: .binary, options: 0), "binary.plist", "<string>ok</string>")
+        try await check(Data(contentsOf: pdf), "renamed.txt", "June 12")
+        guard case .image = try DocumentReader.read(png, name: "image.txt") else { fatalError() }
+        print("PASS: Extensionless, renamed, UTF-8/16/32, GB18030, RTF, binary plist, PDF and image detection")
+        func package(_ files: [String: String]) throws -> Data {
+            let dir = folder.appendingPathComponent(UUID().uuidString)
+            for (path, xml) in files {
+                let url = dir.appendingPathComponent(path)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(xml.utf8).write(to: url)
+            }
+            let zip = Process()
+            zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+            zip.currentDirectoryURL = dir
+            zip.arguments = ["-q", "fixture.zip"] + files.keys.sorted()
+            try zip.run()
+            zip.waitUntilExit()
+            precondition(zip.terminationStatus == 0)
+            return try Data(contentsOf: dir.appendingPathComponent("fixture.zip"))
+        }
+        try await check(package(["word/document.xml": #"<w:document xmlns:w="urn:word"><w:p><w:t>Word</w:t></w:p></w:document>"#]), "renamed", "Word")
+        try await check(package(["xl/workbook.xml":"<book/>", "xl/sharedStrings.xml":"<sst><si><t>Demo</t></si></sst>",
+            "xl/worksheets/sheet1.xml": #"<worksheet><row><c r="A1" t="s"><v>0</v></c><c r="B1"><v>42</v></c></row></worksheet>"#]), "table.xlsx", "A1=Demo\tB1=42")
+        try await check(package(["ppt/presentation.xml":"<slides/>", "ppt/slides/slide1.xml":"<s><p><t>Slide</t></p></s>"]), "slide.pptx", "Slide")
+        try await check(package(["content.xml":"<doc><p>Open</p></doc>", "META-INF/manifest.xml":"<manifest/>"]), "sample.odt", "Open")
+        for data in [Data(repeating: 0, count: 64), try package(["foo":"bar"]), try package(["word/document.xml":"<!DOCTYPE doc><doc/>"])] {
+            precondition((try? DocumentReader.read(data, name: "pretend.txt")) == nil)
+        }
+        print("PASS: DOCX, XLSX shared and numeric cells, PPTX, OpenDocument, binary, archive and DTD rejection")
     }
 }

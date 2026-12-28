@@ -20,16 +20,14 @@ struct Material: Identifiable, Sendable {
     var jpeg: Data?
     var includeImage = false
     var range: ClosedRange<Int>?
+    var format: String?
+    var detectedType: String?
     var type: String {
+        if let detectedType { return detectedType }
         switch source {
-        case .selection: "Text"
-        case .image: "Image"
-        case .file(let url):
-            switch url.pathExtension.lowercased() {
-            case "pdf": "PDF"
-            case "md", "markdown", "txt": "Text"
-            default: "Image"
-            }
+        case .selection: return "Text"
+        case .image: return "Image"
+        case .file(let url): return url.pathExtension.lowercased() == "pdf" ? "PDF" : "File"
         }
     }
     var usable: Bool { ready && error == nil && (!text.isEmpty || (includeImage && jpeg != nil)) }
@@ -59,7 +57,7 @@ actor MaterialReader {
             let attrs = try url.resourceValues(forKeys: [
                 .isRegularFileKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey,
             ])
-            guard attrs.isRegularFile == true else { throw TaskIssue("Choose a file, not a folder.") }
+            guard attrs.isRegularFile == true else { throw TaskIssue(String(localized: "Choose a file, not a folder.")) }
             guard attrs.ubiquitousItemDownloadingStatus != .notDownloaded else {
                 throw TaskIssue("Download in Finder first.")
             }
@@ -73,13 +71,19 @@ actor MaterialReader {
         try Task.checkCancellation()
         guard data.count <= Self.maxBytes else { throw TaskIssue(String(localized: "File exceeds 20 MB.")) }
         item.bytes = data.count
-        switch item.type {
-        case "Text":
-            guard let text = String(data: data, encoding: .utf8), !text.contains("\0") else {
-                throw TaskIssue("Use UTF-8 text.")
-            }
+        let content: DocumentReader.Content
+        if case .image = item.source { content = .image }
+        else { content = try DocumentReader.read(data, name: item.name) }
+        switch content {
+        case .text(let text, let format):
+            item.detectedType = "Text"
+            item.format = format
+            item.includeImage = false
             item.text = text
-        case "PDF":
+        case .pdf:
+            item.detectedType = "PDF"
+            item.format = "PDF"
+            item.includeImage = false
             guard let doc = PDFDocument(data: data), !doc.isLocked else {
                 throw TaskIssue("Unlock or repair the PDF first.")
             }
@@ -105,7 +109,8 @@ actor MaterialReader {
                 item.text += "[p.\(number)]\n\(text)\n"
                 guard item.text.utf8.count <= Self.maxBytes else { throw TaskIssue("Choose fewer pages.") }
             }
-        default:
+        case .image:
+            item.detectedType = "Image"
             guard let src = CGImageSourceCreateWithData(data as CFData, nil),
                 let image = CGImageSourceCreateThumbnailAtIndex(
                     src, 0,
@@ -114,13 +119,15 @@ actor MaterialReader {
                         kCGImageSourceCreateThumbnailWithTransform: true,
                         kCGImageSourceThumbnailMaxPixelSize: 2048,
                     ] as CFDictionary)
-            else { throw TaskIssue("Unsupported file. Use text, Markdown, PDF or an image.") }
+            else { throw DocumentReader.invalid }
             item.jpeg = NSBitmapImageRep(cgImage: image).representation(
                 using: .jpeg, properties: [.compressionFactor: 0.87])
             do { item.text = try await OCRService.recognize(image) } catch OCRError.noText { item.text = "" }
         }
-        item.text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !item.text.isEmpty || item.jpeg != nil else { throw TaskIssue("No content found.") }
+        guard item.text.utf8.count <= Self.maxBytes else { throw DocumentReader.tooLarge }
+        guard item.jpeg != nil || item.text.contains(where: { !$0.isWhitespace }) else {
+            throw TaskIssue(String(localized: "No content found."))
+        }
         item.ready = true
         return item
     }
@@ -160,7 +167,7 @@ final class Materials {
             }
             revision = UUID()
             var incoming = item
-            if incoming.type == "Image" {
+            if incoming.type != "Text" {
                 incoming.includeImage = UserDefaults.standard.object(forKey: "richer.sendImage") as? Bool ?? true
             }
             items.append(incoming)
@@ -175,6 +182,9 @@ final class Materials {
         revision = UUID()
         var pending = item
         pending.text = ""
+        pending.jpeg = nil
+        pending.detectedType = nil
+        pending.format = nil
         pending.error = nil
         pending.range = range
         pending.ready = false

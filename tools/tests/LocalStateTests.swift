@@ -17,22 +17,33 @@ import SwiftData
             let skill = Skill(name: "Release notes", instruction: "Summarize the changes")
             library.save(skill)
             let cards = [
-                AgentProfile(providerID: id, action: .skill(skill.id)),
-                AgentProfile(providerID: id, action: .refine(.polish), enabled: false),
+                ComparisonItem(providerID: id, action: .skill(skill.id)),
+                ComparisonItem(providerID: id, action: .refine(.polish), enabled: false),
             ]
             let encoded = try JSONEncoder().encode(cards)
             let rows = try JSONSerialization.jsonObject(with: encoded) as! [[String: Any]]
             let legacy = rows.map { row in row.filter { ["id", "providerID", "action", "enabled"].contains($0.key) } }
             let backup = try JSONSerialization.data(withJSONObject: legacy)
             preferences.set(backup, forKey: "richer.cards.v1")
-            let store = AgentStore(defaults: preferences)
-            precondition(store.agents == cards && store.agents.allSatisfy { $0.included && $0.servers.isEmpty })
+            let store = ComparisonStore(defaults: preferences)
+            precondition(store.items == cards && store.items.allSatisfy { $0.included })
             var edited = cards[0]
             edited.name = "Writer"
             edited.model = "demo"
             store.update(edited)
             precondition(preferences.data(forKey: "richer.cards.v1") == backup)
             print("PASS: legacy migration preserves order, IDs, enabled flags, actions and rollback bytes")
+            var profiles = try JSONSerialization.jsonObject(with: JSONEncoder().encode(store.items)) as! [[String: Any]]
+            profiles[0]["servers"] = [id.uuidString]
+            profiles[0]["autoRead"] = [id.uuidString]
+            let original = try JSONSerialization.data(withJSONObject: profiles)
+            preferences.set(original, forKey: "richer.agents.v1")
+            preferences.removeObject(forKey: "richer.comparisons.v1")
+            let migrated = ComparisonStore(defaults: preferences)
+            precondition(migrated.items == store.items && preferences.data(forKey: "richer.agents.v1") == original)
+            let restored = try JSONSerialization.jsonObject(with: preferences.data(forKey: "richer.comparisons.v1")!) as! [[String: Any]]
+            precondition(restored[0]["servers"] == nil && restored[0]["autoRead"] == nil)
+            print("PASS: latest comparison items take precedence over older cards without inheriting tool grants")
             preferences.set(try JSONEncoder().encode(shortcut), forKey: "testBinding")
             preferences.synchronize()
             print("PASS: isolated skill, card and shortcut fixture serialization")
@@ -44,7 +55,7 @@ import SwiftData
             guard let skill = library.list.first(where: { $0.name == "Release notes" }) else { fatalError() }
             let recovered = try JSONDecoder().decode(
                 KeyboardShortcuts.Shortcut.self, from: preferences.data(forKey: "testBinding")!)
-            let cards = AgentStore(defaults: preferences).agents
+            let cards = ComparisonStore(defaults: preferences).items
             precondition(
                 recovered == shortcut && cards.count == 2 && cards.first?.action.skillID == skill.id
                     && !cards[1].enabled && cards[0].name == "Writer" && cards[0].model == "demo")

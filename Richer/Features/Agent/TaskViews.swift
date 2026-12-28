@@ -26,8 +26,8 @@ struct MaterialsBar: View {
                         } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                         }.help("Remove")
-                    }.buttonStyle(.plain).padding(6)
-                        .background(.quaternary, in: .rect(cornerRadius: 7))
+                    }.buttonStyle(.plain).padding(.horizontal, 10).frame(height: 32)
+                        .background(Color.primary.opacity(0.065), in: .rect(cornerRadius: 8))
                         .contextMenu {
                             Button("Move left") { materials.move(item.id, by: -1) }
                             Button("Move right") { materials.move(item.id, by: 1) }

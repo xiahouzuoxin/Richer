@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 final class InputPanel: NSPanel {
     // A nonactivating panel can take keyboard focus over another app, including
@@ -16,22 +17,35 @@ final class InputPanel: NSPanel {
         for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             standardWindowButton(type)?.isHidden = true
         }
+        self.animationBehavior = .none
         self.titlebarAppearsTransparent = true
         self.isMovableByWindowBackground = true
         self.isFloatingPanel = true
         self.level = Self.presentationLevel
-        self.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        self.collectionBehavior = [
+            .canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .transient, .ignoresCycle,
+        ]
         self.hidesOnDeactivate = false
         self.isReleasedWhenClosed = false
     }
 
     func presentForTextInput() {
         level = Self.presentationLevel
-        deminiaturize(nil)
+        if isMiniaturized { deminiaturize(nil) }
         // Remain in the caller's full-screen Space. Activating a regular app here
         // can put its IME in a different app/Space from this nonactivating panel.
         orderFrontRegardless()
         makeKey()
+        focusEditor()
+    }
+
+    func focusEditor() {
+        guard attachedSheet == nil, let editor = initialFirstResponder as? RicherInputTextView,
+            editor.window === self, firstResponder !== editor
+        else { return }
+        if makeFirstResponder(editor) {
+            OSSignposter(subsystem: "com.zuoxin.Richer", category: "Interaction").emitEvent("Editor focused")
+        }
     }
 
     override var canBecomeKey: Bool { true }

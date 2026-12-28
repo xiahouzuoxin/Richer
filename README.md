@@ -4,10 +4,12 @@ A native macOS task panel for text, images and documents. Richer uses SwiftUI, A
 
 ## 0.4 preview
 
+The compact panel expands when you type or attach files. Click the magnifying glass or press Down Arrow to see skills. Suggested actions below attachments never start a request on their own. Only one copy of this version can own the menu bar and global shortcuts per user.
+
 - Press **⌥A** to open Richer. Supported applications expose selected text via Accessibility. Finder selection and dedicated action shortcuts can use the copy fallback. Enable **General → Open without selection** for an empty launch.
 - Drop files on the panel or menu bar icon, use **＋**, or paste. Click an attachment to preview extracted text, select PDF pages or include a vision image. Use the context menu to reorder or retry. Vision images are converted to JPEG, up to 2048 pixels on the longest side.
 - Choose a connection directly in the panel. Sign in through ChatGPT’s browser authorization, enter an API token, or use Ollama. **Test connection** queries the model list without sending your draft. Availability depends on the account and endpoint. **Use as default** changes the persistent choice.
-- Type a question and press Return, or use **/** to filter skills. Shift-Return inserts a newline. Escape closes the skill list, stops a running task or hides the panel. Use **New task** to clear conversation context. The close button discards the current task.
+- Type a question and press Return, or use **/** to filter skills. Shift-Return inserts a newline. Escape closes the skill list, stops a running task or hides the panel. Use **New task** to clear conversation context. Choose **… → Close** to discard the current task.
 - Create skills in **Skills**, save, then record a global shortcut. **Compare cards** retains the previous input-window workflow. Each card can also run a custom skill. Existing language, writing, shortcut, provider and card settings are reused.
 - For a second model pass, enable draft review under **…**. Review runs a second request. Long summaries use separate text batches followed by a merge. Failed steps can resume without regenerating completed steps.
 - Remote attachments require review. Attachment sessions skip SwiftData history. Hiding the panel preserves the session in memory. Plain-text tasks use local history. Dictation and captions default to on-device recognition. Optional network fallback for unsupported languages requires an explicit opt-in under General.
@@ -141,6 +143,23 @@ tools/tests/run-agent-tests.sh "$PWD/build/Build/Products/Debug"
 ```
 
 Agent tests link against the Debug app’s testable dylib and use generated local files, an in-memory history store and scripted model responses. They do not authorize a real account, send documents to a provider, or record audio.
+
+### Local transport and performance checks
+
+The loopback test covers streamed responses, a failed peer and cancellation. Set RICHER_SNAPSHOT to an absolute PNG path to test the native panel with Simplified Chinese resources. It writes empty, attachment, dark and skill-list snapshots using synthetic data.
+
+~~~sh
+RICHER_SNAPSHOT="$TMPDIR/Richer.png" python3 tools/tests/run-loopback-tests.py "$PWD/build/Build/Products/Debug"
+~~~
+
+The benchmark presents a real floating panel repeatedly and takes keyboard focus. Run it when you can leave the keyboard alone. Build Release first for the KeyboardShortcuts module and object. The script compiles optimized app sources with a benchmark entry point, without the production menu bar or global shortcuts.
+
+~~~sh
+xcodebuild -project Richer.xcodeproj -scheme Richer -configuration Release -derivedDataPath build ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+bash tools/tests/run-native-bench.sh "$PWD/build/Build/Products/Release"
+~~~
+
+The benchmark times 100 warm presentations, first characters, edits during scripted streaming and Escape cancellations through AppKit drawing and a Core Animation flush. A concurrent task reads generated images and PDFs. It also checks 50 complete window lifecycles. These timings exclude global event dispatch, display scanout, account authorization and remote inference. Measure hidden idle CPU separately on the packaged app.
 
 ### Project layout
 

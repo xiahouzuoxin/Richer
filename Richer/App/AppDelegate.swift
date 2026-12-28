@@ -4,8 +4,24 @@ import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let coordinator = Coordinator()
-    let modelContainer: ModelContainer = {
+    private let lease: InstanceLease
+    override init() {
+        let directory = URL.applicationSupportDirectory.appendingPathComponent("com.zuoxin.Richer")
+        do {
+            guard let lease = try InstanceLease(directory: directory) else {
+                NSLog("[Richer] Another instance already owns the menu bar")
+                exit(EXIT_SUCCESS)
+            }
+            self.lease = lease
+        } catch {
+            NSLog("[Richer] Cannot acquire the instance lock: %@", error.localizedDescription)
+            exit(EXIT_FAILURE)
+        }
+        super.init()
+    }
+
+    lazy var coordinator = Coordinator()
+    lazy var modelContainer: ModelContainer = {
         let schema = Schema([HistoryEntry.self])
         let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
         do {
@@ -36,7 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class ServicesHandler: NSObject {
     weak var coordinator: Coordinator?
 
-    @objc func refineService(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+    @objc func refineService(
+        _ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) {
         guard let text = pboard.string(forType: .string), !text.isEmpty else {
             error.pointee = "No text selected" as NSString
             return
@@ -46,7 +64,9 @@ final class ServicesHandler: NSObject {
         }
     }
 
-    @objc func translateService(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+    @objc func translateService(
+        _ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) {
         guard let text = pboard.string(forType: .string), !text.isEmpty else {
             error.pointee = "No text selected" as NSString
             return
@@ -56,4 +76,3 @@ final class ServicesHandler: NSObject {
         }
     }
 }
-

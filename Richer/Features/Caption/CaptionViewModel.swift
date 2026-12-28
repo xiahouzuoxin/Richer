@@ -36,7 +36,20 @@ final class CaptionViewModel {
     /// Cap on the stable buffer so a multi-hour session can't OOM. Anything older
     /// rolls off silently (no ellipsis indicator); the user perceives only the
     /// recent lines through the ScrollView's bottom anchor.
-    private let stableCap = 800
+    private static let stableCap = 800
+
+    static func appending(_ phrase: String, to previous: String) -> String {
+        guard !phrase.isEmpty else { return previous }
+        let full = previous.isEmpty ? phrase : previous + " " + phrase
+        guard full.count > stableCap else { return full }
+        let tail = full.suffix(stableCap)
+        // Only trim a nearby word fragment. Chinese may have no spaces until
+        // the next utterance, so searching the whole tail can erase all context.
+        if let split = tail.prefix(24).firstIndex(where: \.isWhitespace) {
+            return String(tail[tail.index(after: split)...])
+        }
+        return String(tail)
+    }
 
     /// Start dictating immediately on creation — opening the bar is the user's intent.
     init() {
@@ -99,20 +112,7 @@ final class CaptionViewModel {
                 // Fold the final into the stable buffer, then auto-restart so captioning
                 // keeps flowing past SFSpeech's ~60s phrase boundary. Unless the user
                 // explicitly hit the mic button to stop or we're tearing down.
-                if !final.isEmpty {
-                    let separator = self.stableText.isEmpty ? "" : " "
-                    self.stableText += separator + final
-                    if self.stableText.count > self.stableCap {
-                        // Silently drop the oldest content, snapping to a word boundary
-                        // so we never slice mid-word. No ellipsis prefix — the user
-                        // sees only the recent lines through the ScrollView.
-                        var trimmed = String(self.stableText.suffix(self.stableCap))
-                        if let firstSpace = trimmed.firstIndex(of: " ") {
-                            trimmed = String(trimmed[trimmed.index(after: firstSpace)...])
-                        }
-                        self.stableText = trimmed
-                    }
-                }
+                self.stableText = Self.appending(final, to: self.stableText)
                 self.currentPartial = ""
                 self.refreshDisplay()
                 if let err = self.recognizer.lastError {

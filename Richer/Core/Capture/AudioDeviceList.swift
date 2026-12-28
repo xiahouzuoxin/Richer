@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreAudio
+import Observation
 
 enum AudioDeviceList {
     struct Device: Identifiable, Hashable, Sendable {
@@ -12,13 +13,32 @@ enum AudioDeviceList {
 
     /// All audio input devices currently visible to the system. Order is whatever the OS
     /// returns (typically built-in first, then external in connection order).
-    static func availableMicrophones() -> [Device] {
-        let session = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.microphone, .external],
-            mediaType: .audio,
-            position: .unspecified
-        )
-        return session.devices.map { Device(uniqueID: $0.uniqueID, name: $0.localizedName) }
+    @MainActor static func availableMicrophones() -> [Device] {
+        Microphones.shared.devices
+    }
+
+    // Discovery and hot-plug notifications belong to one session. Never enumerate
+    // devices on every keystroke, streamed token, or caption update.
+    @MainActor @Observable fileprivate final class Microphones {
+        static let shared = Microphones()
+        var devices: [Device] = []
+        private var discovery: AVCaptureDevice.DiscoverySession?
+        private var observation: NSKeyValueObservation?
+
+        init() {
+            Task {
+                let session = await Task.detached(priority: .utility) {
+                    AVCaptureDevice.DiscoverySession(
+                        deviceTypes: [.microphone, .external],
+                        mediaType: .audio, position: .unspecified)
+                }.value
+                discovery = session
+                observation = session.observe(\.devices, options: [.initial, .new]) { [weak self] session, _ in
+                    let values = session.devices.map { Device(uniqueID: $0.uniqueID, name: $0.localizedName) }
+                    Task { @MainActor in self?.devices = values }
+                }
+            }
+        }
     }
 
     /// Convert an `AVCaptureDevice.uniqueID` to CoreAudio's `AudioDeviceID` so we can pin
@@ -31,15 +51,19 @@ enum AudioDeviceList {
             mElement: kAudioObjectPropertyElementMain
         )
         var dataSize: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(
-            AudioObjectID(kAudioObjectSystemObject), &listAddress, 0, nil, &dataSize
-        ) == noErr else { return nil }
+        guard
+            AudioObjectGetPropertyDataSize(
+                AudioObjectID(kAudioObjectSystemObject), &listAddress, 0, nil, &dataSize
+            ) == noErr
+        else { return nil }
         let count = Int(dataSize) / MemoryLayout<AudioDeviceID>.size
         guard count > 0 else { return nil }
         var deviceIDs = [AudioDeviceID](repeating: 0, count: count)
-        guard AudioObjectGetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject), &listAddress, 0, nil, &dataSize, &deviceIDs
-        ) == noErr else { return nil }
+        guard
+            AudioObjectGetPropertyData(
+                AudioObjectID(kAudioObjectSystemObject), &listAddress, 0, nil, &dataSize, &deviceIDs
+            ) == noErr
+        else { return nil }
 
         for deviceID in deviceIDs {
             var uidAddress = AudioObjectPropertyAddress(
@@ -53,8 +77,9 @@ enum AudioDeviceList {
                 deviceID, &uidAddress, 0, nil, &uidSize, &uid
             )
             if status == noErr,
-               let cfString = uid?.takeRetainedValue() as String?,
-               cfString == uniqueID {
+                let cfString = uid?.takeRetainedValue() as String?,
+                cfString == uniqueID
+            {
                 return deviceID
             }
         }

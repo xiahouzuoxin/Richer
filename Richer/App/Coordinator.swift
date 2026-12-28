@@ -34,6 +34,14 @@ final class Coordinator {
     func start() {
         skills.onChange = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
+        // Prepare the native editor after the menu bar is installed. Do not
+        // activate the app, touch the pasteboard or start a model request.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.inputController.panel == nil, let container = self.modelContainer else { return }
+            self.inputController.prepare(
+                viewModel: self.makeInput(), modelContainer: container,
+                onOpenHistory: { [weak self] in self?.openHistoryWindow() })
+        }
     }
 
     private func registerShortcuts() {
@@ -65,7 +73,7 @@ final class Coordinator {
             let source = NSWorkspace.shared.frontmostApplication
             let quick =
                 skill.id == "free" && NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.finder"
-            let fresh = quick && inputController.viewModel == nil
+            let fresh = quick && !hasDraft
             if fresh {
                 openInputWindow()
             }
@@ -100,11 +108,14 @@ final class Coordinator {
         }
     }
 
+    private var hasDraft: Bool {
+        guard let vm = inputController.viewModel else { return false }
+        return !vm.inputText.isEmpty || !vm.session.materials.items.isEmpty || !vm.session.output.isEmpty
+            || vm.session.running || vm.session.pending != nil || vm.isRecording || !vm.session.notes.isEmpty
+    }
+
     private func preserveDraft() {
-        guard let vm = inputController.viewModel,
-            !vm.inputText.isEmpty || !vm.session.materials.items.isEmpty || !vm.session.output.isEmpty
-                || vm.session.running
-        else { return }
+        guard hasDraft else { return }
         inputController.minimize()
         previous.append(inputController)
         inputController = InputWindowController()

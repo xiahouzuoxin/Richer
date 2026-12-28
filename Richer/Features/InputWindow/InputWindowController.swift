@@ -3,27 +3,35 @@ import SwiftUI
 
 @MainActor
 final class InputWindowController: NSObject, NSWindowDelegate {
-    private var panel: InputPanel?
+    private(set) var panel: InputPanel?
     private(set) var viewModel: InputViewModel?
     private var globalMonitor: Any?
     private var isPinned: Bool = false
 
     func show(viewModel: InputViewModel, modelContainer: ModelContainer, onOpenHistory: @escaping @MainActor () -> Void)
     {
-        NSLog("[Richer] InputWindowController.show entered")
         // A regular app (including one with the Dock icon enabled) cannot host
         // this overlay's text-input UI reliably in another app's full-screen Space.
         // Temporarily act as a utility; restore the Dock preference on dismissal.
-        NSApp.setActivationPolicy(.accessory)
+        if NSApp.activationPolicy() != .accessory { NSApp.setActivationPolicy(.accessory) }
 
-        if let existing = panel {
-            if existing.isVisible && existing.isKeyWindow { return }
-            NSLog("[Richer] reusing existing input panel")
-            existing.setFrameOrigin(originNearMouse(for: existing.frame.size))
-            existing.presentForTextInput()
-            installOutsideMonitorIfNeeded()
+        prepare(viewModel: viewModel, modelContainer: modelContainer, onOpenHistory: onOpenHistory)
+        guard let panel else { return }
+        if panel.isVisible && panel.isKeyWindow {
+            panel.focusEditor()
             return
         }
+        let origin = originNearMouse(for: panel.frame.size)
+        if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
+        panel.presentForTextInput()
+        installOutsideMonitorIfNeeded()
+    }
+
+    func prepare(
+        viewModel: InputViewModel, modelContainer: ModelContainer,
+        onOpenHistory: @escaping @MainActor () -> Void
+    ) {
+        guard panel == nil else { return }
         let onPinChanged: (Bool) -> Void = { [weak self] pinned in
             guard let self else { return }
             self.isPinned = pinned
@@ -50,17 +58,16 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         .modelContainer(modelContainer)
 
         let hosting = NSHostingView(rootView: view)
-        let panel = InputPanel(contentRect: NSRect(x: 0, y: 0, width: 680, height: 212))
+        let panel = InputPanel(contentRect: NSRect(x: 0, y: 0, width: 660, height: 76))
         panel.delegate = self
         panel.titleVisibility = .hidden
         panel.title = "Richer"
+        hosting.sizingOptions = []
+        panel.minSize = NSSize(width: 560, height: 76)
         panel.contentView = hosting
-        panel.setFrameOrigin(originNearMouse(for: panel.frame.size))
         self.panel = panel
         self.viewModel = viewModel
-        panel.presentForTextInput()
-        installOutsideMonitorIfNeeded()
-        NSLog("[Richer] input panel shown at \(panel.frame)")
+        hosting.layoutSubtreeIfNeeded()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -77,7 +84,11 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         viewModel?.session.stop()
         viewModel?.session.materials.clear()
         viewModel?.stopDictation()
-        panel?.orderOut(nil)
+        panel?.delegate = nil
+        panel?.initialFirstResponder = nil
+        panel?.makeFirstResponder(nil)
+        panel?.close()
+        panel?.contentView = nil
         panel = nil
         viewModel = nil
         restoreActivationPolicy()
@@ -95,7 +106,8 @@ final class InputWindowController: NSObject, NSWindowDelegate {
 
     private func restoreActivationPolicy() {
         let showDockIcon = UserDefaults.standard.bool(forKey: "richer.showDockIcon")
-        NSApp.setActivationPolicy(showDockIcon ? .regular : .accessory)
+        let desired: NSApplication.ActivationPolicy = showDockIcon ? .regular : .accessory
+        if NSApp.activationPolicy() != desired { NSApp.setActivationPolicy(desired) }
     }
 
     private func installOutsideMonitorIfNeeded() {

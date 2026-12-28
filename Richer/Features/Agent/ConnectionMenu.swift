@@ -4,12 +4,19 @@ struct ConnectionMenu: View {
     let store: ProviderStore
     let selected: ProviderConfig?
     var dictionary = false
+    var compact = false
     var select: (ProviderConfig) -> Void
     @State private var draft = ProviderDraft.new()
     @State private var editing = false
     @State private var showing = false
     @State private var failure = ""
     @State private var removing: ProviderConfig?
+
+    private var title: String {
+        if compact { return String(localized: "Model") }
+        guard let selected else { return String(localized: "Choose model") }
+        return selected.label + (selected.defaultModel.isEmpty ? "" : " · " + selected.defaultModel)
+    }
 
     var body: some View {
         Menu {
@@ -48,18 +55,16 @@ struct ConnectionMenu: View {
                 }
             }
         } label: {
-            Text(
-                selected.map { $0.label + ($0.defaultModel.isEmpty ? "" : " · " + $0.defaultModel) }
-                    ?? String(localized: "Choose model")
-            )
-            .lineLimit(1).truncationMode(.middle)
+            AccentMenuLabel(title: title, limit: compact ? 84 : 210)
         }
-        .menuStyle(.borderlessButton)
-        .frame(maxWidth: 210)
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .help(selected?.destination ?? String(localized: "Choose model"))
-        .confirmationDialog("Remove connection from this Mac?", isPresented: Binding(
-            get: { removing != nil }, set: { if !$0 { removing = nil } }
-        ), presenting: removing) { config in
+        .confirmationDialog(
+            "Remove connection from this Mac?",
+            isPresented: Binding(
+                get: { removing != nil }, set: { if !$0 { removing = nil } }
+            ), presenting: removing
+        ) { config in
             Button("Remove", role: .destructive) { store.remove(config.id) }
         }
         .sheet(isPresented: $showing) {
@@ -113,5 +118,19 @@ struct ConnectionMenu: View {
         if editing { store.update(config) } else { store.add(config) }
         if dictionary == d.kind.isDictionaryKind { select(config) }
         showing = false
+    }
+}
+
+struct AccentMenuLabel: View {
+    let title: String
+    let limit: CGFloat
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(title).lineLimit(1).truncationMode(.middle)
+            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+        }
+        .foregroundStyle(Color.accentColor).frame(height: 30)
+        .frame(maxWidth: limit, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+        .contentShape(.rect)
     }
 }

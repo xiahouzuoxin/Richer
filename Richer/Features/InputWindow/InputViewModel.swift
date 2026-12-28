@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @Observable
 @MainActor
 final class InputViewModel {
-    let session = TaskSession()
+    let session: TaskSession
     let library: SkillLibrary
     var onCaptions: () -> Void = {}
     var caption: () -> CaptionViewModel? = { nil }
@@ -46,8 +46,9 @@ final class InputViewModel {
         refinePromptStore: RefinePromptStore,
         translateSettings: TranslateSettings,
         replySettings: ReplySettings,
-        actionCardStore: ActionCardStore, library: SkillLibrary
+        actionCardStore: ActionCardStore, library: SkillLibrary, session: TaskSession? = nil
     ) {
+        self.session = session ?? TaskSession()
         self.library = library
         self.providerStore = providerStore
         self.refinePromptStore = refinePromptStore

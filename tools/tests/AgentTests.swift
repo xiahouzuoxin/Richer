@@ -8,6 +8,15 @@ import SwiftUI
 @main struct AgentTests {
     @MainActor static func main() async throws {
         _ = NSApplication.shared
+        var buffer = String(repeating: "你", count: 800)
+        buffer = CaptionViewModel.appending("你好", to: buffer)
+        precondition(buffer.count == 800 && buffer.hasSuffix(" 你好"))
+        for index in 0..<3600 {
+            let phrase = "测试第\(index)句 👩🏽‍💻 English"
+            buffer = CaptionViewModel.appending(phrase, to: buffer)
+            precondition(buffer.count <= 800 && buffer.hasSuffix(phrase))
+        }
+        print("PASS: 3600 synthetic caption segments, bounded Unicode context")
         let display = CGRect(x: -1440, y: 300, width: 1440, height: 900)
         let crop = ScreenshotCapture.sourceRect(CGRect(x: -1400, y: 1000, width: 200, height: 80), display: display)
         precondition(crop == CGRect(x: 40, y: 120, width: 200, height: 80))
@@ -16,6 +25,13 @@ import SwiftUI
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        var lease = try InstanceLease(directory: folder)
+        let contender = try InstanceLease(directory: folder)
+        precondition(lease != nil && contender == nil)
+        lease = nil
+        let successor = try InstanceLease(directory: folder)
+        precondition(successor != nil)
+        print("PASS: exclusive instance and clean reacquisition")
         let text = folder.appendingPathComponent("notes.md")
         try "Release date: June 19".write(to: text, atomically: true, encoding: .utf8)
         let invalid = folder.appendingPathComponent("binary.txt")
@@ -90,6 +106,22 @@ import SwiftUI
         }
         print("PASS: four image request formats, only last user message includes images")
         let fake = ScriptedClient()
+        let guarded = TaskSession { _, _ in fake }
+        vm.inputText = "Keep this draft"
+        guarded.materials.add(Material.files([text]))
+        for _ in 0..<100 where guarded.materials.issue != nil { try await Task.sleep(for: .milliseconds(10)) }
+        guarded.prepare(vm, context: container.mainContext)
+        guard let original = guarded.pending else { fatalError("Expected confirmation") }
+        guarded.pending = nil
+        try await Task.sleep(for: .milliseconds(30))
+        precondition(!guarded.running && fake.calls == 0)
+        var alternative = config
+        alternative.defaultModel = "other"
+        guarded.override = alternative
+        guarded.run(original, store: store, context: container.mainContext)
+        precondition(guarded.error != nil && !guarded.running && fake.calls == 0)
+        precondition(vm.inputText == "Keep this draft" && guarded.materials.items.count == 1)
+        print("PASS: review cancellation and stale model approval sent zero requests, draft retained")
         let agent = TaskSession { _, _ in fake }
         agent.override = config
         agent.review = true
@@ -159,22 +191,90 @@ import SwiftUI
         let joined = chunks.dropLast().map { $0.messages[1].content.split(separator: "\n", maxSplits: 1)[1] }.joined()
         precondition(chunks.count == 4 && joined == long.text)
         print("PASS: lossless multilingual summary batching with final reduction")
+        if let port = ProcessInfo.processInfo.environment["RICHER_TEST_PORT"].flatMap(UInt16.init) {
+            var fixture = local
+            fixture.baseURL = "http://127.0.0.1:\(port)"
+            fixture.defaultModel = "success"
+            store.update(fixture)
+            vm.inputText = "Synthetic loopback test"
+            let good = TaskSession()
+            let failed = TaskSession()
+            let slow = TaskSession()
+            good.override = fixture
+            fixture.defaultModel = "unavailable"
+            failed.override = fixture
+            fixture.defaultModel = "slow"
+            slow.override = fixture
+            for test in [good, failed, slow] {
+                test.materials.add(Material.files([text]))
+                for _ in 0..<200 where test.materials.issue != nil { try await Task.sleep(for: .milliseconds(5)) }
+                test.prepare(vm, context: container.mainContext)
+            }
+            for _ in 0..<500 where slow.output.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+            precondition(slow.output == "第一段" && slow.running)
+            slow.stop()
+            try await Task.sleep(for: .milliseconds(500))
+            precondition(slow.output == "第一段" && !slow.running)
+            precondition(good.output == "第一段第二段" && good.error == nil && !good.running)
+            precondition(failed.error != nil && failed.retry != nil && !failed.running)
+            failed.override = good.override
+            precondition(vm.inputText == "Synthetic loopback test" && !failed.running)
+            store.update(config)
+            print("PASS: loopback Ollama NDJSON, HTTP 503 isolation, delayed cancellation, no resend on model switch")
+        }
         let view = InputView(viewModel: vm, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {})
         let host = NSHostingView(rootView: view.modelContainer(container))
         host.frame = NSRect(x: 0, y: 0, width: 680, height: 460)
         host.layoutSubtreeIfNeeded()
         precondition(host.fittingSize.width <= 700)
         if let path = ProcessInfo.processInfo.environment["RICHER_SNAPSHOT"] {
-            let window = InputPanel(contentRect: NSRect(x: 0, y: 0, width: 680, height: 250))
-            window.contentView = host
-            session.skill = .free
-            vm.inputText = "Compare the release dates and cite the sources."
-            files.add(Material.files([text, pdf]))
-            try await Task.sleep(for: .milliseconds(250))
-            host.layoutSubtreeIfNeeded()
-            let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
-            host.cacheDisplay(in: host.bounds, to: bitmap)
-            try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+            vm.resetForFreshInput()
+            NSApp.applicationIconImage = NSImage(
+                contentsOfFile: "Richer/Resources/Assets.xcassets/AppIcon.appiconset/icon_32x32@2x.png")
+            let controller = InputWindowController()
+            controller.prepare(viewModel: vm, modelContainer: container, onOpenHistory: {})
+            let window = controller.panel!
+            let content = window.contentView!
+            func capture(_ suffix: String, dark: Bool = false) async throws {
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                try await Task.sleep(for: .milliseconds(250))
+                content.layoutSubtreeIfNeeded()
+                print("Snapshot", suffix, content.bounds)
+                let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds)!
+                content.cacheDisplay(in: content.bounds, to: bitmap)
+                let file = URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension(suffix + "png")
+                try bitmap.representation(using: .png, properties: [:])!.write(to: file)
+            }
+            try await capture("empty.")
+            precondition(content.bounds.height == 76)
+            vm.inputText = "找出两份材料里不一致的里程碑，标明出处。"
+            guard let editor = window.initialFirstResponder as? RicherInputTextView else {
+                fatalError("No initial editor")
+            }
+            precondition(editor.accept?(board) == true && editor.accept?(board) == true)
+            precondition(files.items.map(\.name) == ["notes.md", "plan.pdf"])
+            precondition(!session.running && session.pending == nil)
+            print("PASS: native editor file import twice, stable order, no duplicate or automatic run")
+            var preview = config
+            preview.label = "Ollama"
+            preview.defaultModel = "qwen2.5"
+            store.update(preview)
+            session.override = preview
+            try await capture("")
+            precondition(content.bounds.height > 300)
+            try await capture("dark.", dark: true)
+            precondition(window.initialFirstResponder === editor)
+            vm.resetForFreshInput()
+            try await Task.sleep(for: .milliseconds(120))
+            precondition(content.bounds.height == 76 && window.initialFirstResponder === editor)
+            vm.inputText = "/"
+            try await capture("skills.")
+            precondition(content.bounds.height > 300 && window.initialFirstResponder === editor)
+            editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            try await Task.sleep(for: .milliseconds(120))
+            precondition(content.bounds.height < 300 && vm.inputText == "/")
+            print("PASS: compact, expanded, reset, slash palette, Escape preserve editor and draft")
+            controller.close()
         }
         print("PASS: native InputView layout")
     }
@@ -182,6 +282,7 @@ import SwiftUI
 private final class ScriptedClient: LLMClient, @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
+    var calls: Int { lock.withLock { count } }
     func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
         let step = lock.withLock {
             count += 1

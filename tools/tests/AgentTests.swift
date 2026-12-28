@@ -615,7 +615,26 @@ import SwiftUI
             let cliCatalog = CodexCatalog(models:["test-model","another"], skills:[
                 CodexSkill(name:"project-notes", path:"local"), CodexSkill(name:"review",path:"review")],
                 servers:["Tools"], login:"chatgpt")
-            try await snapshot("agentSettings", AgentsSettingsView(store:store,catalog:cliCatalog), 746, 560)
+            try await snapshot("agentSettings", SettingsScene(initial:.agents), 930, 640)
+            session.override = .codex()
+            vm.inputText = "/"
+            try await capture("codexCommands.")
+            precondition(content.bounds.height == 520)
+            let commandEditor = window.initialFirstResponder as! RicherInputTextView
+            window.makeFirstResponder(commandEditor)
+            commandEditor.doCommand(by:#selector(NSResponder.moveDown(_:)))
+            commandEditor.doCommand(by:#selector(NSResponder.moveDown(_:)))
+            commandEditor.doCommand(by:#selector(NSResponder.insertTab(_:)))
+            try await Task.sleep(for:.milliseconds(150))
+            precondition(vm.inputText == "@" && !session.running)
+            vm.inputText = "请检查 @"
+            try await capture("codexFiles.")
+            precondition(content.bounds.height < 520 && content.bounds.height > 190)
+            commandEditor.doCommand(by:#selector(NSResponder.cancelOperation(_:)))
+            try await Task.sleep(for:.milliseconds(150))
+            precondition(vm.inputText == "请检查 @" && content.bounds.height == 170)
+            print("PASS: native Codex keyboard navigation, Tab mention, compact workspace picker and Escape")
+            vm.inputText = ""
             try await snapshot("codex", CodexSettings(session:cliTask,catalog:cliCatalog), 350, 505)
             var preview = config
             preview.label = "Ollama"
@@ -863,11 +882,20 @@ import SwiftUI
             single.add(pickerAccount)
             try await snapshot("cliMenu",ConnectionMenu(store:single, selected:cliTask.override, codexSession:cliTask, canSetCodexDefault:true, select:{ _ in }).pickerContent,310,295)
             single.codexDefaultModel = "codex-test"
-            precondition(ProviderStore(defaults:onePrefs).codexDefaultModel == "codex-test" && !single.useCodex)
+            precondition(ProviderStore(defaults:onePrefs).codexDefaultModel == "codex-test" && single.defaultAgent == .richer)
             single.inputCodexModel = ""
             precondition(ProviderStore(defaults:onePrefs).inputCodexModel == "")
             single.setActive(pickerAccount.id)
+            precondition(ProviderStore(defaults:onePrefs).defaultAgent == .codex)
+            single.defaultAgent = .richer
             precondition(ProviderStore(defaults:onePrefs).inputCodexModel == nil)
+            onePrefs.removeObject(forKey:"richer.defaultAgent")
+            onePrefs.set(true,forKey:"richer.useCodex")
+            let migrated = ProviderStore(defaults:onePrefs)
+            precondition(migrated.defaultAgent == .codex)
+            migrated.defaultAgent = .richer
+            precondition(ProviderStore(defaults:onePrefs).defaultAgent == .richer)
+            print("PASS: agent preference migration, persistence, independent provider selection")
             let quick = ConnectionMenu(store: single, selected: pickerAccount, select: { _ in })
             precondition(!quick.needsSearch && quick.models(for: pickerAccount).contains("other-model"))
             try await snapshot("quick", quick.pickerContent, 310, 218)
@@ -1198,6 +1226,29 @@ extension AgentTests {
             for _ in 0..<600 where session.running && session.grant == nil { try await Task.sleep(for:.milliseconds(10)) }
             precondition(session.error == nil && (!session.running || session.grant != nil), session.error ?? "Codex timeout")
         }
+        func parse(_ text: String) -> CodexToken? {
+            CodexToken.parse(text,selection:NSRange(location:text.utf16.count,length:0))
+        }
+        precondition(parse("📦看@src")?.query == "src" && parse("user@example.com") == nil)
+        precondition(parse("/model")?.marker == "/" && parse("test /model") == nil && parse("/tmp/notes") == nil)
+        precondition(parse("use $demo")?.query == "demo")
+        precondition(CodexToken.parse("@x",selection:NSRange(location:0,length:1)) == nil)
+        precondition(CodexComposer.reference("File Test") == "@\"File Test\" ")
+        precondition(CodexTerminalRequest.safeDraft("/plan\n").isEmpty && CodexTerminalRequest.safeDraft("/diff") == "/diff")
+        let compose = CodexComposer(), input = make()
+        input.inputText = "📦 @file next"
+        compose.update(input.inputText,selection:NSRange(location:6,length:0),folder:nil)
+        compose.replace("@readme ",vm:input)
+        precondition(input.inputText == "📦 @readme  next")
+        print("PASS: Codex caret replacement, CJK, emoji, email exclusion, paths, skill tokens and terminal draft controls")
+        let review = make()
+        review.inputText = "/review changes"
+        review.session.materials.add(Material.files([folder]))
+        for _ in 0..<100 where review.session.materials.issue != nil { try await Task.sleep(for:.milliseconds(10)) }
+        review.session.prepare(review,context:db.mainContext)
+        try await wait(review.session)
+        precondition(review.session.output == "Reviewed")
+        print("PASS: inline Codex review uses review/start in selected workspace")
         let vm = make(), task = vm.session
         task.codexOptions.skill = CodexSkill(name:"demo",path:"/demo/SKILL.md")
         vm.inputText = "fixture-one"

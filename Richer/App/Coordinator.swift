@@ -231,6 +231,10 @@ final class Coordinator {
             query.fetchLimit = 1
             hasOlder = ((try? context.fetchCount(query)) ?? 0) > 0
         }
+        vm.newCodexTask = { [weak self] choice in
+            self?.openInputWindow()
+            self?.inputController.viewModel?.session.override = choice
+        }
         vm.newTask = { [weak self] in self?.openInputWindow() }
         vm.previousTask = hasOlder ? { [weak self] in self?.navigate(older: true) } : nil
         vm.nextTask = forward.isEmpty ? nil : { [weak self] in self?.navigate(older: false) }

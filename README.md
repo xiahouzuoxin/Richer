@@ -24,7 +24,11 @@ The input window opens directly with model, skill, microphone and attachment con
 
 ### Codex on this Mac
 
-Install the Codex CLI, run `codex login` once, then open **Settings → Agents** to check CLI detection, sign-in, models, skills and MCP servers. Select **Codex** in the input window’s connection menu. Click the terminal button to select a CLI model, search native skills and inspect configured MCP server names. You can also use Richer’s writing prompts. Choose **Use as default** only if new general tasks should use Codex. Choosing another default restores direct requests.
+Choose **Richer** (built in) or **Codex** (local CLI) under **Settings → Agents**. This sets the default for new general tasks. Changing the active provider in Settings leaves this choice intact. To use Codex, install the CLI and run `codex login` once. Switch agents for one task in the input window’s connection menu.
+
+- Type `/` for commands, `$` for installed Codex skills, or `@` to search the attached workspace. Use the arrow keys, Tab or Return, and Escape to dismiss. File selection inserts a relative reference. Codex can read the file on demand.
+- `/model`, `/skills`, `/permissions`, `/mcp` and `/status` open the task’s Codex controls. `/review` reviews workspace changes. Add text after `/review` for custom instructions.
+- For other CLI commands, use **… → Codex CLI** or type `/cli`. The embedded terminal runs the installed CLI. Select the command button to insert a pending command once the CLI is ready, then press Return there. It never submits a draft automatically. The CLI manages its own history and permission prompts. It can resume a saved Codex thread without a workspace. With a workspace it opens a separate CLI session in that folder. Individual attachments and Richer’s transcript are not forwarded.
 
 Richer launches `codex app-server` over private stdio pipes on demand, with no listening port. It uses the CLI’s existing login and tool configuration. Model inference may run remotely. No OAuth tokens are imported into Richer. Supported executable locations are ~/.local/bin, /opt/homebrew/bin, /usr/local/bin and the Codex application bundle. The menu is available at launch when an executable is detected.
 

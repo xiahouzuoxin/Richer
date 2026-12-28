@@ -13,6 +13,9 @@ struct RicherTextEditor: NSViewRepresentable {
     var onPaste: ((NSPasteboard) -> Bool)? = nil
     var onEscape: (() -> Void)? = nil
     var onDown: (() -> Void)? = nil
+    var onCompletion: (() -> Bool)? = nil
+    var onCaret: ((NSTextView) -> Void)? = nil
+    var wantsNavigation = false
     var onUp: (() -> Bool)? = nil
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -69,6 +72,15 @@ struct RicherTextEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
             parent.text = textView.string
+            if !textView.hasMarkedText() { parent.onCaret?(textView) }
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard parent.onCaret != nil, let view = notification.object as? NSTextView else { return }
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view, !view.hasMarkedText(), self.parent.text == view.string else { return }
+                self.parent.onCaret?(view)
+            }
         }
 
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -77,9 +89,10 @@ struct RicherTextEditor: NSViewRepresentable {
                     action()
                     return true
                 }
+                if commandSelector == #selector(NSResponder.insertTab(_:)), parent.onCompletion?() == true { return true }
                 if commandSelector == #selector(NSResponder.moveUp(_:)), parent.onUp?() == true { return true }
                 if commandSelector == #selector(NSResponder.moveDown(_:)),
-                    textView.selectedRange().location == textView.string.utf16.count,
+                    parent.wantsNavigation || textView.selectedRange().location == textView.string.utf16.count,
                     let action = parent.onDown
                 {
                     action()

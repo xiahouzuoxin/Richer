@@ -19,6 +19,10 @@ struct InputView: View {
     @State private var showComparison = false
     @State private var showMCP = false
     @State private var showCodex = false
+    @State private var composer = CodexComposer()
+    @State private var terminal: CodexTerminalRequest?
+    private var workspace: Material? { session.materials.items.first { $0.directory != nil } }
+    private var completing: Bool { nativeCodex && composer.token != nil }
     private var nativeCodex: Bool { !parallel && session.skill.id != "dictionary" && session.override?.kind == .codex }
     @State private var showSkills = false
     @State private var dropping = false
@@ -42,7 +46,7 @@ struct InputView: View {
     private var hasFiles: Bool { !session.materials.items.isEmpty }
     private var hasResult: Bool { session.running || !session.output.isEmpty || !session.status.isEmpty }
     private var suggestions: [Skill] {
-        guard !session.routing.automatic, hasFiles, !showPalette, !hasResult, session.skill.id == "free", session.error == nil else { return [] }
+        guard !nativeCodex, !session.routing.automatic, hasFiles, !showPalette, !hasResult, session.skill.id == "free", session.error == nil else { return [] }
         let ids = ["translate", "refine", "reply"]
         return ids.compactMap { id in viewModel.library.list.first { $0.id == id && $0.enabled } }
     }
@@ -50,6 +54,10 @@ struct InputView: View {
         return viewModel.inputText.prefix(43).count > 42 || viewModel.inputText.contains("\n") ? 92 : 46
     }
     private var desiredHeight: CGFloat {
+        if completing {
+            let count = composer.loading ? 7 : max(1,min(8,composer.rows.count))
+            return min(520, 182 + editorHeight + (hasFiles ? 44 : 0) + CGFloat(count * 38))
+        }
         if parallel || hasResult || session.retry != nil || showPalette { return 520 }
         var height = 124 + editorHeight
         if hasFiles { height += 44 }
@@ -67,12 +75,13 @@ struct InputView: View {
             if hasFiles || session.materials.notice != nil {
                 MaterialsBar(materials: session.materials, codex:nativeCodex ? session.codexOptions : nil)
             }
-            if !parallel && (hasResult || session.retry != nil) {
+            if !parallel && !completing && (hasResult || session.retry != nil) {
                 TaskResultView(session: session, store: viewModel.providerStore)
                 Divider()
             }
             inputBlock
-            if showPalette || !suggestions.isEmpty { skillList.layoutPriority(-1) }
+            if completing { codexList.layoutPriority(-1) }
+            else if showPalette || !suggestions.isEmpty { skillList.layoutPriority(-1) }
             if let error = session.error, !hasResult && !parallel && session.retry == nil {
                 HStack {
                     Text(error).lineLimit(2).help(error).foregroundStyle(.secondary)
@@ -107,6 +116,13 @@ struct InputView: View {
             receive(providers)
             return true
         }
+        .sheet(item:$terminal) { CodexTerminal(request:$0) }
+        .onDisappear { composer.dismiss() }
+        .onChange(of:nativeCodex, initial:true) { _, enabled in
+            showPalette = !enabled && viewModel.inputText.hasPrefix("/")
+            refreshCompletion()
+        }
+        .onChange(of:workspace?.id) { _, _ in refreshCompletion() }
         .sheet(isPresented: $showComparison) {
             ComparisonSettingsView(store: viewModel.comparisonStore, library: viewModel.library, providerStore: viewModel.providerStore)
         }
@@ -161,7 +177,8 @@ struct InputView: View {
         .onChange(of: viewModel.inputText) { _, value in
             if parallel { viewModel.resetAllResults() }
             highlighted = 0
-            showPalette = value.hasPrefix("/") && !value.contains("\n")
+            if nativeCodex { refreshCompletion() }
+            showPalette = !nativeCodex && value.hasPrefix("/") && !value.contains("\n")
         }
         .onChange(of: session.materials.revision) { _, _ in
             if session.grant != nil || (session.running && nativeCodex) { session.stop() }
@@ -241,6 +258,125 @@ struct InputView: View {
         session.error = nil
     }
 
+    private func refreshCompletion() {
+        guard nativeCodex, !session.running else { composer.dismiss(); return }
+        let text = viewModel.inputText
+        let editor = composer.editor
+        guard editor?.hasMarkedText() != true else { return }
+        let range = editor?.string == text ? editor?.selectedRange() : nil
+        composer.update(text,selection:range ?? NSRange(location:text.utf16.count,length:0),folder:workspace)
+    }
+
+    private func openCLI(_ command: String) {
+        composer.dismiss()
+        do { terminal = try CodexTerminalRequest(session:session,command:command) }
+        catch { session.error = error.localizedDescription }
+    }
+
+    private func chooseWorkspace() {
+        guard let window = NSApp.keyWindow else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        let task = session.chat.id
+        panel.beginSheetModal(for:window) { result in
+            if result == .OK && task == session.chat.id && nativeCodex {
+                session.materials.add(Material.files(panel.urls))
+            }
+        }
+    }
+
+    private func command(_ name: String, draft: String) {
+        composer.dismiss()
+        if draft != "/" + name && name != "review" {
+            openCLI(draft)
+            return
+        }
+        switch name {
+        case "model","skills","permissions","mcp","status":
+            viewModel.inputText = ""
+            showCodex = true
+        case "new","clear":
+            if let choice = session.override { viewModel.newCodexTask?(choice) }
+        case "history":
+            viewModel.inputText = ""
+            onOpenHistory()
+        case "mention":
+            viewModel.inputText = "@"
+        case "copy":
+            viewModel.inputText = ""
+            if !session.output.isEmpty {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(session.output,forType:.string)
+            }
+        case "review":
+            viewModel.inputText = draft
+            if workspace == nil { chooseWorkspace() }
+            else { session.prepare(viewModel,context:modelContext) }
+        case "cli":
+            viewModel.inputText = ""
+            openCLI("")
+        default:
+            openCLI(draft)
+        }
+    }
+
+    private func accept(_ row: CodexSuggestion) {
+        switch row.action {
+        case .attach: chooseWorkspace()
+        case .file(let path): composer.replace(CodexComposer.reference(path),vm:viewModel)
+        case .skill(let skill):
+            session.skill = .free
+            session.routing = TaskRouting()
+            session.codexOptions.skill = skill
+            composer.replace("",vm:viewModel)
+        case .command(let name):
+            let draft = viewModel.inputText
+            let suffix = composer.token.map { (draft as NSString).substring(from:NSMaxRange($0.range)) } ?? ""
+            command(name,draft:"/" + name + suffix)
+        }
+    }
+
+    private func complete() -> Bool {
+        guard completing else { return false }
+        if composer.rows.indices.contains(composer.index) { accept(composer.rows[composer.index]); return true }
+        return composer.loading
+    }
+
+    private var codexList: some View {
+        VStack(alignment:.leading,spacing:6) {
+            Divider()
+            HStack {
+                Text(verbatim:"Codex").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                Spacer()
+                if composer.loading { ProgressView().controlSize(.small) }
+                Button("Codex CLI") { openCLI(viewModel.inputText) }.buttonStyle(.link)
+            }
+            if !composer.loading && composer.rows.isEmpty {
+                Text(composer.problem.isEmpty ? String(localized:"No matches") : composer.problem)
+                    .foregroundStyle(.secondary).lineLimit(2)
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing:2) {
+                        ForEach(Array(composer.rows.enumerated()),id:\.offset) { offset, row in
+                            Button { accept(row) } label: {
+                                HStack {
+                                    Image(systemName:row.symbol).frame(width:20).foregroundStyle(.tint)
+                                    Text(verbatim:row.title).lineLimit(1).truncationMode(.middle)
+                                    Spacer()
+                                    Text(verbatim:row.detail).foregroundStyle(.secondary).lineLimit(1)
+                                }.padding(8).contentShape(Rectangle())
+                                    .background(Color.accentColor.opacity(offset == composer.index ? 0.13 : 0),in:.rect(cornerRadius:7))
+                            }.buttonStyle(.plain).id(offset)
+                        }
+                    }
+                }.onChange(of:composer.index) { _, value in proxy.scrollTo(value) }
+            }
+        }
+    }
+
+
     private func submit() {
         guard pendingDrops == 0 else {
             session.error = "Receiving attachments…"
@@ -249,6 +385,16 @@ struct InputView: View {
         if viewModel.isRecording {
             viewModel.toggleDictation()
             return
+        }
+        if nativeCodex {
+            if complete() { return }
+            let draft = viewModel.inputText
+            if draft.hasPrefix("/"), let word = draft.split(whereSeparator:\.isWhitespace).first,
+               !word.dropFirst().contains("/") {
+                command(String(word.dropFirst()),draft:draft)
+                return
+            }
+            composer.dismiss()
         }
         if showPalette {
             if choices.indices.contains(highlighted) { pick(choices[highlighted]) }
@@ -407,6 +553,7 @@ struct InputView: View {
             Menu {
                 Button(action: onOpenHistory) { Label("History", systemImage: "clock.arrow.circlepath") }
                 if nativeCodex {
+                    Button("Codex CLI") { openCLI("") }.disabled(session.running)
                     Button("Codex settings") { showCodex = true }.disabled(session.running)
                 } else {
                     Button("MCP Tools") { showMCP = true }.disabled(session.running || parallel || session.skill.id == "dictionary")
@@ -534,7 +681,8 @@ struct InputView: View {
                         return !items.isEmpty
                     },
                     onEscape: {
-                        if showPalette {
+                        if completing { composer.dismiss() }
+                        else if showPalette {
                             showPalette = false
                         } else if session.running {
                             session.stop()
@@ -542,11 +690,25 @@ struct InputView: View {
                             viewModel.hide()
                         }
                     },
-                    onDown: {
+                    onDown: nativeCodex && !completing ? nil : {
+                        if nativeCodex {
+                            composer.index = (composer.index + 1) % max(1,composer.rows.count)
+                            return
+                        }
                         highlighted = showPalette ? (highlighted + 1) % max(1, min(choices.count, 9)) : 0
                         showPalette = true
                     },
+                    onCompletion: complete,
+                    onCaret: nativeCodex ? { editor in
+                        composer.editor = editor
+                        refreshCompletion()
+                    } : nil,
+                    wantsNavigation: completing,
                     onUp: {
+                        if completing {
+                            composer.index = max(0,composer.index - 1)
+                            return true
+                        }
                         guard showPalette else { return false }
                         highlighted = max(0, highlighted - 1)
                         return true
@@ -554,7 +716,7 @@ struct InputView: View {
                 )
                 .frame(height: editorHeight)
                 PlaceholderOverlay(
-                    text: !session.chat.turns.isEmpty
+                    text: nativeCodex ? String(localized:"Ask Codex · / commands · @ files · $ skills") : !session.chat.turns.isEmpty
                         ? String(localized: "Ask a follow-up") : String(localized: "Ask Richer or type / for skills"),
                     isVisible: viewModel.inputText.isEmpty, fontSize: CGFloat(size))
             }.layoutPriority(1)

@@ -7,6 +7,9 @@ options:
   groupSortPosition: top
 
 packages:
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm.git
+    exactVersion: 1.11.2
   ZIPFoundation:
     url: https://github.com/weichsel/ZIPFoundation.git
     exactVersion: 0.9.21
@@ -51,6 +54,7 @@ targets:
       - package: KeyboardShortcuts
       - package: Yams
       - package: ZIPFoundation
+      - package: SwiftTerm
     info:
       path: Richer/Resources/Info.plist
       properties:

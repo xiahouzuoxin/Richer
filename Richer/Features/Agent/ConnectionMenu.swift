@@ -194,6 +194,17 @@ struct ConnectionMenu: View {
                 }.padding(8).background(Color.accentColor.opacity(active ? 0.1 : 0), in: .rect(cornerRadius:8))
                 Divider()
             }
+            if codexSession != nil && !dictionary && query.isEmpty {
+                if visible.isEmpty, let codexSession, selected?.kind == .codex {
+                    Button("Richer") {
+                        codexSession.override = nil
+                        codexSession.codexOptions = CodexOptions()
+                        choosing = false
+                    }
+                } else {
+                    Text(verbatim:"Richer").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                }
+            }
             if visible.isEmpty {
                 if !query.isEmpty { Text("No matching connections").foregroundStyle(.secondary) }
             } else {
@@ -246,6 +257,7 @@ struct ConnectionMenu: View {
                     current.defaultModel = selected.defaultModel
                     store.update(current)
                     store.setActive(current.id)
+                    if canSetCodexDefault { store.defaultAgent = .richer }
                     choosing = false
                 }
             }

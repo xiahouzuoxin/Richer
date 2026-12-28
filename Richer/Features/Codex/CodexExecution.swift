@@ -19,6 +19,25 @@ struct CodexOptions: Equatable {
 }
 
 struct CodexCatalog {
+    static func loadSkills(directory: URL) async throws -> [CodexSkill] {
+        let server = try CodexServer()
+        defer { server.close() }
+        try await server.initialize()
+        return try await readSkills(server, directory)
+    }
+
+    private static func readSkills(_ server: CodexServer, _ directory: URL) async throws -> [CodexSkill] {
+        var result = [CodexSkill]()
+        let skills = try await server.call("skills/list", ["cwds":[directory.path]])
+        for entry in skills["data"] as? [CodexObject] ?? [] {
+            for item in entry["skills"] as? [CodexObject] ?? [] {
+                if let name = item["name"] as? String, let path = item["path"] as? String,
+                   item["enabled"] as? Bool == true { result.append(.init(name:name, path:path)) }
+            }
+        }
+        return result
+    }
+
     var models = [String]()
     var skills = [CodexSkill]()
     var servers = [String]()
@@ -35,13 +54,7 @@ struct CodexCatalog {
         result.models = (models["data"] as? [CodexObject] ?? []).compactMap {
             $0["hidden"] as? Bool == true ? nil : $0["model"] as? String
         }
-        let skills = try await server.call("skills/list", ["cwds":[directory.path]])
-        for entry in skills["data"] as? [CodexObject] ?? [] {
-            for item in entry["skills"] as? [CodexObject] ?? [] {
-                if let name = item["name"] as? String, let path = item["path"] as? String,
-                   item["enabled"] as? Bool == true { result.skills.append(.init(name:name, path:path)) }
-            }
-        }
+        result.skills = try await readSkills(server, directory)
         let mcp = try await server.call("mcpServerStatus/list")
         result.servers = (mcp["data"] as? [CodexObject] ?? []).compactMap { $0["name"] as? String }
         return result
@@ -119,7 +132,14 @@ struct CodexExecution {
         for image in request.images { inputs.append(["type":"image", "url":"data:image/jpeg;base64," + image.base64EncodedString()]) }
         if let skill = options.skill { inputs.append(["type":"skill","name":skill.name,"path":skill.path]) }
         try check()
-        let started = try await server.call("turn/start", ["threadId":id, "input":inputs])
+        let started: CodexObject
+        if work.input == "/review" || work.input.hasPrefix("/review ") {
+            let instructions = String(work.input.dropFirst(7)).trimmingCharacters(in:.whitespacesAndNewlines)
+            let target: CodexObject = instructions.isEmpty ? ["type":"uncommittedChanges"] : ["type":"custom","instructions":instructions]
+            started = try await server.call("review/start", ["threadId":id,"target":target,"delivery":"inline"])
+        } else {
+            started = try await server.call("turn/start", ["threadId":id, "input":inputs])
+        }
         guard let turnID = (started["turn"] as? CodexObject)?["id"] as? String else { throw TaskIssue("Invalid Codex turn.") }
         turn = turnID
         var answer = "", partial = "", active = ""
@@ -199,6 +219,10 @@ struct CodexExecution {
                 }
             case "item/completed":
                 diffs[itemID] = nil
+                if item["type"] as? String == "exitedReviewMode", let review = item["review"] as? String {
+                    answer = review
+                    session.output = review
+                }
                 if item["type"] as? String == "agentMessage", let text = item["text"] as? String {
                     if item["phase"] as? String == "commentary" { step(text); session.output = "" }
                     else { answer = text; session.output = text }

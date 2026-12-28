@@ -24,6 +24,7 @@ final class InputViewModel {
 
     var onCaptions: () -> Void = {}
     var caption: () -> CaptionViewModel? = { nil }
+    var newCodexTask: ((ProviderConfig) -> Void)?
     var newTask: (() -> Void)?
     var previousTask: (() -> Void)?
     var nextTask: (() -> Void)?

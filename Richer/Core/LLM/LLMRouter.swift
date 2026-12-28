@@ -112,8 +112,8 @@ final class ProviderStore {
 
     private let defaults: UserDefaults
 
-    var useCodex: Bool {
-        didSet { defaults.set(useCodex, forKey:"richer.useCodex") }
+    var defaultAgent: AgentEngine {
+        didSet { defaults.set(defaultAgent.rawValue, forKey: "richer.defaultAgent") }
     }
     var codexDefaultModel: String {
         didSet { defaults.set(codexDefaultModel, forKey:"richer.codexModel") }
@@ -121,16 +121,17 @@ final class ProviderStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.useCodex = defaults.bool(forKey:"richer.useCodex")
+        self.defaultAgent = defaults.string(forKey:"richer.defaultAgent").flatMap(AgentEngine.init(rawValue:))
+            ?? (defaults.bool(forKey:"richer.useCodex") ? .codex : .richer)
         self.codexDefaultModel = defaults.string(forKey:"richer.codexModel") ?? ""
         load()
     }
 
     var inputCodexModel: String? {
-        get { useCodex ? codexDefaultModel : nil }
+        get { defaultAgent == .codex ? codexDefaultModel : nil }
         set {
             if let newValue { codexDefaultModel = newValue }
-            useCodex = newValue != nil
+            defaultAgent = newValue == nil ? .richer : .codex
         }
     }
 
@@ -178,7 +179,6 @@ final class ProviderStore {
 
     func setActive(_ id: UUID) {
         activeProviderID = id
-        inputCodexModel = nil
         save()
     }
 

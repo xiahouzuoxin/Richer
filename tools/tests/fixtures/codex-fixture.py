@@ -38,6 +38,12 @@ for line in sys.stdin:
         ephemeral = p.get("ephemeral",False)
         send(id=msg["id"],result=dict(thread=dict(id=thread),sandbox=dict(type="workspaceWrite" if writable else "readOnly"),
                                       approvalPolicy="on-request",approvalsReviewer="user"))
+    elif method == "review/start":
+        assert ephemeral and not writable and p["delivery"] == "inline"
+        assert p["target"] == {"type":"custom","instructions":"changes"}
+        send(id=msg["id"],result={"turn":{"id":turn}})
+        event("item/completed", item={"type":"exitedReviewMode","review":"Reviewed","id":"review"})
+        event("turn/completed", turn={"id":turn,"status":"completed"})
     elif method == "turn/start":
         text = p["input"][0]["text"]
         assert p["threadId"] == thread and "Result" not in text

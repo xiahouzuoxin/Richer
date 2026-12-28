@@ -18,17 +18,21 @@ final class CodexServer {
     private var queued = [CodexObject]()
     private var closed = false
 
+    static var environment: [String:String] {
+        var env = ProcessInfo.processInfo.environment.filter {
+            ["HOME","USER","LOGNAME","LANG","LC_CTYPE","TMPDIR","CODEX_HOME","SSH_AUTH_SOCK"].contains($0.key)
+        }
+        env["PATH"] = "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        return env
+    }
+
     init(executable: URL? = CodexServer.executable) throws {
         guard let executable else { throw TaskIssue(String(localized: "Install Codex CLI and run codex login.")) }
         try FileManager.default.createDirectory(at: Self.workspace, withIntermediateDirectories: true)
         process.executableURL = executable
         process.arguments = ["app-server", "--listen", "stdio://"]
         process.currentDirectoryURL = Self.workspace
-        var env = ProcessInfo.processInfo.environment.filter {
-            ["HOME","USER","LOGNAME","LANG","LC_CTYPE","TMPDIR","CODEX_HOME","SSH_AUTH_SOCK"].contains($0.key)
-        }
-        env["PATH"] = "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        process.environment = env
+        process.environment = Self.environment
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice

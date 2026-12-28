@@ -1,0 +1,79 @@
+# Developing Richer
+
+[Back to Richer](../README.md)
+
+## Build
+
+Use macOS and XcodeGen. The deployment target is macOS 14. Use Xcode 26.4 or later for the test commands below. The first build resolves Swift packages.
+
+```sh
+xcodegen generate
+xcodebuild -project Richer.xcodeproj -scheme Richer \
+  -configuration Debug -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+```
+
+For a local Release build with a consistent identity, put your own values in the ignored `Config/LocalSigning.xcconfig` before generating the project.
+
+```xcconfig
+CODE_SIGN_STYLE = Manual
+DEVELOPMENT_TEAM = <your team ID>
+CODE_SIGN_IDENTITY = <Apple Development certificate SHA-1 fingerprint>
+```
+
+```sh
+xcodegen generate
+xcodebuild -project Richer.xcodeproj -scheme Richer \
+  -configuration Release -derivedDataPath build build
+open build/Build/Products/Release/Richer.app
+```
+
+Keep the app and the embedded RicherOCR executable together. Debug uses `com.zuoxin.Richer.debug` and Release uses `com.zuoxin.Richer`. They share a single-instance lock. Quit other copies before launching. Switching signing identities can require a new authorization in **Settings → Privacy** or a provider reconnect. Local development signing is separate from Developer ID distribution and notarization.
+
+## Offline tests
+
+Run from the repository root after building Debug. If you set `-clonedSourcePackagesDirPath`, export `RICHER_PACKAGES` as that directory’s absolute path.
+
+```sh
+products="$PWD/build/Build/Products/Debug"
+tools/tests/run-refine-tests.sh "$products"
+tools/tests/run-chatgpt-tests.sh
+tools/tests/run-local-state-tests.sh "$products"
+RICHER_SNAPSHOT="$TMPDIR/Richer.png" python3 tools/tests/run-loopback-tests.py "$products"
+```
+
+The writing tests seed a temporary store with the original history schema, then read and update it using the current app. The loopback suite runs the agent tests with scripted responses, temporary documents and an in-memory history store. Setting `RICHER_SNAPSHOT` also exercises the native interface with synthetic data. The windows can take focus. Browser sign-in, model eligibility and real external tools require separate manual checks.
+
+You can also test settings navigation and speech synthesis in memory.
+
+```sh
+tools/tests/run-settings-tests.sh "$products"
+swiftc -parse-as-library tools/tests/SpeechOutputTests.swift -o build/SpeechOutputTests
+build/SpeechOutputTests
+```
+
+## Native benchmarks
+
+These tests open real windows. Leave the keyboard and mouse idle while they run.
+
+```sh
+xcodebuild -project Richer.xcodeproj -scheme Richer -configuration Release \
+  -derivedDataPath build ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+products="$PWD/build/Build/Products/Release"
+tools/tests/run-native-bench.sh "$products"
+tools/tests/run-native-bench.sh "$products" --transcript
+```
+
+The script compiles optimized app sources with a benchmark entry point. The default run exercises panel presentation, typing, cancellation and repeated window lifecycles. The transcript run resizes and scrolls 180 synthetic turns, including twelve 80-row tables, then checks for blank viewports while streaming. Timings include a 16 ms yield per event. Measure idle CPU and memory separately on the packaged app.
+
+## Source layout
+
+| Directory | Responsibility |
+|---|---|
+| `Richer/App` | Menu bar, shortcuts, session navigation and app lifecycle |
+| `Richer/Core` | Model transports, authentication, Keychain, capture, OCR and speech |
+| `Richer/Features/Agent` | Skills, attachments, tool execution, chat turns and answer rendering |
+| `Richer/Features/InputWindow` | Floating and standard windows, composer, follow-ups and parallel runs |
+| `Richer/Features/Codex` | Codex app-server integration and workspace controls |
+| `Richer/Features/History` | SwiftData storage, search, retention and sidebar |
+| `OCRWorker` | On-demand Vision helper |
+| `tools/tests` | Offline fixtures, migration checks and native benchmarks |

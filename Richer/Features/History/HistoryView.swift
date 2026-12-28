@@ -6,6 +6,11 @@ struct HistoryView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(Coordinator.self) private var coordinator
     @State private var query = ""
+    @AppStorage(HistoryWriter.retentionKey) private var days = 0
+    @State private var proposed = 0
+    @State private var confirm = false
+    @State private var failure: String?
+    private let periods = [0, 1, 7, 30, 90, 365]
     @Query(sort: \HistoryEntry.timestamp, order: .reverse) private var allEntries: [HistoryEntry]
 
     private var filtered: [HistoryEntry] {
@@ -13,6 +18,9 @@ struct HistoryView: View {
         return allEntries.filter {
             $0.originalText.localizedCaseInsensitiveContains(query)
                 || $0.resultText.localizedCaseInsensitiveContains(query)
+                || ((try? $0.conversation())?.contains {
+                    $0.question.localizedCaseInsensitiveContains(query) || $0.answer.localizedCaseInsensitiveContains(query)
+                } == true)
         }
     }
 
@@ -22,6 +30,18 @@ struct HistoryView: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search history…", text: $query)
                     .textFieldStyle(.plain)
+                Picker("Keep history", selection: Binding(get: { days }, set: { value in
+                    if value > 0 && (days == 0 || value < days) {
+                        proposed = value
+                        confirm = true
+                    } else { days = value }
+                })) {
+                    Text("Forever").tag(0)
+                    ForEach(periods.dropFirst(), id: \.self) { value in
+                        if value == 1 { Text("1 day").tag(value) }
+                        else { Text("\(value) days").tag(value) }
+                    }
+                }.fixedSize()
             }
             .padding(9)
             .background(.quaternary, in: .rect(cornerRadius: 9)).padding(14)
@@ -29,7 +49,11 @@ struct HistoryView: View {
 
             List {
                 ForEach(filtered) { entry in
-                    HistoryRow(entry: entry)
+                    Button {
+                        do { try coordinator.resume(entry) } catch { failure = error.localizedDescription }
+                    } label: {
+                        HistoryRow(entry: entry).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("Continue session")
                         .contextMenu {
                             Button("Re-run") { coordinator.rerun(entry: entry) }
                             Button("Copy result") {
@@ -56,6 +80,20 @@ struct HistoryView: View {
             }
         }
         .frame(minWidth: 560, minHeight: 420)
+        .onAppear { try? HistoryWriter.prune(modelContext) }
+        .confirmationDialog("Delete expired sessions?", isPresented: $confirm) {
+            Button("Apply and delete", role: .destructive) {
+                do {
+                    try HistoryWriter.prune(modelContext, days: proposed)
+                    days = proposed
+                } catch { failure = error.localizedDescription }
+            }
+        } message: {
+            Text("Sessions older than the selected period will be deleted permanently. The period starts after the last answer.")
+        }
+        .alert("History", isPresented: Binding(get: { failure != nil }, set: { _ in failure = nil })) {
+            Button("OK") { failure = nil }
+        } message: { Text(failure ?? "") }
     }
 }
 
@@ -70,10 +108,14 @@ private struct HistoryRow: View {
                 Text(kindLabel)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
+                if let count = entry.turnCount, count > 1 {
+                    Text("\(count) turns").font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Text(entry.timestamp.formatted(date: .abbreviated, time: .shortened))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
             }
             Text(entry.originalText)
                 .lineLimit(2)
@@ -102,16 +144,20 @@ private struct HistoryRow: View {
         case .refine: String(localized: "Refine • \(entry.refineOptions.label)")
         case .reply: String(localized: "Reply")
         case .translate: String(localized: "Translate → \(entry.modeOrTargetLang)")
-        case .agent: "Richer · \(entry.modeOrTargetLang)"
+        case .agent: entry.modeOrTargetLang == "free" ? "Ask Richer" : "Richer · \(entry.modeOrTargetLang)"
         case .dictionary: String(localized: "Dictionary • \(entry.modeOrTargetLang)")
         }
     }
 }
 
 @MainActor
-final class HistoryWindowController {
+final class HistoryWindowController: NSObject, NSWindowDelegate {
     static let shared = HistoryWindowController()
     private var window: NSWindow?
+
+    func hide() { window?.close() }
+
+    func windowWillClose(_ notification: Notification) { window = nil }
 
     func show(coordinator: Coordinator, modelContainer: ModelContainer) {
         NSLog("[Richer] HistoryWindowController.show entered")
@@ -133,6 +179,7 @@ final class HistoryWindowController {
         w.setContentSize(NSSize(width: 700, height: 500))
         w.center()
         w.isReleasedWhenClosed = false
+        w.delegate = self
         window = w
         w.makeKeyAndOrderFront(nil)
     }

@@ -13,6 +13,8 @@ final class InputPanel: NSPanel {
             backing: .buffered,
             defer: false
         )
+        isOpaque = false
+        backgroundColor = .clear
         self.titleVisibility = .hidden
         for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             standardWindowButton(type)?.isHidden = true

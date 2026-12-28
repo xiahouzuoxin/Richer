@@ -99,6 +99,23 @@ final class TaskSession {
         error = nil
     }
 
+    func restore(_ entry: HistoryEntry, turns: [ChatSession.Turn], vm: InputViewModel) {
+        guard let last = turns.last else { return }
+        var connection = vm.providerStore.providers.first { HistoryWriter.destination($0) == entry.destinationID }
+        if connection?.modelChoices.contains(last.model) == true { connection?.defaultModel = last.model }
+        chat = ChatSession(id: entry.id, turns: turns, provider: connection)
+        lastProvider = connection
+        override = connection
+        let restored = vm.library.list.first { $0.id == last.skillID && $0.enabled } ?? .free
+        lastSkill = restored
+        skill = restored.writing ? restored : .free
+        output = last.answer
+        lastInput = last.question
+        notes = last.notes
+        options = entry.refineOptions
+        status = entry.providerLabel
+    }
+
     func stop() {
         task?.cancel()
         task = nil
@@ -124,9 +141,10 @@ final class TaskSession {
     // multiple requests needs an additional decision.
     func requiresReview(_ plan: TaskPlan) -> Bool {
         if plan.batches > 0 { return true }
-        guard retainsConversation, plan.skill.id != "dictionary", !chat.turns.isEmpty, let lastProvider = chat.provider else {
+        guard retainsConversation, plan.skill.id != "dictionary", !chat.turns.isEmpty else {
             return false
         }
+        guard let lastProvider = chat.provider else { return true }
         return lastProvider.id != plan.provider.id || lastProvider.kind != plan.provider.kind
             || lastProvider.baseURL != plan.provider.baseURL
             || lastProvider.keychainKeyId != plan.provider.keychainKeyId
@@ -351,7 +369,8 @@ final class TaskSession {
                     HistoryWriter.record(
                         in: context, kind: kind, original: plan.original, result: self.output,
                         modeOrTargetLang: kind == .agent ? plan.skill.id : plan.target,
-                        provider: plan.provider, refineOptions: plan.options, replyContext: plan.notes)
+                        provider: plan.provider, refineOptions: plan.options, replyContext: plan.notes,
+                        chat: self.chat.turns.isEmpty ? nil : self.chat)
                 }
                 self.status = plan.provider.destination
             } catch {

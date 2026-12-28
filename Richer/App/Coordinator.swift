@@ -16,14 +16,16 @@ enum WriteIntent: String, Sendable, Equatable {
 final class Coordinator {
     private let events = OSSignposter(subsystem: "com.zuoxin.Richer", category: "Interaction")
     private let popupController = PopupWindowController()
-    private var inputController = InputWindowController()
+    private(set) var inputController = InputWindowController()
     private let captionController = CaptionWindowController()
     private let hotkeys = HotkeyManager()
     private let selection = SelectionCapture()
     private let regionController = ScreenshotRegionController()
     private let actionBarController = ActionBarController()
     let skills = SkillLibrary()
-    private var previous: [InputWindowController] = []
+    private var previous: InputWindowController?
+    private var presentation = UUID()
+    private var cleanup: Task<Void, Never>?
     let providerStore: ProviderStore
 
     init(providerStore: ProviderStore? = nil) {
@@ -33,6 +35,12 @@ final class Coordinator {
     var modelContainer: ModelContainer?
 
     func start() {
+        cleanup = Task { [weak self] in
+            while !Task.isCancelled {
+                if let context = self?.modelContainer?.mainContext { try? HistoryWriter.prune(context) }
+                try? await Task.sleep(for: .seconds(3600))
+            }
+        }
         skills.onChange = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
         // Prepare the native editor after the menu bar is installed. Do not
@@ -61,7 +69,8 @@ final class Coordinator {
     func stop() {
         hotkeys.unregister()
         inputController.close()
-        previous.forEach { $0.close() }
+        previous?.close()
+        cleanup?.cancel()
     }
 
     func invoke(_ skill: Skill) {
@@ -74,20 +83,19 @@ final class Coordinator {
             let source = NSWorkspace.shared.frontmostApplication
             let quick =
                 skill.id == "free" && NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.finder"
-            let fresh = quick && !hasDraft
-            if fresh {
+            if quick {
                 openInputWindow()
             }
-            let destination = inputController
+            let destination = presentation
             let captured = (try? await selection.capture(from: source, allowCopy: !quick)) ?? []
-            guard inputController === destination else { return }
+            guard presentation == destination else { return }
             if !AccessibilityGuard.isTrusted && !IsSecureEventInputEnabled() && captured.isEmpty {
-                openInputWindow(skill: skill.id == "free" ? nil : skill)
+                if !quick { openInputWindow(skill: skill.id == "free" ? nil : skill) }
                 inputController.viewModel?.session.error = String(
                     localized: "Allow Accessibility to capture selections, or paste manually.")
                 return
             }
-            if fresh {
+            if quick {
                 inputController.viewModel?.session.materials.add(captured)
                 return
             }
@@ -97,7 +105,6 @@ final class Coordinator {
                 openPopup(with: text, intent: .dictionary, providerID: skill.providerID)
                 return
             }
-            if !captured.isEmpty || skill.id != "free" { preserveDraft() }
             openInputWindow(skill: captured.isEmpty && skill.id == "free" ? nil : skill)
             guard let vm = inputController.viewModel else { return }
             if captured.count == 1, case .selection(let text) = captured[0].source, skill.id != "free" {
@@ -109,17 +116,22 @@ final class Coordinator {
         }
     }
 
-    private var hasDraft: Bool {
-        guard let vm = inputController.viewModel else { return false }
-        return !vm.inputText.isEmpty || !vm.session.materials.items.isEmpty || !vm.session.output.isEmpty
-            || vm.session.running || vm.session.pending != nil || vm.isRecording || !vm.session.notes.isEmpty
-    }
-
-    private func preserveDraft() {
-        guard hasDraft else { return }
-        inputController.minimize()
-        previous.append(inputController)
-        inputController = InputWindowController()
+    // Keep at most one unfinished task. Completed chats live in SwiftData,
+    // so repeated shortcuts reuse one warm panel instead of stacking windows.
+    private func beginTask() {
+        presentation = UUID()
+        guard let vm = inputController.viewModel else { return }
+        let session = vm.session
+        if !vm.inputText.isEmpty || session.running || session.pending != nil || vm.isRecording
+            || !session.materials.items.isEmpty || (session.output.isEmpty && !session.notes.isEmpty)
+        {
+            inputController.minimize()
+            previous?.close()
+            previous = inputController
+            inputController = InputWindowController()
+        } else {
+            vm.resetForFreshInput()
+        }
     }
 
     func handleScreenshotOCR() {
@@ -197,7 +209,6 @@ final class Coordinator {
             return
         }
         if intent != .dictionary, let skill = skills.list.first(where: { $0.id == intent.rawValue }) {
-            preserveDraft()
             openInputWindow(skill: skill, prefilledText: text)
             guard let vm = inputController.viewModel else { return }
             vm.session.options = refineOptions
@@ -211,8 +222,6 @@ final class Coordinator {
         viewModel.onExpand = { [weak self, weak input] in
             guard let self, let input else { return }
             self.popupController.dismiss()
-            self.preserveDraft()
-            self.inputController.close()
             self.openInputWindow(transferred: input)
         }
         viewModel.selected = providerStore.providers.first { $0.id == providerID }
@@ -230,21 +239,26 @@ final class Coordinator {
             library: skills)
     }
 
-    func openInputWindow(skill: Skill? = nil, prefilledText: String? = nil, transferred: InputViewModel? = nil) {
+    func openInputWindow(skill: Skill? = nil, prefilledText: String? = nil, transferred: InputViewModel? = nil,
+                         returning: Bool = false) {
         guard let modelContainer else { return }
+        if !returning { beginTask() }
+        if transferred != nil { inputController.close() }
         let vm = transferred ?? inputController.viewModel ?? makeInput()
         if let skill { vm.session.skill = skill }
         if let text = prefilledText { vm.inputText += (vm.inputText.isEmpty ? "" : "\n") + text }
         vm.onCaptions = { [weak self] in self?.openCaptionBar() }
         vm.caption = { [weak self] in self?.captionController.viewModel }
         vm.previousTask =
-            previous.isEmpty
+            previous == nil
             ? nil
             : { [weak self] in
-                guard let self, let prior = self.previous.popLast() else { return }
+                guard let self, let prior = self.previous else { return }
+                self.previous = nil
+                self.presentation = UUID()
                 self.inputController.close()
                 self.inputController = prior
-                self.openInputWindow()
+                self.openInputWindow(returning: true)
             }
         inputController.show(
             viewModel: vm, modelContainer: modelContainer,
@@ -271,10 +285,17 @@ final class Coordinator {
         HistoryWindowController.shared.show(coordinator: self, modelContainer: modelContainer)
     }
 
+    func resume(_ entry: HistoryEntry) throws {
+        let turns = try entry.conversation()
+        HistoryWindowController.shared.hide()
+        openInputWindow()
+        guard let vm = inputController.viewModel else { return }
+        vm.session.restore(entry, turns: turns, vm: vm)
+    }
+
     func rerun(entry: HistoryEntry) {
         switch entry.kind {
         case .agent:
-            preserveDraft()
             openInputWindow(
                 skill: skills.list.first { $0.id == entry.modeOrTargetLang } ?? .free, prefilledText: entry.originalText
             )

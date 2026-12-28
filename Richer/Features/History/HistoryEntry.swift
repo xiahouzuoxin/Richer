@@ -22,6 +22,18 @@ final class HistoryEntry {
     var modelID: String
     var refineOptionsData: Data?
     var replyContext: String?
+    // Optional columns allow lightweight migration of existing one-turn entries.
+    var transcript: Data?
+    var destinationID: Data?
+    var turnCount: Int?
+
+    func conversation() throws -> [ChatSession.Turn] {
+        if let transcript { return try JSONDecoder().decode([ChatSession.Turn].self, from: transcript) }
+        let skillID = kind == .agent ? modeOrTargetLang : kind.rawValue
+        return [.init(id: id, question: originalText, attachments: [], skill: skillID == "free" ? "Ask Richer" : skillID,
+                      skillID: skillID, model: modelID, target: modeOrTargetLang,
+                      notes: replyContext ?? "", answer: resultText)]
+    }
 
     var refineOptions: RefineOptions {
         if let data = refineOptionsData,

@@ -3,7 +3,15 @@ import Foundation
 /// One in-memory transcript per input window. In-flight text is never replayed
 /// as a completed answer. File contents are supplied by Materials once per request.
 struct ChatSession {
-    struct Turn: Identifiable {
+    let id: UUID
+
+    init(id: UUID = UUID(), turns: [Turn] = [], provider: ProviderConfig? = nil) {
+        self.id = id
+        self.turns = turns
+        self.provider = provider
+    }
+
+    struct Turn: Identifiable, Codable {
         let id: UUID
         let question: String
         let attachments: [String]

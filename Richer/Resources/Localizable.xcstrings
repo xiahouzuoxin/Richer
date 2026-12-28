@@ -1,6 +1,18 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Source": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "原文"}}}},
+    "Render Markdown": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "渲染 Markdown"}}}},
+    "Show source": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "显示原文"}}}},
+    "Sessions older than the selected period will be deleted permanently. The period starts after the last answer.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "保留时间从最后一次回答开始计算，超期会话将永久删除。"}}}},
+    "Apply and delete": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "应用并删除"}}}},
+    "Delete expired sessions?": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "删除已过期的会话？"}}}},
+    "Continue session": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "继续会话"}}}},
+    "%lld turns": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 轮"}}}},
+    "%lld days": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 天"}}}},
+    "1 day": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "1 天"}}}},
+    "Forever": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "永久"}}}},
+    "Keep history": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "历史保留"}}}},
     "Jump to latest" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "回到最新消息"}}}},
     "Sign in through your browser. Save to use the new login without opening the old Keychain entry." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在浏览器中重新登录，保存后启用新凭据，无需读取旧钥匙串条目。"}}}},
     "Reconnect ChatGPT…" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "重新连接 ChatGPT…"}}}},

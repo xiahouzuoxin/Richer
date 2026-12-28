@@ -13,6 +13,7 @@ struct InputView: View {
     var onPinChanged: (Bool) -> Void
     var onOpenHistory: () -> Void
 
+    @AppStorage("richer.markdown") private var markdown = true
     @State private var initialSkill: Skill?
     @State private var showSkills = false
     @State private var dropping = false
@@ -89,7 +90,7 @@ struct InputView: View {
         }
         .padding(.horizontal, 21).padding(.vertical, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(.background.opacity(0.38)).background(.regularMaterial)
+        .background(PanelMaterial().allowsHitTesting(false))
         .ignoresSafeArea(.container, edges: .top)
         .overlay {
             if dropping {
@@ -168,7 +169,9 @@ struct InputView: View {
             session.error = nil
             viewModel.resetAllResults()
         }
-        .onChange(of: session.materials.removal) { _, _ in session.invalidate() }
+        .onChange(of: session.materials.removal) { _, _ in
+            if !session.sourceIDs.isEmpty { session.invalidate() }
+        }
         .onChange(of: viewModel.library.list) { _, items in
             if let updated = items.first(where: { $0.id == session.skill.id && $0.enabled }) {
                 session.skill = updated
@@ -199,6 +202,7 @@ struct InputView: View {
     }
 
     private func receive(_ providers: [NSItemProvider]) {
+        let destination = session.chat.id
         pendingDrops += 1
         Task { @MainActor in
             defer { pendingDrops -= 1 }
@@ -210,6 +214,7 @@ struct InputView: View {
                         continuation.resume(returning: data)
                     }
                 }
+                guard destination == session.chat.id else { return }
                 if let data, file, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL {
                     session.materials.add(Material.files([url]))
                 } else if let data, !file {
@@ -337,6 +342,13 @@ struct InputView: View {
             Spacer()
             if hasResult && !session.running {
                 Button("Save as skill…", action: saveSkill).buttonStyle(.link)
+                if !session.chat.turns.isEmpty {
+                    Button { markdown.toggle() } label: {
+                        Label(markdown ? "Source" : "Markdown", systemImage: markdown ? "chevron.left.forwardslash.chevron.right" : "textformat")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(markdown ? "Show source" : "Render Markdown")
+                }
             }
             if session.skill.writing {
                 iconButton(systemName: "slider.horizontal.3", help: "Writing options") { writingOptions = true }
@@ -550,7 +562,7 @@ struct InputView: View {
                             Text(viewModel.isRecording ? "Finish" : "Run")
                             Image(systemName: "return")
                         }.font(.body.weight(.medium)).padding(.horizontal, 14).frame(height: 31)
-                            .foregroundStyle(.white).background(Color.accentColor, in: .rect(cornerRadius: 8))
+                            .foregroundStyle(.white).background(Color.accentColor, in: Capsule())
                     }.buttonStyle(.plain).disabled(pendingDrops > 0)
                 }
             }
@@ -560,7 +572,7 @@ struct InputView: View {
     private var attachButton: some View {
         iconButton(systemName: "plus", help: "Attach files") { importFiles = true }
             .frame(width: 30, height: 30)
-            .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 8))
+            .background(Color.primary.opacity(0.065), in: Circle())
     }
 
     // MARK: - Language row
@@ -729,4 +741,21 @@ enum LanguageOptions {
     static let codes: [String] = [
         "en", "zh", "ja", "ko", "es", "fr", "de", "pt", "ru", "it",
     ]
+}
+
+// One system backdrop for the entire panel. AppKit adapts the material to
+// appearance and accessibility settings without any per-frame drawing.
+private struct PanelMaterial: NSViewRepresentable {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let effect = NSVisualEffectView()
+        effect.material = .popover
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        return effect
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = reduceTransparency ? .windowBackground : .popover
+    }
 }

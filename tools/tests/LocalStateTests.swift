@@ -49,7 +49,17 @@ import SwiftData
             try context.save()
             let entries = try context.fetch(FetchDescriptor<HistoryEntry>())
             precondition(entries.count == 5)
-            for entry in entries { context.delete(entry) }
+            let now = Date()
+            entries[0].timestamp = now.addingTimeInterval(-8 * 86400)
+            try context.save()
+            try HistoryWriter.prune(context, days: 0, now: now)
+            let forever = try context.fetchCount(FetchDescriptor<HistoryEntry>())
+            precondition(forever == 5)
+            try HistoryWriter.prune(context, days: 7, now: now)
+            let remaining = try context.fetch(FetchDescriptor<HistoryEntry>())
+            precondition(remaining.count == 4)
+            print("PASS: forever preserves all history, seven days removes only expired sessions")
+            for entry in remaining { context.delete(entry) }
             try context.save()
             let count = try context.fetchCount(FetchDescriptor<HistoryEntry>())
             precondition(count == 0)

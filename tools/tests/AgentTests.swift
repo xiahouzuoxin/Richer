@@ -372,6 +372,22 @@ import SwiftUI
                 precondition(dialog.output == "Part " + String(index + 1))
             }
             precondition(dialog.chat.messages.map(\.content) == ["Start", "Part 1", "Continue", "Part 2", "Shorten it", "Part 3"])
+            let reopened = ModelContext(container)
+            let rows = try reopened.fetch(FetchDescriptor<HistoryEntry>())
+            guard let row = rows.first, rows.count == 1, row.turnCount == 3, row.id == dialog.chat.id else {
+                fatalError("Expected a single session for all three requests")
+            }
+            let restored = TaskSession { _, _ in EchoFixture() }
+            restored.restore(row, turns: try row.conversation(), vm: vm)
+            precondition(restored.chat.messages.map(\.content) == dialog.chat.messages.map(\.content))
+            vm.inputText = "One more"
+            let next = try restored.makePlan(vm)
+            precondition(!restored.requiresReview(next) && next.requests[0].messages.count == 8)
+            restored.prepare(vm, context: reopened)
+            for _ in 0..<100 where restored.running { try await Task.sleep(for: .milliseconds(5)) }
+            let continued = try reopened.fetch(FetchDescriptor<HistoryEntry>())
+            precondition(continued.count == 1 && continued.first?.turnCount == 4)
+            print("PASS: three turns in one stored session, resume in fresh context and append fourth turn")
             dialog.invalidate()
             precondition(dialog.chat.turns.isEmpty && dialog.chat.pending == nil && dialog.output.isEmpty)
             print("PASS: three real loopback turns, retained transcript, no transport tags, clean reset")
@@ -463,6 +479,39 @@ import SwiftUI
             }
             chatVM.inputText = ""
             try await snapshot("chat", InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
+            let record = try container.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first { $0.id == chatVM.session.chat.id }!
+            coordinator.modelContainer = container
+            try coordinator.resume(record)
+            try await Task.sleep(for: .milliseconds(180))
+            guard let warm = coordinator.inputController.viewModel else { fatalError("No panel") }
+            precondition(warm.session.chat.turns.count == 2 && warm.inputText.isEmpty && !warm.session.running)
+            precondition(warm.session.chat.provider == nil)
+            warm.hide()
+            coordinator.openInputWindow()
+            precondition(coordinator.inputController.viewModel === warm && warm.session.chat.turns.isEmpty)
+            precondition(warm.inputText.isEmpty && warm.session.output.isEmpty && warm.session.skill.id == "free")
+            coordinator.openInputWindow(prefilledText: "draft")
+            coordinator.openInputWindow(prefilledText: "fresh")
+            precondition(coordinator.inputController.viewModel?.inputText == "fresh")
+            coordinator.inputController.viewModel?.previousTask?()
+            precondition(coordinator.inputController.viewModel?.inputText == "draft")
+            coordinator.stop()
+            print("PASS: resume without sending, fresh default on reopen, no stale messages, separate draft")
+            let markdown = "## 项目进度\n\n- **完成** 窗口设计\n- 支持 `Markdown` 切换\n\n> 保留原文，方便复制。"
+            guard let result = await MarkdownAnswer.render(markdown) else { fatalError("Missing Markdown") }
+            let plain = String(result.characters)
+            precondition(!plain.contains("**") && !plain.contains("##") && plain.contains("•") && plain.contains("完成"))
+            let example = HistoryEntry(kind: .agent, originalText: "整理成一份简短的进度说明", resultText: markdown,
+                                       modeOrTargetLang: "free", providerLabel: preview.label, modelID: preview.defaultModel)
+            chatVM.resetForFreshInput()
+            chatVM.session.restore(example, turns: try example.conversation(), vm: chatVM)
+            try await snapshot("markdown", InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
+            let uiDefaults = UserDefaults(suiteName: suite + ".ui")!
+            uiDefaults.set(false, forKey: "richer.markdown")
+            try await snapshot("source", InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {})
+                .defaultAppStorage(uiDefaults), 660, 520)
+            precondition(chatVM.session.output == markdown)
+            print("PASS: native Markdown heading, list, emphasis, legacy restore and lossless source")
             chatVM.resetForFreshInput()
             precondition(chatVM.session.chat.turns.isEmpty)
             try await snapshot("preview", MaterialPreview(item: files.items[1], materials: files), 520, 430)

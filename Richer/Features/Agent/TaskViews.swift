@@ -118,7 +118,7 @@ private struct ChatTranscript: View {
                             ChatExchange(turn: turn, answer: turn.answer)
                         }
                         if let pending = session.chat.pending {
-                            ChatExchange(turn: pending, answer: session.output)
+                            ChatExchange(turn: pending, answer: session.output, streaming: true)
                         } else if session.chat.turns.isEmpty {
                             Text(verbatim: session.output).font(.system(size: 16)).lineSpacing(4)
                                 .textSelection(.enabled)
@@ -167,6 +167,8 @@ private struct TranscriptBottom: PreferenceKey {
 private struct ChatExchange: View {
     let turn: ChatSession.Turn
     let answer: String
+    var streaming = false
+    @AppStorage("richer.markdown") private var markdown = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -199,7 +201,10 @@ private struct ChatExchange: View {
                 }
             }.buttonStyle(.borderless).font(.callout).foregroundStyle(.secondary)
             if !answer.isEmpty {
-                Text(verbatim: answer).font(.system(size: 16)).lineSpacing(4).textSelection(.enabled)
+                Group {
+                    if markdown && !streaming { MarkdownAnswer(source: answer) }
+                    else { Text(verbatim: answer) }
+                }.font(.system(size: 16)).lineSpacing(4).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }

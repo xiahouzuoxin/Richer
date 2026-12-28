@@ -5,7 +5,7 @@ struct SettingsScene: View {
     @State private var pane: Pane? = .general
 
     private enum Pane: String, CaseIterable, Identifiable {
-        case general, skills, providers, cards, writing, hotkeys, history
+        case general, skills, providers, cards, writing, hotkeys, privacy, history
         var id: Self { self }
         var title: LocalizedStringKey {
             switch self {
@@ -15,6 +15,7 @@ struct SettingsScene: View {
             case .cards: "Cards"
             case .writing: "Writing"
             case .hotkeys: "Hotkeys"
+            case .privacy: "Privacy"
             case .history: "History"
             }
         }
@@ -26,6 +27,7 @@ struct SettingsScene: View {
             case .cards: "rectangle.stack"
             case .writing: "text.bubble"
             case .hotkeys: "keyboard"
+            case .privacy: "hand.raised"
             case .history: "clock.arrow.circlepath"
             }
         }
@@ -34,9 +36,9 @@ struct SettingsScene: View {
     var body: some View {
         NavigationSplitView {
             List(Pane.allCases, selection: $pane) { item in
-                Label(item.title, systemImage: item.symbol).tag(item)
+                Label(item.title, systemImage: item.symbol).padding(.vertical, 4).tag(item)
             }
-            .navigationSplitViewColumnWidth(min: 140, ideal: 155, max: 210)
+            .navigationSplitViewColumnWidth(min: 148, ideal: 173, max: 210)
         } detail: {
             Group {
                 switch pane ?? .general {
@@ -46,9 +48,10 @@ struct SettingsScene: View {
                 case .cards: CardsSettingsView()
                 case .writing: WritingSettingsView()
                 case .hotkeys: HotkeysSettingsView()
+                case .privacy: PrivacySettingsView()
                 case .history: HistoryView()
                 }
-            }.navigationTitle((pane ?? .general).title).padding(10)
-        }.frame(minWidth: 830, idealWidth: 920, minHeight: 545, idealHeight: 610)
+            }.navigationTitle((pane ?? .general).title).padding(.horizontal, 6).padding(.bottom, 8)
+        }.frame(minWidth: 830, idealWidth: 960, minHeight: 570, idealHeight: 660)
     }
 }

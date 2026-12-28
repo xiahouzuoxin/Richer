@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fatalError("Could not create ModelContainer: \(error)")
         }
     }()
+    private var privacyWindow: NSWindow?
     private var statusItem: StatusItemController?
     private let servicesHandler = ServicesHandler()
 
@@ -42,6 +43,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.modelContainer = modelContainer
         coordinator.start()
         statusItem = StatusItemController(coordinator: coordinator, container: modelContainer)
+        if CommandLine.arguments.contains("--review-permissions") {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: PrivacySettingsView()))
+            window.title = "Richer · " + String(localized: "Privacy")
+            window.setContentSize(NSSize(width: 650, height: 650))
+            window.isReleasedWhenClosed = false
+            window.center()
+            privacyWindow = window
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

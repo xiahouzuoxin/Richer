@@ -21,12 +21,12 @@ struct ActionBarView: View {
                 actionButton(.copy, label: "Copy", systemImage: "doc.on.doc")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .background(.regularMaterial)
-        .clipShape(.rect(cornerRadius: 10))
+        .clipShape(.rect(cornerRadius: 15))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 15)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
         .shadow(radius: 6, y: 2)
@@ -38,8 +38,8 @@ struct ActionBarView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.tint)
             Text(recognizedText)
-                .font(.system(size: 12))
-                .lineLimit(1)
+                .font(.system(size: 15))
+                .lineLimit(2)
                 .truncationMode(.tail)
                 .textSelection(.enabled)
                 .foregroundStyle(.primary)
@@ -55,7 +55,7 @@ struct ActionBarView: View {
                 .font(.system(size: 12, weight: .medium))
                 .frame(minWidth: 60)
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(.borderless)
+        .controlSize(.regular).padding(.vertical, 4)
     }
 }

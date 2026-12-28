@@ -60,7 +60,8 @@ struct MaterialPreview: View {
     @State private var end = 1
     var body: some View {
         VStack(alignment: .leading) {
-            Text(item.name).font(.headline)
+            Label(item.name, systemImage: item.type == "PDF" ? "doc.richtext" : "doc.text").font(
+                .title3.weight(.semibold))
             if let error = item.error { Text(error).foregroundStyle(.orange) }
             if let jpeg = item.jpeg, let image = NSImage(data: jpeg) {
                 Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 180)
@@ -78,13 +79,16 @@ struct MaterialPreview: View {
                         materials.load(item, range: start...end)
                         dismiss()
                     }
-                    .disabled(start < 1 || start > end || end - start >= 100)
+                    .disabled(start < 1 || start > end || end - start >= 100 || (item.pages > 0 && end > item.pages))
                 }.onAppear {
                     start = item.range?.lowerBound ?? 1
                     end = item.range?.upperBound ?? max(1, min(100, item.pages))
                 }
             }
-            ScrollView { Text(item.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+            ScrollView {
+                Text(item.text).textSelection(.enabled).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            }.background(.background, in: .rect(cornerRadius: 10))
             HStack {
                 Button("Retry") {
                     materials.load(item, range: item.range)
@@ -98,6 +102,7 @@ struct MaterialPreview: View {
 }
 
 struct TaskResultView: View {
+    @Environment(\.modelContext) private var modelContext
     @Bindable var session: TaskSession
     let store: ProviderStore
     private var wordbookHandler: (@MainActor () async throws -> Void)? {
@@ -114,7 +119,7 @@ struct TaskResultView: View {
                 Text(session.status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 if let retry = session.retry {
-                    Button("Retry step \(retry.step + 1)") { session.pending = retry }
+                    Button("Retry step \(retry.step + 1)") { session.run(retry, store: store, context: modelContext) }
                 }
                 if !session.output.isEmpty {
                     Button {
@@ -137,7 +142,7 @@ struct TaskResultView: View {
                 if let entry = session.entry {
                     DictionaryEntryView(entry: entry, onAddToWordbook: wordbookHandler)
                 } else {
-                    Text(session.output).font(.system(size: 15)).lineSpacing(3).textSelection(.enabled)
+                    Text(session.output).font(.system(size: 16)).lineSpacing(4).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -146,12 +151,16 @@ struct TaskResultView: View {
                     HStack {
                         Text("Sources").foregroundStyle(.secondary)
                         ForEach(session.materials.items.filter { session.sourceIDs.contains($0.id) }) { item in
-                            Button(item.name) { preview = item }.buttonStyle(.link)
+                            Button {
+                                preview = item
+                            } label: {
+                                Label(item.name, systemImage: "arrow.up.right")
+                            }.buttonStyle(.link)
                         }
                     }
                 }.fixedSize(horizontal: false, vertical: true)
             }
-        }.padding(12).background(.background, in: .rect(cornerRadius: 10))
+        }.padding(.top, 6).padding(.horizontal, 4).overlay(alignment: .top) { Divider() }
             .sheet(item: $preview) { MaterialPreview(item: $0, materials: session.materials) }
     }
 }
@@ -162,8 +171,13 @@ struct SendReview: View {
     var send: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Review before sending").font(.headline)
-            Text(plan.provider.destination).textSelection(.enabled)
+            Label("Request preview", systemImage: "doc.text.magnifyingglass").font(.title2.weight(.semibold))
+            if plan.batches > 0 {
+                Text("This summary needs multiple requests.")
+            } else if session.requiresReview(plan) {
+                Text("This will share earlier messages with a different connection.")
+            }
+            Text(plan.provider.destination).foregroundStyle(.secondary).textSelection(.enabled)
             Text("\(plan.requests.count - plan.step) request(s) · \(plan.requests[0].images.count) image(s)")
                 .foregroundStyle(.secondary)
             ScrollView {
@@ -185,6 +199,6 @@ struct SendReview: View {
                 Button("Cancel") { session.pending = nil }.keyboardShortcut(.cancelAction)
                 Button("Send and run", action: send).buttonStyle(.borderedProminent)
             }
-        }.padding(20).frame(width: 540, height: 430)
+        }.padding(22).frame(width: 540, height: 430)
     }
 }

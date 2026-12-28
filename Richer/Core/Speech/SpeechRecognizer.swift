@@ -1,5 +1,5 @@
-import AudioToolbox
 import AVFoundation
+import AudioToolbox
 import CoreAudio
 import Foundation
 import Observation
@@ -14,9 +14,14 @@ enum SpeechRecognitionError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .microphoneDenied:
-            String(localized: "Microphone permission denied. Enable it in System Settings → Privacy & Security → Microphone.")
+            String(
+                localized:
+                    "Microphone permission denied. Enable it in System Settings → Privacy & Security → Microphone.")
         case .speechRecognitionDenied:
-            String(localized: "Speech Recognition permission denied. Enable it in System Settings → Privacy & Security → Speech Recognition.")
+            String(
+                localized:
+                    "Speech Recognition permission denied. Enable it in System Settings → Privacy & Security → Speech Recognition."
+            )
         case .recognizerUnavailable(let locale):
             String(localized: "On-device speech recognition isn't available for \(locale). Pick a different language.")
         case .audioEngine(let msg):
@@ -51,10 +56,11 @@ final class SpeechRecognizer {
     func start(
         locale: String,
         deviceUID: String? = nil,
+        localOnly: Bool = false,
         onPartial: @escaping (String) -> Void,
         onFinal: @escaping (String) -> Void
     ) {
-        stop() // tear down any prior session
+        stop()  // tear down any prior session
         lastError = nil
         partial = ""
 
@@ -67,7 +73,10 @@ final class SpeechRecognizer {
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
-        guard recognizer.supportsOnDeviceRecognition || UserDefaults.standard.bool(forKey: "richer.allowNetworkSpeech") else {
+        guard
+            recognizer.supportsOnDeviceRecognition
+                || (!localOnly && UserDefaults.standard.bool(forKey: "richer.allowNetworkSpeech"))
+        else {
             lastError = SpeechRecognitionError.recognizerUnavailable(locale).errorDescription
             return
         }
@@ -80,7 +89,8 @@ final class SpeechRecognizer {
         // Pin the engine to a specific input device when the user picked one. Do not switch inputs without consent.
         if let deviceUID {
             guard let audioDeviceID = AudioDeviceList.audioDeviceID(for: deviceUID),
-                  let audioUnit = inputNode.audioUnit else {
+                let audioUnit = inputNode.audioUnit
+            else {
                 lastError = "Selected microphone disconnected. Choose System default."
                 return
             }
@@ -124,7 +134,7 @@ final class SpeechRecognizer {
 
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor in
-                guard let self, self.isRecording, self.request === request else { return } // ignore late callbacks after manual stop()
+                guard let self, self.isRecording, self.request === request else { return }  // ignore late callbacks after manual stop()
                 if let result {
                     let text = result.bestTranscription.formattedString
                     self.partial = text

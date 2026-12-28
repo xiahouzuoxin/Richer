@@ -62,6 +62,7 @@ final class TaskSession {
     var lastInput = ""
     var conversation: [ChatMessage] = []
     var lastProvider: ProviderConfig?
+    var lastSkill: Skill?
     var entry: DictionaryEntry?
     var review = false
     private var task: Task<Void, Never>?
@@ -93,6 +94,7 @@ final class TaskSession {
         status = ""
         lastInput = ""
         lastProvider = nil
+        lastSkill = nil
         error = nil
     }
 
@@ -103,18 +105,27 @@ final class TaskSession {
         running = false
     }
 
-    func prepare(_ vm: InputViewModel, context: ModelContext) {
+    func prepare(_ vm: InputViewModel, context: ModelContext, preview: Bool = false) {
         error = nil
         guard !running else { return }
         do {
             let plan = try makePlan(vm)
-            let changingProvider = lastProvider.map { $0 != plan.provider } == true && !conversation.isEmpty
-            if plan.batches > 0 || (plan.privateSession && !plan.provider.isLocal) || changingProvider {
+            if preview || requiresReview(plan) {
                 pending = plan
             } else {
                 run(plan, store: vm.providerStore, context: context)
             }
         } catch { self.error = error.localizedDescription }
+    }
+
+    // History privacy and sending are independent. Run is explicit consent to send the
+    // current inputs. Only forwarding prior turns to another endpoint or batching
+    // multiple requests needs an additional decision.
+    func requiresReview(_ plan: TaskPlan) -> Bool {
+        if plan.batches > 0 { return true }
+        guard plan.skill.id == "free", !conversation.isEmpty, let lastProvider else { return false }
+        return lastProvider.id != plan.provider.id || lastProvider.kind != plan.provider.kind
+            || lastProvider.baseURL != plan.provider.baseURL || lastProvider.keychainKeyId != plan.provider.keychainKeyId
     }
 
     func makePlan(_ vm: InputViewModel) throws -> TaskPlan {
@@ -277,6 +288,7 @@ final class TaskSession {
         output = ""
         sourceIDs = Set(materials.items.map(\.id))
         lastInput = plan.input
+        lastSkill = plan.skill
         lastProvider = plan.provider
         status = plan.provider.destination
         task = Task { [weak self] in

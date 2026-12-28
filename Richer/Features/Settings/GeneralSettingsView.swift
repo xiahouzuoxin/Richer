@@ -1,5 +1,5 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 
 struct GeneralSettingsView: View {
     @AppStorage("richer.showDockIcon") private var showDockIcon: Bool = false
@@ -21,18 +21,13 @@ struct GeneralSettingsView: View {
                 LanguageSection()
             }
 
-            Section("Permissions") {
-                AccessibilitySection()
-                Divider().opacity(0.4)
-                ScreenCaptureSection()
-                Divider().opacity(0.4)
-                MicrophoneSection()
-                Divider().opacity(0.4)
-                SpeechRecognitionSection()
-                Toggle("Allow Apple to process audio online when on-device recognition is unavailable", isOn: $networkSpeech)
+            Section("Speech Recognition") {
+                Toggle(
+                    "Allow Apple to process audio online when on-device recognition is unavailable",
+                    isOn: $networkSpeech)
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.grouped).toggleStyle(.switch)
     }
 }
 
@@ -41,7 +36,8 @@ private struct LanguageSection: View {
 
     static func currentSelection() -> String {
         guard let langs = UserDefaults.standard.array(forKey: "AppleLanguages") as? [String],
-              let first = langs.first else {
+            let first = langs.first
+        else {
             return "system"
         }
         if first.hasPrefix("zh") { return "zh-Hans" }
@@ -79,171 +75,16 @@ private struct LanguageSection: View {
     }
 
     private func relaunch() {
-        let url = Bundle.main.bundleURL
-        let config = NSWorkspace.OpenConfiguration()
-        config.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: url, configuration: config) { _, _ in
-            DispatchQueue.main.async {
-                NSApp.terminate(nil)
-            }
-        }
-    }
-}
-
-private struct AccessibilitySection: View {
-    @State private var isTrusted: Bool = AccessibilityGuard.isTrusted
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Image(systemName: isTrusted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(isTrusted ? .green : .orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Accessibility")
-                        .font(.body.weight(.medium))
-                    Text(isTrusted ? "Granted — selection-hotkey workflow enabled."
-                                   : "Required for the selection-hotkey workflow.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Re-check") {
-                    isTrusted = AccessibilityGuard.isTrusted
-                }
-            }
-            HStack {
-                Button("Open Privacy Settings") {
-                    AccessibilityGuard.openSystemPrivacySettings()
-                }
-                .buttonStyle(.borderedProminent)
-                Button("Request Prompt") {
-                    AccessibilityGuard.requestTrust()
-                    isTrusted = AccessibilityGuard.isTrusted
-                }
-            }
-            Text("Note: each Xcode rebuild changes the app's signature and invalidates the previous grant. If Richer keeps asking for permission, remove the existing 'Richer' entry from the Accessibility list and add this build's `Richer.app` again.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .onAppear { isTrusted = AccessibilityGuard.isTrusted }
-    }
-}
-
-private struct ScreenCaptureSection: View {
-    @State private var isTrusted: Bool = ScreenCaptureGuard.isTrusted
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Image(systemName: isTrusted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(isTrusted ? .green : .orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Screen Recording")
-                        .font(.body.weight(.medium))
-                    Text(isTrusted ? "Granted — capture & lookup region enabled."
-                                   : "Required for capture & lookup region (⌥⇧S).")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Re-check") {
-                    isTrusted = ScreenCaptureGuard.isTrusted
-                }
-            }
-            HStack {
-                Button("Open Privacy Settings") {
-                    ScreenCaptureGuard.openSystemPrivacySettings()
-                }
-                .buttonStyle(.borderedProminent)
-                Button("Request Prompt") {
-                    ScreenCaptureGuard.requestTrust()
-                    isTrusted = ScreenCaptureGuard.isTrusted
-                }
-            }
-            Text("Note: like Accessibility, Screen Recording permission is bound to the app's signing identity. After replacing Richer.app you may need to remove the old entry and re-add the new build in System Settings.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .onAppear { isTrusted = ScreenCaptureGuard.isTrusted }
-    }
-}
-
-private struct MicrophoneSection: View {
-    @State private var isTrusted: Bool = MicrophoneGuard.isTrusted
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Image(systemName: isTrusted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(isTrusted ? .green : .orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Microphone")
-                        .font(.body.weight(.medium))
-                    Text(isTrusted ? "Granted — dictation can capture audio."
-                                   : "Required for dictation (input-window mic button).")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Re-check") {
-                    isTrusted = MicrophoneGuard.isTrusted
-                }
-            }
-            HStack {
-                Button("Open Privacy Settings") {
-                    MicrophoneGuard.openSystemPrivacySettings()
-                }
-                .buttonStyle(.borderedProminent)
-                Button("Request Prompt") {
-                    MicrophoneGuard.requestTrust { granted in
-                        DispatchQueue.main.async { isTrusted = granted }
-                    }
-                }
-            }
-        }
-        .onAppear { isTrusted = MicrophoneGuard.isTrusted }
-    }
-}
-
-private struct SpeechRecognitionSection: View {
-    @State private var isTrusted: Bool = SpeechRecognitionGuard.isTrusted
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Image(systemName: isTrusted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(isTrusted ? .green : .orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Speech Recognition")
-                        .font(.body.weight(.medium))
-                    Text(isTrusted ? "Granted — on-device transcription enabled."
-                                   : "Required for dictation. On-device only — no audio leaves your Mac.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Re-check") {
-                    isTrusted = SpeechRecognitionGuard.isTrusted
-                }
-            }
-            HStack {
-                Button("Open Privacy Settings") {
-                    SpeechRecognitionGuard.openSystemPrivacySettings()
-                }
-                .buttonStyle(.borderedProminent)
-                Button("Request Prompt") {
-                    SpeechRecognitionGuard.requestTrust { granted in
-                        isTrusted = granted
-                    }
-                }
-            }
-        }
-        .onAppear { isTrusted = SpeechRecognitionGuard.isTrusted }
+        // LaunchServices waits for this instance to release its lock before reopening.
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        helper.arguments = [
+            "-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open \"$2\"", "richer",
+            String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath,
+        ]
+        do {
+            try helper.run()
+            NSApp.terminate(nil)
+        } catch { NSApp.presentError(error) }
     }
 }

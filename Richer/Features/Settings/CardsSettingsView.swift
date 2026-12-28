@@ -8,7 +8,7 @@ struct CardsSettingsView: View {
         @Bindable var cardStore = coordinator.actionCardStore
         @Bindable var providerStore = coordinator.providerStore
 
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 0) {
             VStack(spacing: 0) {
                 List(selection: $selectedID) {
                     ForEach(cardStore.cards) { card in
@@ -27,18 +27,24 @@ struct CardsSettingsView: View {
                         cardStore.move(fromOffsets: from, toOffset: to)
                     }
                 }
-                .frame(width: 280)
+                .listStyle(.sidebar).frame(width: 230)
 
                 HStack(spacing: 8) {
-                    Button { addCard() } label: { Image(systemName: "plus") }
-                        .disabled(providerStore.providers.isEmpty)
+                    Button {
+                        addCard()
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .disabled(providerStore.providers.isEmpty)
                     Button {
                         if let id = selectedID {
                             cardStore.remove(id)
                             selectedID = nil
                         }
-                    } label: { Image(systemName: "minus") }
-                        .disabled(selectedID == nil)
+                    } label: {
+                        Image(systemName: "minus")
+                    }
+                    .disabled(selectedID == nil)
                     Spacer()
                     Button("Suggested") {
                         cardStore.addSuggestedDefaults(from: providerStore.providers)
@@ -58,8 +64,9 @@ struct CardsSettingsView: View {
                 .frame(maxWidth: .infinity)
                 .id(card.id)
             } else {
-                VStack {
+                VStack(spacing: 12) {
                     Spacer()
+                    Image(systemName: "rectangle.stack").font(.system(size: 36)).foregroundStyle(.tertiary)
                     if providerStore.providers.isEmpty {
                         Text("Add a provider in the Providers tab first.")
                             .foregroundStyle(.secondary)
@@ -107,10 +114,13 @@ private struct CardListRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Toggle("", isOn: Binding(
-                get: { card.enabled },
-                set: { onToggleEnabled($0) }
-            ))
+            Toggle(
+                "",
+                isOn: Binding(
+                    get: { card.enabled },
+                    set: { onToggleEnabled($0) }
+                )
+            )
             .labelsHidden()
             .controlSize(.mini)
             .toggleStyle(.switch)
@@ -134,8 +144,11 @@ private struct CardEditor: View {
         self.onSave = onSave
         _providerID = State(initialValue: card.providerID)
         _skillID = State(initialValue: card.action.skillID)
-        if case .refine(let options) = card.action { _refineOptions = State(initialValue: options) }
-        else { _refineOptions = State(initialValue: .polish) }
+        if case .refine(let options) = card.action {
+            _refineOptions = State(initialValue: options)
+        } else {
+            _refineOptions = State(initialValue: .polish)
+        }
     }
 
     private var action: ActionKind {
@@ -159,7 +172,8 @@ private struct CardEditor: View {
                     ForEach(coordinator.skills.list.filter { $0.enabled }) { Text($0.displayName).tag($0.id) }
                 }
                 .onChange(of: skillID) { _, _ in
-                    if !filteredProviders.contains(where: { $0.id == providerID }), let first = filteredProviders.first {
+                    if !filteredProviders.contains(where: { $0.id == providerID }), let first = filteredProviders.first
+                    {
                         providerID = first.id
                     }
                 }

@@ -1,6 +1,6 @@
-import SwiftUI
-import SwiftData
 import AppKit
+import SwiftData
+import SwiftUI
 
 struct PopupView: View {
     @Bindable var viewModel: PopupViewModel
@@ -10,13 +10,14 @@ struct PopupView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
             actionBar
             if viewModel.intent == .refine {
-                RefineOptionsView(options: Binding(
-                    get: { viewModel.refineOptions },
-                    set: { viewModel.selectOptions($0, modelContext: modelContext) }
-                ), compact: true)
+                RefineOptionsView(
+                    options: Binding(
+                        get: { viewModel.refineOptions },
+                        set: { viewModel.selectOptions($0, modelContext: modelContext) }
+                    ), compact: true
+                )
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
             }
@@ -30,9 +31,10 @@ struct PopupView: View {
             Divider()
             content
         }
+        .ignoresSafeArea(.container, edges: .top)
         .background(.regularMaterial)
-        .clipShape(.rect(cornerRadius: 12))
-        .frame(minWidth: 620, maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(.rect(cornerRadius: 17))
+        .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             viewModel.runIfNeeded(modelContext: modelContext)
         }
@@ -42,42 +44,40 @@ struct PopupView: View {
     }
 
     private var header: some View {
-        HStack {
-            Image(systemName: headerSymbol)
-                .foregroundStyle(.tint)
-            Text(headerTitle)
-                .font(.subheadline.weight(.medium))
-            if !viewModel.providerLabelInUse.isEmpty {
-                Text("• \(viewModel.providerLabelInUse)")
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button { viewModel.expand() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                .help("Expand task")
-            if viewModel.intent != .dictionary {
-                ConnectionMenu(store: viewModel.providerStore, selected: viewModel.selected ?? viewModel.providerStore.activeProvider) {
-                    viewModel.selected = $0
+        HStack(spacing: 12) {
+            Menu {
+                ForEach([WriteIntent.translate, .refine, .reply, .dictionary], id: \.self) { intent in
+                    Button {
+                        viewModel.switchTo(intent, modelContext: modelContext)
+                    } label: {
+                        Label(title(intent), systemImage: symbol(intent))
+                    }
                 }
-                Button { viewModel.run(modelContext: modelContext) } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Run with selected model")
-            }
-            Button {
-                onClose()
             } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.secondary)
+                Label(title(viewModel.intent), systemImage: symbol(viewModel.intent)).font(.headline)
+            }.menuStyle(.borderlessButton).fixedSize()
+            if viewModel.isStreaming { ProgressView().controlSize(.small) }
+            Spacer()
+            Button {
+                viewModel.expand()
+            } label: {
+                Label("Expand task", systemImage: "arrow.up.right")
             }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+            Button(action: onClose) { Image(systemName: "xmark") }.help("Close")
+        }.buttonStyle(.plain).padding(.horizontal, 17).padding(.vertical, 13)
     }
 
-    private var headerSymbol: String {
-        switch viewModel.intent {
+    private func title(_ intent: WriteIntent) -> LocalizedStringKey {
+        switch intent {
+        case .refine: "Refine"
+        case .translate: "Translate"
+        case .reply: "Reply"
+        case .dictionary: "Dictionary"
+        }
+    }
+
+    private func symbol(_ intent: WriteIntent) -> String {
+        switch intent {
         case .refine: "wand.and.stars"
         case .translate: "globe"
         case .reply: "arrowshape.turn.up.left"
@@ -85,50 +85,39 @@ struct PopupView: View {
         }
     }
 
-    private var headerTitle: LocalizedStringKey {
-        switch viewModel.intent {
-        case .refine: "Richer • Refine"
-        case .translate: "Richer • Translate"
-        case .reply: "Richer • Reply"
-        case .dictionary: "Richer • Dictionary"
-        }
-    }
-
     private var actionBar: some View {
-        HStack(spacing: 6) {
-            Picker("", selection: Binding(
-                get: { viewModel.intent },
-                set: { newValue in viewModel.switchTo(newValue, modelContext: modelContext) }
-            )) {
-                Text("Translate").tag(WriteIntent.translate)
-                Text("Refine").tag(WriteIntent.refine)
-                Text("Reply").tag(WriteIntent.reply)
-                Text("Dictionary").tag(WriteIntent.dictionary)
+        HStack(spacing: 8) {
+            if viewModel.intent == .translate { translateLanguagePickers }
+            Spacer(minLength: 0)
+            if viewModel.intent != .dictionary {
+                ConnectionMenu(
+                    store: viewModel.providerStore,
+                    selected: viewModel.selected ?? viewModel.providerStore.activeProvider
+                ) {
+                    viewModel.selected = $0
+                }.disabled(viewModel.isStreaming)
+                Button {
+                    if viewModel.isStreaming {
+                        viewModel.session.stop()
+                    } else {
+                        viewModel.run(modelContext: modelContext)
+                    }
+                } label: {
+                    Image(systemName: viewModel.isStreaming ? "stop.circle" : "arrow.clockwise")
+                }.buttonStyle(.plain).help(viewModel.isStreaming ? "Stop" : "Run with selected model")
             }
-            .pickerStyle(.segmented)
-            .frame(width: 300)
-            .layoutPriority(1)
-
-            if viewModel.intent == .translate {
-                translateLanguagePickers
-            }
-
-            Spacer()
-
-            if viewModel.isStreaming {
-                ProgressView().controlSize(.small)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        }.padding(.horizontal, 16).padding(.bottom, 6)
     }
 
     private var translateLanguagePickers: some View {
         HStack(spacing: 6) {
-            Picker("", selection: Binding(
-                get: { viewModel.sourceOverride ?? "auto" },
-                set: { viewModel.selectSource($0 == "auto" ? nil : $0, modelContext: modelContext) }
-            )) {
+            Picker(
+                "",
+                selection: Binding(
+                    get: { viewModel.sourceOverride ?? "auto" },
+                    set: { viewModel.selectSource($0 == "auto" ? nil : $0, modelContext: modelContext) }
+                )
+            ) {
                 Text("Auto-detect").tag("auto")
                 ForEach(LanguageOptions.codes, id: \.self) { code in
                     Text(LanguageDetector.displayName(for: code)).tag(code)
@@ -136,16 +125,19 @@ struct PopupView: View {
             }
             .pickerStyle(.menu)
             .labelsHidden()
-            .frame(minWidth: 90, maxWidth: .infinity)
+            .frame(minWidth: 74, maxWidth: .infinity)
 
             Image(systemName: "arrow.right")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
 
-            Picker("", selection: Binding(
-                get: { viewModel.targetOverride ?? "auto" },
-                set: { viewModel.selectTarget($0 == "auto" ? nil : $0, modelContext: modelContext) }
-            )) {
+            Picker(
+                "",
+                selection: Binding(
+                    get: { viewModel.targetOverride ?? "auto" },
+                    set: { viewModel.selectTarget($0 == "auto" ? nil : $0, modelContext: modelContext) }
+                )
+            ) {
                 Text("Auto").tag("auto")
                 ForEach(LanguageOptions.codes, id: \.self) { code in
                     Text(LanguageDetector.displayName(for: code)).tag(code)
@@ -153,7 +145,7 @@ struct PopupView: View {
             }
             .pickerStyle(.menu)
             .labelsHidden()
-            .frame(minWidth: 90, maxWidth: .infinity)
+            .frame(minWidth: 74, maxWidth: .infinity)
         }
     }
 
@@ -162,21 +154,19 @@ struct PopupView: View {
             originalSection
             resultSection
         }
-        .padding(12)
+        .padding(16)
     }
 
     @ViewBuilder
     private var originalSection: some View {
         if !viewModel.originalText.isEmpty, viewModel.intent != .dictionary {
-            Text(viewModel.intent == .reply ? LocalizedStringKey("Incoming message") : LocalizedStringKey("Original"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            ScrollView {
-                Text(viewModel.originalText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-            }
-            .frame(maxHeight: 80)
+            DisclosureGroup(
+                viewModel.intent == .reply ? LocalizedStringKey("Incoming message") : LocalizedStringKey("Original")
+            ) {
+                ScrollView {
+                    Text(viewModel.originalText).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(maxHeight: 60)
+            }.foregroundStyle(.secondary)
         }
     }
 
@@ -206,7 +196,14 @@ struct PopupView: View {
             Label(error, systemImage: "exclamationmark.triangle.fill")
                 .font(.caption)
                 .foregroundStyle(.orange)
-            if error.localizedCaseInsensitiveContains("accessibility") {
+            if error
+                == String(
+                    localized:
+                        "Screen Recording permission required. Open System Settings → Privacy & Security → Screen Recording to enable Richer."
+                )
+            {
+                PermissionButton(kind: .screen)
+            } else if error.localizedCaseInsensitiveContains("accessibility") {
                 Button("Open Privacy Settings") {
                     AccessibilityGuard.openSystemPrivacySettings()
                 }
@@ -222,6 +219,7 @@ struct PopupView: View {
             .foregroundStyle(.secondary)
         ScrollView {
             Text(viewModel.result.streamingText.isEmpty ? "…" : viewModel.result.streamingText)
+                .font(.system(size: 17)).lineSpacing(4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
         }
@@ -245,7 +243,7 @@ struct PopupView: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(viewModel.result.asText, forType: .string)
             }
-            .disabled(viewModel.result.isEmpty)
+            .buttonStyle(.borderedProminent).disabled(viewModel.result.isEmpty)
         }
     }
 

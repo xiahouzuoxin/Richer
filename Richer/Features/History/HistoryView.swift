@@ -1,6 +1,6 @@
-import SwiftUI
-import SwiftData
 import AppKit
+import SwiftData
+import SwiftUI
 
 struct HistoryView: View {
     @Environment(\.modelContext) private var modelContext
@@ -11,8 +11,8 @@ struct HistoryView: View {
     private var filtered: [HistoryEntry] {
         guard !query.isEmpty else { return allEntries }
         return allEntries.filter {
-            $0.originalText.localizedCaseInsensitiveContains(query) ||
-            $0.resultText.localizedCaseInsensitiveContains(query)
+            $0.originalText.localizedCaseInsensitiveContains(query)
+                || $0.resultText.localizedCaseInsensitiveContains(query)
         }
     }
 
@@ -23,8 +23,9 @@ struct HistoryView: View {
                 TextField("Search history…", text: $query)
                     .textFieldStyle(.plain)
             }
-            .padding(8)
-            .background(.thinMaterial)
+            .padding(9)
+            .background(.quaternary, in: .rect(cornerRadius: 9)).padding(14)
+            Divider()
 
             List {
                 ForEach(filtered) { entry in
@@ -44,6 +45,15 @@ struct HistoryView: View {
                 }
             }
             .listStyle(.inset)
+            .overlay {
+                if filtered.isEmpty {
+                    if query.isEmpty {
+                        ContentUnavailableView("No history yet", systemImage: "clock.arrow.circlepath")
+                    } else {
+                        ContentUnavailableView.search(text: query)
+                    }
+                }
+            }
         }
         .frame(minWidth: 560, minHeight: 420)
     }
@@ -53,7 +63,7 @@ private struct HistoryRow: View {
     let entry: HistoryEntry
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 Image(systemName: kindSymbol)
                     .foregroundStyle(.tint)
@@ -71,10 +81,10 @@ private struct HistoryRow: View {
             if entry.kind == .reply, let notes = entry.replyContext, !notes.isEmpty {
                 Text(notes).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            Text(entry.resultText)
+            Text(entry.resultText).font(.system(size: 15)).lineSpacing(2)
                 .lineLimit(3)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 9).padding(.horizontal, 6)
     }
 
     private var kindSymbol: String {
@@ -105,7 +115,6 @@ final class HistoryWindowController {
 
     func show(coordinator: Coordinator, modelContainer: ModelContainer) {
         NSLog("[Richer] HistoryWindowController.show entered")
-        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
 
         if let w = window {

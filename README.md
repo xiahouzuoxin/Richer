@@ -4,7 +4,7 @@ A native macOS task panel for text, images and documents. Richer uses SwiftUI, A
 
 ## 0.4 preview
 
-The compact panel expands when you type or attach files. Click the magnifying glass or press Down Arrow to see skills. Suggested actions below attachments never start a request on their own. Only one copy of this version can own the menu bar and global shortcuts per user.
+The input window opens directly with model, skill, microphone and attachment controls. Press Down Arrow to see skills. Suggested actions below attachments never start a request on their own. Only one copy of this version can own the menu bar and global shortcuts per user.
 
 - Press **⌥A** to open Richer. Supported applications expose selected text via Accessibility. Finder selection and dedicated action shortcuts can use the copy fallback. Enable **General → Open without selection** for an empty launch.
 - Drop files on the panel or menu bar icon, use **＋**, or paste. Click an attachment to preview extracted text, select PDF pages or include a vision image. Use the context menu to reorder or retry. Vision images are converted to JPEG, up to 2048 pixels on the longest side.
@@ -12,7 +12,7 @@ The compact panel expands when you type or attach files. Click the magnifying gl
 - Type a question and press Return, or use **/** to filter skills. Shift-Return inserts a newline. Escape closes the skill list, stops a running task or hides the panel. Use **New task** to clear conversation context. Choose **… → Close** to discard the current task.
 - Create skills in **Skills**, save, then record a global shortcut. **Compare cards** retains the previous input-window workflow. Each card can also run a custom skill. Existing language, writing, shortcut, provider and card settings are reused.
 - For a second model pass, enable draft review under **…**. Review runs a second request. Long summaries use separate text batches followed by a merge. Failed steps can resume without regenerating completed steps.
-- Remote attachments require review. Attachment sessions skip SwiftData history. Hiding the panel preserves the session in memory. Plain-text tasks use local history. Dictation and captions default to on-device recognition. Optional network fallback for unsupported languages requires an explicit opt-in under General.
+- Run or Return sends the current attachments directly to the selected connection, including cloud providers. Use **… → Preview request** to inspect the payload first. Long batched summaries and sharing existing conversation history with a different connection still ask for confirmation. Attachment sessions skip SwiftData history. Hiding the panel preserves the session in memory. Plain-text tasks use local history. Dictation and captions default to on-device recognition. Optional network fallback for unsupported languages requires an explicit opt-in under General.
 
 Limits per task are 8 items, 20 MiB per file, 50 MiB combined and 100 PDF pages. Ordinary text requests have a 120,000-byte guard. Summaries can split up to 600,000 source bytes. Actual provider limits vary. The model generates citations. Use the source previews to verify them. This preview does not run shell commands, send messages or write back to source apps.
 
@@ -79,32 +79,18 @@ Richer supports API keys, local Ollama, and ChatGPT subscription sign-in. A few 
 
 1. Grab `Richer-x.y.z.zip` from [Releases](https://github.com/xiahouzuoxin/Richer/releases).
 2. Unzip and move `Richer.app` to `/Applications`.
-3. The build is **unsigned**, so strip the quarantine flag once:
-
-   ```sh
-   xattr -d com.apple.quarantine /Applications/Richer.app
-   open /Applications/Richer.app
-   ```
-
-   Or right-click → **Open** → **Open** in the dialog.
+3. Open the app. This local preview is ad hoc signed and has not been notarized. For public distribution, use a consistent Developer ID Application identity, notarize the app and verify it on a clean Mac.
 
 ### First-run setup
 
-1. Find the menu-bar icon (no Dock icon by default).
-2. **Settings → Providers** — add an LLM provider; key is stored in the macOS Keychain.
-3. **Settings → Cards** — click **Suggested** to seed three defaults, or add your own.
-4. **Grant permissions** when prompted:
-   - **Accessibility** — for `⌥⇧T / ⌥⇧R / ⌥⇧P / ⌥⇧D` to read the current selection.
-   - **Screen Recording** — for `⌥⇧S` OCR. *Restart Richer after granting.*
-   - **Microphone + Speech Recognition** — for dictation and live captions.
+1. Press **⌥A** and select a model in the input window. Typing, pasting and attaching files require no Accessibility, Screen Recording or audio access.
+2. Open **Settings → Privacy** to enable only the features you need. Accessibility reads selected content, Screen Recording supports region capture, and Microphone plus Speech Recognition power dictation and captions.
+3. After allowing a permission, return to Richer or click **Re-check**. If macOS asks you to restart, save your draft first. **Test for 5 seconds** uses local speech recognition only and does not save audio.
+4. Optionally use **Settings → Cards → Suggested** to create parallel actions.
 
-### After replacing the app
+### During upgrades
 
-- Re-grant **Accessibility** and **Screen Recording** — a new signing identity counts as a new app to macOS.
-- Re-enter API keys — Keychain entries are bound to the signing identity.
-- If the icon looks stale: `killall Dock; killall Finder`
-
-> **Not on the Mac App Store** because the selection popup must synthesize `⌘C` against another app's process — that requires running outside the App Store sandbox.
+Keep one installed copy and quit prior versions. Ad hoc builds can have different signing requirements even with an unchanged bundle identifier. If a privacy entry is enabled but Richer still lacks access, verify that the entry is for the running build. Remove only the stale Richer entry and add the intended copy again. See [Apple’s instructions for resetting a single app’s access during development](https://developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos). Richer does not reset macOS permissions automatically.
 
 ## Develop
 
@@ -160,6 +146,13 @@ bash tools/tests/run-native-bench.sh "$PWD/build/Build/Products/Release"
 ~~~
 
 The benchmark times 100 warm presentations, first characters, edits during scripted streaming and Escape cancellations through AppKit drawing and a Core Animation flush. A concurrent task reads generated images and PDFs. It also checks 50 complete window lifecycles. These timings exclude global event dispatch, display scanout, account authorization and remote inference. Measure hidden idle CPU separately on the packaged app.
+
+Use the speech output check to synthesize English and Mandarin test phrases in memory. It does not record or play audio.
+
+~~~sh
+swiftc -parse-as-library tools/tests/SpeechOutputTests.swift -o build/SpeechOutputTests
+build/SpeechOutputTests
+~~~
 
 ### Project layout
 

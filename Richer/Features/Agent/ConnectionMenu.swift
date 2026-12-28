@@ -4,7 +4,6 @@ struct ConnectionMenu: View {
     let store: ProviderStore
     let selected: ProviderConfig?
     var dictionary = false
-    var compact = false
     var select: (ProviderConfig) -> Void
     @State private var draft = ProviderDraft.new()
     @State private var editing = false
@@ -13,74 +12,158 @@ struct ConnectionMenu: View {
     @State private var removing: ProviderConfig?
 
     private var title: String {
-        if compact { return String(localized: "Model") }
         guard let selected else { return String(localized: "Choose model") }
         return selected.label + (selected.defaultModel.isEmpty ? "" : " · " + selected.defaultModel)
     }
 
+    @State private var choosing = false
+    @State private var query = ""
+    private var filtered: [ProviderConfig] {
+        store.providers.filter {
+            $0.kind.isDictionaryKind == dictionary
+                && (query.isEmpty
+                    || ([$0.label, $0.kind.displayName, $0.defaultModel] + $0.kind.defaultModels)
+                        .joined(separator: " ").localizedCaseInsensitiveContains(query))
+        }
+    }
     var body: some View {
-        Menu {
-            ForEach(store.providers.filter { $0.kind.isDictionaryKind == dictionary }) { config in
-                Menu(config.label + " · " + config.kind.displayName) {
-                    Button(config.defaultModel.isEmpty ? config.label : config.defaultModel) { select(config) }
-                    ForEach(config.kind.defaultModels.filter { $0 != config.defaultModel }, id: \.self) { name in
-                        Button(name) {
-                            var copy = config
-                            copy.defaultModel = name
-                            select(copy)
+        Button {
+            query = ""
+            choosing = true
+        } label: {
+            AccentMenuLabel(title: title, limit: 210)
+        }.buttonStyle(.plain)
+            .popover(isPresented: $choosing, arrowEdge: .bottom) {
+                pickerContent
+            }
+            .help(selected?.destination ?? String(localized: "Choose model"))
+            .confirmationDialog(
+                "Remove connection from this Mac?",
+                isPresented: Binding(
+                    get: { removing != nil }, set: { if !$0 { removing = nil } }
+                ), presenting: removing
+            ) { config in
+                Button("Remove", role: .destructive) { store.remove(config.id) }
+            }
+            .sheet(isPresented: $showing) {
+                VStack {
+                    ProviderForm(
+                        draft: $draft, isEditing: editing, onSave: save, onSetActive: { store.setActive(draft.id) })
+                    HStack {
+                        Text(failure).foregroundStyle(.red)
+                        Spacer()
+                        Button("Cancel") { showing = false }.keyboardShortcut(.cancelAction)
+                    }.padding()
+                }.frame(width: 530, height: 490)
+            }
+    }
+
+    var pickerContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("Search models or accounts", text: $query).textFieldStyle(.roundedBorder)
+            if filtered.isEmpty {
+                Text("No matching connections").foregroundStyle(.secondary).padding(.vertical, 6)
+            } else {
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(filtered) { config in
+                            HStack {
+                                Button {
+                                    var choice = config
+                                    if let selected, selected.id == config.id {
+                                        choice.defaultModel = selected.defaultModel
+                                    }
+                                    choose(choice)
+                                } label: {
+                                    HStack {
+                                        Image(systemName: selected?.id == config.id ? "checkmark" : "circle")
+                                            .foregroundStyle(.tint).frame(width: 18)
+                                        VStack(alignment: .leading) {
+                                            Text(config.label).fontWeight(.medium)
+                                            Text(
+                                                (selected?.id == config.id ? selected?.defaultModel : nil)
+                                                    ?? config.defaultModel
+                                            )
+                                            .foregroundStyle(.secondary).font(.callout)
+                                        }
+                                        Spacer()
+                                    }.lineLimit(1).contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                                Menu {
+                                    if !dictionary {
+                                        ForEach(
+                                            [config.defaultModel]
+                                                + config.kind.defaultModels.filter { $0 != config.defaultModel },
+                                            id: \.self
+                                        ) { model in
+                                            Button(model) {
+                                                var copy = config
+                                                copy.defaultModel = model
+                                                choose(copy)
+                                            }
+                                        }
+                                        Divider()
+                                    }
+                                    Button("Edit connection…") {
+                                        choosing = false
+                                        failure = ""
+                                        draft = ProviderDraft(from: config)
+                                        editing = true
+                                        showing = true
+                                    }
+                                    Button("Remove connection…", role: .destructive) {
+                                        choosing = false
+                                        removing = config
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle")
+                                }
+                                .menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden)
+                            }.padding(8).background(
+                                Color.accentColor.opacity(selected?.id == config.id ? 0.1 : 0),
+                                in: .rect(cornerRadius: 8))
                         }
                     }
-                    Button("Edit connection…") {
-                        failure = ""
-                        draft = ProviderDraft(from: config)
-                        editing = true
-                        showing = true
-                    }
-                    Button("Remove connection…", role: .destructive) { removing = config }
-                }
+                }.frame(height: min(210, CGFloat(filtered.count * 55)))
             }
             Divider()
             if dictionary {
                 Button("Connect Eudic…") { create(.eudic) }
             } else {
-                Button("Sign in with ChatGPT…") { create(.chatgpt) }
-                Button("Add API token…") { create(.openai) }
-                Button("Connect Ollama…") { create(.ollama) }
+                Button {
+                    create(.chatgpt)
+                } label: {
+                    Label("Sign in with ChatGPT…", systemImage: "person.crop.circle")
+                }
+                Button {
+                    create(.openai)
+                } label: {
+                    Label("Add API token…", systemImage: "key")
+                }
+                Button {
+                    create(.ollama)
+                } label: {
+                    Label("Connect Ollama…", systemImage: "desktopcomputer")
+                }
             }
             if let selected, !dictionary {
                 Divider()
                 Button("Use as default") {
                     store.update(selected)
                     store.setActive(selected.id)
+                    choosing = false
                 }
             }
-        } label: {
-            AccentMenuLabel(title: title, limit: compact ? 84 : 210)
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-        .help(selected?.destination ?? String(localized: "Choose model"))
-        .confirmationDialog(
-            "Remove connection from this Mac?",
-            isPresented: Binding(
-                get: { removing != nil }, set: { if !$0 { removing = nil } }
-            ), presenting: removing
-        ) { config in
-            Button("Remove", role: .destructive) { store.remove(config.id) }
-        }
-        .sheet(isPresented: $showing) {
-            VStack {
-                ProviderForm(
-                    draft: $draft, isEditing: editing, onSave: save, onSetActive: { store.setActive(draft.id) })
-                HStack {
-                    Text(failure).foregroundStyle(.red)
-                    Spacer()
-                    Button("Cancel") { showing = false }.keyboardShortcut(.cancelAction)
-                }.padding()
-            }.frame(width: 530, height: 490)
-        }
+        }.buttonStyle(.link).padding(16).frame(width: 310)
+    }
+
+    private func choose(_ config: ProviderConfig) {
+        choosing = false
+        select(config)
     }
 
     private func create(_ kind: ProviderKind) {
+        choosing = false
         draft = .new()
         draft.kind = kind
         draft.label = kind.displayName

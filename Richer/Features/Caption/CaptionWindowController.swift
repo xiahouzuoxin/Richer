@@ -35,11 +35,8 @@ final class CaptionWindowController {
         let hosting = NSHostingView(rootView: view)
         hosting.translatesAutoresizingMaskIntoConstraints = false
 
-        // Fixed size, sized for the worst case (three lines of 17pt caption text plus
-        // 14pt vertical padding on each side). The view reserves the same minimum
-        // height so the bar stays a constant size even when only one line of text
-        // has been transcribed.
-        let panelRect = NSRect(x: 0, y: 0, width: 760, height: 110)
+        let width = min(660, (NSScreen.main?.visibleFrame.width ?? 700) - 36)
+        let panelRect = NSRect(x: 0, y: 0, width: width, height: 148)
         let panel = CaptionPanel(contentRect: panelRect)
 
         let container = NSView(frame: panelRect)
@@ -49,7 +46,7 @@ final class CaptionWindowController {
             hosting.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             hosting.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             hosting.topAnchor.constraint(equalTo: container.topAnchor),
-            hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+            hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
         panel.contentView = container
 
@@ -75,7 +72,7 @@ final class CaptionWindowController {
 
     private func installKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            if event.keyCode == 53 { // Escape
+            if event.keyCode == 53, event.window === self?.panel {  // Escape
                 Task { @MainActor in self?.close() }
                 return nil
             }
@@ -91,14 +88,15 @@ final class CaptionWindowController {
     }
 
     private func bottomCenter(for size: NSSize) -> NSPoint {
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+        let screen =
+            NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
             ?? NSScreen.main
             ?? NSScreen.screens.first
         guard let visible = screen?.visibleFrame else {
             return NSPoint(x: 100, y: 100)
         }
         let x = visible.minX + (visible.width - size.width) / 2
-        let y = visible.minY + 80   // sit above the Dock
+        let y = visible.minY + 80  // sit above the Dock
         return NSPoint(x: x, y: y)
     }
 }

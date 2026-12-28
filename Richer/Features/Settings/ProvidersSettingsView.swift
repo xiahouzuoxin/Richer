@@ -3,18 +3,21 @@ import SwiftUI
 struct ProvidersSettingsView: View {
     @Environment(Coordinator.self) private var coordinator
     @State private var selectedID: UUID?
+    @State private var saveFailed = false
     @State private var draft: ProviderDraft = .new()
 
     var body: some View {
         @Bindable var providerStore = coordinator.providerStore
 
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 0) {
             VStack {
                 List(selection: $selectedID) {
                     ForEach(providerStore.providers) { p in
                         HStack {
-                            Image(systemName: providerStore.activeProviderID == p.id ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(providerStore.activeProviderID == p.id ? .green : .secondary)
+                            Image(
+                                systemName: providerStore.activeProviderID == p.id ? "checkmark.circle.fill" : "circle"
+                            )
+                            .foregroundStyle(providerStore.activeProviderID == p.id ? .green : .secondary)
                             VStack(alignment: .leading) {
                                 Text(p.label)
                                 Text(p.kind.displayName)
@@ -25,21 +28,30 @@ struct ProvidersSettingsView: View {
                         .tag(p.id as UUID?)
                     }
                 }
-                .frame(width: 220)
+                .listStyle(.sidebar).frame(width: 192).overlay {
+                    if providerStore.providers.isEmpty { Text("No connections").foregroundStyle(.secondary) }
+                }
 
                 HStack {
                     Button {
                         let new = ProviderDraft.new()
                         draft = new
                         selectedID = nil
-                    } label: { Image(systemName: "plus") }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
                     Button {
-                        if let id = selectedID { providerStore.remove(id); selectedID = nil }
-                    } label: { Image(systemName: "minus") }
+                        if let id = selectedID {
+                            providerStore.remove(id)
+                            selectedID = nil
+                        }
+                    } label: {
+                        Image(systemName: "minus")
+                    }
                     .disabled(selectedID == nil)
                     Spacer()
                 }
-                .padding(.horizontal, 4)
+                .padding(10)
             }
 
             Divider()
@@ -56,6 +68,13 @@ struct ProvidersSettingsView: View {
             )
             .frame(maxWidth: .infinity)
         }
+        .onAppear {
+            if selectedID == nil, let active = providerStore.activeProvider {
+                selectedID = active.id
+                draft = ProviderDraft(from: active)
+            }
+        }
+        .alert("Cannot save to Keychain.", isPresented: $saveFailed) { Button("OK") {} }
         .onChange(of: selectedID) { _, newID in
             if let id = newID, let provider = providerStore.providers.first(where: { $0.id == id }) {
                 draft = ProviderDraft(from: provider)
@@ -66,7 +85,10 @@ struct ProvidersSettingsView: View {
     private func saveDraft(_ d: ProviderDraft, providerStore: ProviderStore) {
         let cfg = d.toConfig()
         if let key = d.apiKey, !key.isEmpty, let keyId = cfg.keychainKeyId {
-            KeychainStore.shared.save(key, account: keyId)
+            guard KeychainStore.shared.save(key, account: keyId) else {
+                saveFailed = true
+                return
+            }
         }
         if providerStore.providers.contains(where: { $0.id == cfg.id }) {
             providerStore.update(cfg)
@@ -98,10 +120,17 @@ struct ProviderDraft {
         )
     }
 
-    init(id: UUID, kind: ProviderKind, label: String, baseURL: String, defaultModel: String, apiKey: String?, keychainKeyId: String?) {
-        self.id = id; self.kind = kind; self.label = label
-        self.baseURL = baseURL; self.defaultModel = defaultModel
-        self.apiKey = apiKey; self.keychainKeyId = keychainKeyId
+    init(
+        id: UUID, kind: ProviderKind, label: String, baseURL: String, defaultModel: String, apiKey: String?,
+        keychainKeyId: String?
+    ) {
+        self.id = id
+        self.kind = kind
+        self.label = label
+        self.baseURL = baseURL
+        self.defaultModel = defaultModel
+        self.apiKey = apiKey
+        self.keychainKeyId = keychainKeyId
     }
 
     init(from cfg: ProviderConfig) {
@@ -147,7 +176,9 @@ struct ProviderForm: View {
                     models = []
                     checkStatus = ""
                     draft.apiKey = nil
-                    let isDefault = ProviderKind.allCases.contains { draft.baseURL == ProviderConfig.defaultBaseURL(for: $0) }
+                    let isDefault = ProviderKind.allCases.contains {
+                        draft.baseURL == ProviderConfig.defaultBaseURL(for: $0)
+                    }
                     if draft.baseURL.isEmpty || isDefault {
                         draft.baseURL = ProviderConfig.defaultBaseURL(for: newKind)
                     }
@@ -188,10 +219,12 @@ struct ProviderForm: View {
                 eudicAuthSection
             } else if draft.kind.requiresAPIKey {
                 Section("Authentication") {
-                    SecureField("API key", text: Binding(
-                        get: { draft.apiKey ?? "" },
-                        set: { draft.apiKey = $0 }
-                    ))
+                    SecureField(
+                        "API key",
+                        text: Binding(
+                            get: { draft.apiKey ?? "" },
+                            set: { draft.apiKey = $0 }
+                        ))
                     Text("Stored in macOS Keychain.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -217,11 +250,19 @@ struct ProviderForm: View {
                 Spacer()
                 Button("Save") { onSave(draft) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(chatGPTBusy || (draft.kind == .chatgpt && (draft.defaultModel.isEmpty || (chatGPTEmail.isEmpty && chatGPTModels.isEmpty && !isEditing))))
+                    .disabled(
+                        chatGPTBusy
+                            || (draft.kind == .chatgpt
+                                && (draft.defaultModel.isEmpty
+                                    || (chatGPTEmail.isEmpty && chatGPTModels.isEmpty && !isEditing)))
+                    )
             }
         }
         .formStyle(.grouped)
-        .onChange(of: draft.id) { models = []; checkStatus = "" }
+        .onChange(of: draft.id) {
+            models = []
+            checkStatus = ""
+        }
     }
 
     @State private var checking = false
@@ -231,10 +272,16 @@ struct ProviderForm: View {
     private func verify() {
         let kind = draft.kind
         guard let base = URL(string: draft.baseURL), let host = base.host,
-              base.scheme == "https" || (base.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host))
-        else { checkStatus = "Use HTTPS or localhost."; return }
+            base.scheme == "https" || (base.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host))
+        else {
+            checkStatus = "Use HTTPS or localhost."
+            return
+        }
         let token = draft.apiKey ?? ""
-        guard !kind.requiresAPIKey || !token.isEmpty else { checkStatus = "Enter a token."; return }
+        guard !kind.requiresAPIKey || !token.isEmpty else {
+            checkStatus = "Enter a token."
+            return
+        }
         var request = URLRequest(url: base.appendingPathComponent(kind == .ollama ? "api/tags" : "models"))
         request.timeoutInterval = 12
         if kind == .claude {
@@ -251,10 +298,15 @@ struct ProviderForm: View {
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 guard id == draft.id, kind == draft.kind, base.absoluteString == draft.baseURL,
-                      token == (draft.apiKey ?? "") else { checkStatus = ""; return }
+                    token == (draft.apiKey ?? "")
+                else {
+                    checkStatus = ""
+                    return
+                }
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                      let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let rows = json[kind == .ollama ? "models" : "data"] as? [[String: Any]] else {
+                    let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                    let rows = json[kind == .ollama ? "models" : "data"] as? [[String: Any]]
+                else {
                     throw TaskIssue("Cannot list models. Check credentials or enter the model ID manually.")
                 }
                 models = Array(Set(rows.compactMap { $0[kind == .ollama ? "name" : "id"] as? String })).sorted()
@@ -297,9 +349,12 @@ struct ProviderForm: View {
         }
         .task(id: draft.id) {
             chatGPTTask?.cancel()
-            chatGPTOperationID = UUID(); chatGPTBusy = false
-            chatGPTStatus = ""; chatGPTModels = []
-            chatGPTEmail = draft.keychainKeyId.flatMap { ChatGPTAuth.shared.credentials($0) }
+            chatGPTOperationID = UUID()
+            chatGPTBusy = false
+            chatGPTStatus = ""
+            chatGPTModels = []
+            chatGPTEmail =
+                draft.keychainKeyId.flatMap { ChatGPTAuth.shared.credentials($0) }
                 .flatMap { $0.accessToken == nil ? nil : $0.email } ?? ""
         }
         .onDisappear { chatGPTTask?.cancel() }
@@ -309,8 +364,10 @@ struct ProviderForm: View {
         let account = draft.keychainKeyId ?? UUID().uuidString
         draft.keychainKeyId = account
         let providerID = draft.id
-        let operationID = UUID(); chatGPTOperationID = operationID
-        chatGPTBusy = true; chatGPTStatus = ""
+        let operationID = UUID()
+        chatGPTOperationID = operationID
+        chatGPTBusy = true
+        chatGPTStatus = ""
         chatGPTTask = Task { @MainActor in
             defer { if chatGPTOperationID == operationID { chatGPTBusy = false } }
             do {
@@ -322,7 +379,9 @@ struct ProviderForm: View {
                 try Task.checkCancellation()
                 guard draft.id == providerID, draft.kind == .chatgpt else { return }
                 chatGPTModels = models
-                if !models.contains(where: { $0.id == draft.defaultModel }) { draft.defaultModel = models.first?.id ?? "" }
+                if !models.contains(where: { $0.id == draft.defaultModel }) {
+                    draft.defaultModel = models.first?.id ?? ""
+                }
                 chatGPTStatus = String(localized: "Connected. Select a model and save.")
             } catch is CancellationError {
                 if chatGPTOperationID == operationID { chatGPTStatus = String(localized: "Sign-in cancelled.") }
@@ -334,11 +393,16 @@ struct ProviderForm: View {
 
     private func signOutChatGPT() {
         guard let account = draft.keychainKeyId else { return }
-        let operationID = UUID(); chatGPTOperationID = operationID
+        let operationID = UUID()
+        chatGPTOperationID = operationID
         chatGPTBusy = true
         chatGPTTask = Task { @MainActor in
             defer {
-                if chatGPTOperationID == operationID { chatGPTBusy = false; chatGPTEmail = ""; chatGPTModels = [] }
+                if chatGPTOperationID == operationID {
+                    chatGPTBusy = false
+                    chatGPTEmail = ""
+                    chatGPTModels = []
+                }
             }
             do {
                 try await ChatGPTAuth.shared.signOut(account: account)
@@ -361,15 +425,23 @@ struct ProviderForm: View {
     @ViewBuilder
     private var eudicAuthSection: some View {
         Section("Account (optional)") {
-            SecureField("API token", text: Binding(
-                get: { draft.apiKey ?? "" },
-                set: { draft.apiKey = $0; eudicTestState = .idle }
-            ))
+            SecureField(
+                "API token",
+                text: Binding(
+                    get: { draft.apiKey ?? "" },
+                    set: {
+                        draft.apiKey = $0
+                        eudicTestState = .idle
+                    }
+                ))
             VStack(alignment: .leading, spacing: 4) {
                 Text("Lookup works without a token. Sign in to enable wordbook sync with your Eudic account.")
                     .font(.caption).foregroundStyle(.secondary)
-                Link("How to find your token (my.eudic.net/OpenAPI)", destination: URL(string: "https://my.eudic.net/OpenAPI/")!)
-                    .font(.caption)
+                Link(
+                    "How to find your token (my.eudic.net/OpenAPI)",
+                    destination: URL(string: "https://my.eudic.net/OpenAPI/")!
+                )
+                .font(.caption)
             }
             if let token = draft.apiKey, !token.trimmingCharacters(in: .whitespaces).isEmpty {
                 HStack(spacing: 8) {

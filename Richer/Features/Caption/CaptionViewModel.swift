@@ -52,8 +52,8 @@ final class CaptionViewModel {
     }
 
     /// Start dictating immediately on creation — opening the bar is the user's intent.
-    init() {
-        startRecording()
+    init(startImmediately: Bool = true) {
+        if startImmediately { startRecording() }
     }
 
     /// Stop any in-flight task. Called from the controller before tearing the panel down.
@@ -82,8 +82,11 @@ final class CaptionViewModel {
             MicrophoneGuard.requestTrust { [weak self] granted in
                 Task { @MainActor in
                     guard let self else { return }
-                    if granted { self.startRecording() }
-                    else { self.errorMessage = SpeechRecognitionError.microphoneDenied.errorDescription }
+                    if granted {
+                        self.startRecording()
+                    } else {
+                        self.errorMessage = SpeechRecognitionError.microphoneDenied.errorDescription
+                    }
                 }
             }
             return
@@ -92,8 +95,11 @@ final class CaptionViewModel {
             SpeechRecognitionGuard.requestTrust { [weak self] granted in
                 Task { @MainActor in
                     guard let self else { return }
-                    if granted { self.startRecording() }
-                    else { self.errorMessage = SpeechRecognitionError.speechRecognitionDenied.errorDescription }
+                    if granted {
+                        self.startRecording()
+                    } else {
+                        self.errorMessage = SpeechRecognitionError.speechRecognitionDenied.errorDescription
+                    }
                 }
             }
             return
@@ -112,9 +118,7 @@ final class CaptionViewModel {
                 // Fold the final into the stable buffer, then auto-restart so captioning
                 // keeps flowing past SFSpeech's ~60s phrase boundary. Unless the user
                 // explicitly hit the mic button to stop or we're tearing down.
-                self.stableText = Self.appending(final, to: self.stableText)
-                self.currentPartial = ""
-                self.refreshDisplay()
+                self.commitPhrase(final)
                 if let err = self.recognizer.lastError {
                     self.errorMessage = err
                     return
@@ -129,6 +133,12 @@ final class CaptionViewModel {
             }
         )
         errorMessage = recognizer.lastError
+    }
+
+    func commitPhrase(_ phrase: String) {
+        stableText = Self.appending(phrase, to: stableText)
+        currentPartial = ""
+        refreshDisplay()
     }
 
     private func refreshDisplay() {

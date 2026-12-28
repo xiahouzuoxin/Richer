@@ -6,29 +6,45 @@ struct CaptionView: View {
     var onSendToInput: () -> Void
     var onClose: () -> Void
 
+    @State private var hovering = false
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            micControl
-            languageDeviceMenu
-            Divider().frame(height: 18).opacity(0.4)
+        VStack(alignment: .leading, spacing: 9) {
             captionText
-            Divider().frame(height: 18).opacity(0.4)
-            iconButton(systemName: "doc.on.doc", help: "Copy", action: onCopy)
-                .disabled(viewModel.displayText.isEmpty)
-            iconButton(systemName: "arrow.up.right.square", help: "Send to input window", action: onSendToInput)
-                .disabled(viewModel.displayText.isEmpty)
-            iconButton(systemName: "xmark", help: "Close", action: onClose)
+            HStack(spacing: 10) {
+                micControl
+                Text(viewModel.isRecording ? "Listening…" : "Paused")
+                    .foregroundStyle(viewModel.isRecording ? Color.red : .secondary)
+                    .font(.callout.weight(.medium))
+                if hovering || focused || voiceOver || !viewModel.isRecording {
+                    if viewModel.errorMessage == SpeechRecognitionError.microphoneDenied.errorDescription {
+                        PermissionButton(kind: .microphone)
+                    } else if viewModel.errorMessage == SpeechRecognitionError.speechRecognitionDenied.errorDescription
+                    {
+                        PermissionButton(kind: .speech)
+                    }
+                    Text(Locale.current.localizedString(forIdentifier: viewModel.sttLocale) ?? viewModel.sttLocale)
+                        .lineLimit(1).foregroundStyle(.secondary)
+                    languageDeviceMenu
+                    Spacer()
+                    iconButton(systemName: "doc.on.doc", help: "Copy", action: onCopy)
+                        .disabled(viewModel.displayText.isEmpty)
+                    iconButton(systemName: "arrow.up.right.square", help: "Send to input window", action: onSendToInput)
+                        .disabled(viewModel.displayText.isEmpty)
+                    iconButton(systemName: "xmark", help: "Close", action: onClose)
+                } else {
+                    Spacer()
+                }
+            }.focused($focused)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 14)
-        .frame(width: 760)
-        .background(.regularMaterial, in: .rect(cornerRadius: 14))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-        )
-        .shadow(radius: 12, y: 3)
-        .colorScheme(.dark) // forces controls/icons to render in their dark-mode tint
+        .padding(.horizontal, 20).padding(.vertical, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.regularMaterial, in: .rect(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.white.opacity(0.12)))
+        .onHover { hovering = $0 }
+        .environment(\.colorScheme, .dark)
     }
 
     // MARK: - Mic toggle
@@ -104,7 +120,7 @@ struct CaptionView: View {
 
     /// Caption font size — also drives the bar's overall height because the layout
     /// reserves three lines of this font no matter what.
-    private let captionFontSize: CGFloat = 17
+    private let captionFontSize: CGFloat = 19
     /// Reserved minimum height for the caption area: 3 lines × line height + a touch
     /// of headroom. Without this, the bar visibly grows from 1-line to 3-line as text
     /// wraps in, which is distracting.

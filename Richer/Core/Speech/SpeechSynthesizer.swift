@@ -18,6 +18,7 @@ final class SpeechSynthesizer: NSObject {
     /// speaker icon flips to the "stop" state.
     private(set) var currentText: String?
 
+    private var activeUtterance: AVSpeechUtterance?
     private let synthesizer = AVSpeechSynthesizer()
 
     private override init() {
@@ -39,6 +40,7 @@ final class SpeechSynthesizer: NSObject {
         utterance.voice = bestVoice(for: trimmed)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
 
+        activeUtterance = utterance
         currentText = trimmed
         isPlaying = true
         synthesizer.speak(utterance)
@@ -49,6 +51,7 @@ final class SpeechSynthesizer: NSObject {
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
+        activeUtterance = nil
         isPlaying = false
         currentText = nil
     }
@@ -74,7 +77,9 @@ final class SpeechSynthesizer: NSObject {
 
     private func bestVoice(for text: String) -> AVSpeechSynthesisVoice? {
         let detected = LanguageDetector.detect(text)?.rawValue
-        let baseCode = detected.map { LanguageDetector.baseLanguageCode($0) } ?? Locale.current.language.languageCode?.identifier ?? "en"
+        let baseCode =
+            detected.map { LanguageDetector.baseLanguageCode($0) } ?? Locale.current.language.languageCode?.identifier
+            ?? "en"
         // Map language codes to BCP-47 voice tags AVSpeechSynthesisVoice understands.
         let preferred: String
         switch baseCode {
@@ -98,7 +103,8 @@ final class SpeechSynthesizer: NSObject {
             $0.language.hasPrefix(preferred) || $0.language.hasPrefix(baseCode)
         }
         if let enhanced = voices.first(where: { $0.quality == .premium })
-                       ?? voices.first(where: { $0.quality == .enhanced }) {
+            ?? voices.first(where: { $0.quality == .enhanced })
+        {
             return enhanced
         }
         return AVSpeechSynthesisVoice(language: preferred) ?? AVSpeechSynthesisVoice(language: baseCode)
@@ -106,21 +112,21 @@ final class SpeechSynthesizer: NSObject {
 }
 
 extension SpeechSynthesizer: AVSpeechSynthesizerDelegate {
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.isPlaying = true }
+    private nonisolated func ended(_ utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor in
+            guard let active = self.activeUtterance, ObjectIdentifier(active) == id else { return }
+            self.activeUtterance = nil
+            self.isPlaying = false
+            self.currentText = nil
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in
-            self.isPlaying = false
-            self.currentText = nil
-        }
+        ended(utterance)
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor in
-            self.isPlaying = false
-            self.currentText = nil
-        }
+        ended(utterance)
     }
 }

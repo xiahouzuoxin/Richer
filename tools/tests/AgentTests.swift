@@ -74,8 +74,8 @@ import SwiftUI
         session.review = true
         let container = try ModelContainer(
             for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        session.prepare(vm, context: container.mainContext)
-        guard let plan = session.pending else { fatalError("Remote attachments require review") }
+        session.prepare(vm, context: container.mainContext, preview: true)
+        guard let plan = session.pending else { fatalError("Explicit preview must not run") }
         precondition(!session.running && plan.requests.count == 2)
         precondition(plan.original.contains("June 19") && !plan.original.contains(folder.path))
         files.remove(files.items[0].id)
@@ -110,7 +110,7 @@ import SwiftUI
         vm.inputText = "Keep this draft"
         guarded.materials.add(Material.files([text]))
         for _ in 0..<100 where guarded.materials.issue != nil { try await Task.sleep(for: .milliseconds(10)) }
-        guarded.prepare(vm, context: container.mainContext)
+        guarded.prepare(vm, context: container.mainContext, preview: true)
         guard let original = guarded.pending else { fatalError("Expected confirmation") }
         guarded.pending = nil
         try await Task.sleep(for: .milliseconds(30))
@@ -129,8 +129,7 @@ import SwiftUI
         agent.materials.add(Material.files([text]))
         for _ in 0..<100 where agent.materials.issue != nil { try await Task.sleep(for: .milliseconds(10)) }
         agent.prepare(vm, context: container.mainContext)
-        guard let approved = agent.pending else { fatalError("review required") }
-        agent.run(approved, store: store, context: container.mainContext)
+        precondition(agent.pending == nil && agent.running)
         for _ in 0..<100 where agent.running { try await Task.sleep(for: .milliseconds(5)) }
         guard let retry = agent.retry else { fatalError("missing checkpoint") }
         precondition(retry.step == 1 && retry.completed == ["answer 1"])
@@ -148,6 +147,47 @@ import SwiftUI
         try await Task.sleep(for: .milliseconds(200))
         precondition(agent.output.isEmpty && !agent.running)
         print("PASS: staged streaming, failed-step retry, follow-up, private history, late response cancellation")
+        let direct = TaskSession { _, _ in ScriptedClient() }
+        direct.override = config
+        vm.inputText = "First question"
+        direct.materials.add([Material(name: "Selection", source: .selection("Selected text"))])
+        direct.materials.add(Material.files([pdf]))
+        for _ in 0..<200 where direct.materials.issue != nil { try await Task.sleep(for: .milliseconds(10)) }
+        let bitmap = label.bitmapImageRepForCachingDisplay(in: label.bounds)!
+        label.cacheDisplay(in: label.bounds, to: bitmap)
+        let png = bitmap.representation(using: .png, properties: [:])!
+        let photo = Material(name: "sample.png", source: .image(png))
+        direct.materials.add([photo])
+        for _ in 0..<500 where direct.materials.items.last?.ready != true {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        direct.materials.toggleImage(photo.id)
+        let imagePlan = try direct.makePlan(vm)
+        precondition(imagePlan.requests[0].images.count == 1 && !direct.requiresReview(imagePlan))
+        for question in ["First question", "Follow-up"] {
+            vm.inputText = question
+            direct.prepare(vm, context: container.mainContext)
+            precondition(direct.pending == nil && direct.running)
+            for _ in 0..<200 where direct.running { try await Task.sleep(for: .milliseconds(5)) }
+            precondition(direct.error == nil && direct.output == "answer 1")
+        }
+        var sameAccount = config
+        sameAccount.defaultModel = "second-model"
+        direct.override = sameAccount
+        let samePlan = try direct.makePlan(vm)
+        precondition(!direct.requiresReview(samePlan))
+        var alternate = config
+        alternate.id = UUID()
+        store.add(alternate)
+        direct.override = alternate
+        direct.prepare(vm, context: container.mainContext)
+        precondition(direct.pending != nil && !direct.running)
+        direct.pending = nil
+        store.remove(alternate.id)
+        store.setActive(config.id)
+        let privateCount = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
+        precondition(privateCount == 0)
+        print("PASS: first remote PDF, image and selection, follow-up, same-account model do not prompt, cross-account history does")
         let lib = SkillLibrary(defaults: defaults)
         let custom = Skill(
             name: "Meeting notes", instruction: "Summarize {{materials}} for {{input}}.", providerID: config.id)
@@ -245,8 +285,40 @@ import SwiftUI
                 let file = URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension(suffix + "png")
                 try bitmap.representation(using: .png, properties: [:])!.write(to: file)
             }
+            let coordinator = Coordinator()
+            func snapshot<V: View>(
+                _ name: String, _ view: V, _ width: CGFloat = 730, _ height: CGFloat = 570,
+                dark: Bool = false
+            ) async throws {
+                let host = NSHostingView(
+                    rootView: view.environment(coordinator).modelContainer(container).background(
+                        Color(nsColor: .windowBackgroundColor)))
+                let panel = NSPanel(
+                    contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+                    styleMask: [.borderless], backing: .buffered, defer: false)
+                panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                host.sizingOptions = []
+                panel.contentView = host
+                try await Task.sleep(for: .milliseconds(160))
+                host.layoutSubtreeIfNeeded()
+                let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let file = URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension(name + ".png")
+                try bitmap.representation(using: .png, properties: [:])!.write(to: file)
+                print("Snapshot", name, host.bounds)
+                panel.contentView = nil
+            }
+            var preview = config
+            preview.label = "Ollama"
+            preview.defaultModel = "qwen2.5"
+            store.update(preview)
+            session.override = preview
             try await capture("empty.")
-            precondition(content.bounds.height == 76)
+            precondition(content.bounds.height == 170)
+            vm.inputText = "测"
+            try await Task.sleep(for: .milliseconds(150))
+            precondition(content.bounds.height == 170)
+            print("PASS: first character leaves panel geometry unchanged")
             vm.inputText = "找出两份材料里不一致的里程碑，标明出处。"
             guard let editor = window.initialFirstResponder as? RicherInputTextView else {
                 fatalError("No initial editor")
@@ -255,26 +327,63 @@ import SwiftUI
             precondition(files.items.map(\.name) == ["notes.md", "plan.pdf"])
             precondition(!session.running && session.pending == nil)
             print("PASS: native editor file import twice, stable order, no duplicate or automatic run")
-            var preview = config
-            preview.label = "Ollama"
-            preview.defaultModel = "qwen2.5"
-            store.update(preview)
-            session.override = preview
             try await capture("")
             precondition(content.bounds.height > 300)
             try await capture("dark.", dark: true)
+            try await snapshot("preview", MaterialPreview(item: files.items[1], materials: files), 520, 430)
+            let approval = try session.makePlan(vm)
+            try await snapshot("review", SendReview(plan: approval, session: session, send: {}), 540, 430)
+            session.output = "试用日期相差一周。项目计划写的是 6 月 12 日，周会记录写的是 6 月 19 日。"
+            session.sourceIDs = Set(files.items.map(\.id))
+            session.lastSkill = Skill.defaults.last
+            session.status = "Ollama · qwen2.5"
+            vm.inputText = ""
+            try await capture("result.")
             precondition(window.initialFirstResponder === editor)
             vm.resetForFreshInput()
             try await Task.sleep(for: .milliseconds(120))
-            precondition(content.bounds.height == 76 && window.initialFirstResponder === editor)
+            precondition(content.bounds.height == 170 && window.initialFirstResponder === editor)
             vm.inputText = "/"
             try await capture("skills.")
             precondition(content.bounds.height > 300 && window.initialFirstResponder === editor)
             editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
             try await Task.sleep(for: .milliseconds(120))
             precondition(content.bounds.height < 300 && vm.inputText == "/")
-            print("PASS: compact, expanded, reset, slash palette, Escape preserve editor and draft")
+            print("PASS: input window, expanded, reset, slash palette, Escape preserve editor and draft")
             controller.close()
+            vm.inputText = "Can you send me the final slides by noon?"
+            session.output = "Could you please send me the final slides by noon?"
+            try await snapshot(
+                "popup", PopupView(viewModel: PopupViewModel(input: vm, intent: .refine), onClose: {}), 510, 342,
+                dark: true)
+            try await snapshot(
+                "ocr", ActionBarView(recognizedText: "Can you send me the final slides by noon?", onAction: { _ in }),
+                610, 102)
+            let captions = CaptionViewModel(startImmediately: false)
+            captions.commitPhrase("我们先把周五的试用安排确认下来，再更新项目计划。")
+            try await snapshot(
+                "caption", CaptionView(viewModel: captions, onCopy: {}, onSendToInput: {}, onClose: {}), 660, 148,
+                dark: true)
+            try await snapshot("privacy", PrivacySettingsView())
+            try await snapshot("general", GeneralSettingsView())
+            try await snapshot("settings", SettingsScene(), 930, 640)
+            try await snapshot(
+                "models", ConnectionMenu(store: store, selected: preview, select: { _ in }).pickerContent, 310, 270)
+            try await snapshot("providers", ProvidersSettingsView())
+            try await snapshot("cards", CardsSettingsView())
+            try await snapshot("hotkeys", HotkeysSettingsView())
+            try await snapshot("editor", SkillsView(library: vm.library, store: store, initial: Skill.defaults.last))
+            try await snapshot("writing", WritingSettingsView())
+            try await snapshot("refine", RefineSettingsView())
+            try await snapshot("reply", ReplySettingsView())
+            container.mainContext.insert(
+                HistoryEntry(
+                    kind: .refine, originalText: vm.inputText, resultText: session.output,
+                    modeOrTargetLang: "polish", providerLabel: "Ollama", modelID: "qwen2.5"))
+            try container.mainContext.save()
+            try await snapshot("history", HistoryView())
+            try await snapshot("menu", MenuBarContent(), 268, 460)
+            print("PASS: auxiliary native views render without requesting permissions")
         }
         print("PASS: native InputView layout")
     }

@@ -1,5 +1,5 @@
-import SwiftUI
 import KeyboardShortcuts
+import SwiftUI
 
 struct HotkeysSettingsView: View {
     @Environment(Coordinator.self) private var coordinator
@@ -10,6 +10,18 @@ struct HotkeysSettingsView: View {
                 ShortcutRecorder(name: .selectionRefine, label: "Refine selection", library: coordinator.skills)
                 ShortcutRecorder(name: .selectionReply, label: "Reply to selection", library: coordinator.skills)
                 ShortcutRecorder(name: .selectionDictionary, label: "Look up selection", library: coordinator.skills)
+            }
+            let custom = coordinator.skills.list.filter {
+                !["translate", "refine", "reply", "dictionary"].contains($0.id) && $0.enabled
+            }
+            if !custom.isEmpty {
+                Section("Skills") {
+                    ForEach(custom) { skill in
+                        ShortcutRecorder(
+                            name: skill.shortcut, label: LocalizedStringKey(skill.displayName),
+                            library: coordinator.skills)
+                    }
+                }
             }
             Section("Screen") {
                 ShortcutRecorder(name: .screenshotOCR, label: "Capture & lookup region", library: coordinator.skills)

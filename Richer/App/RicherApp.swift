@@ -1,6 +1,6 @@
-import SwiftUI
-import SwiftData
 import KeyboardShortcuts
+import SwiftData
+import SwiftUI
 
 @main
 struct RicherApp: App {
@@ -27,12 +27,16 @@ struct MenuBarContent: View {
                 action: { coordinator.openInputWindow() }
             )
 
+            Divider()
             ForEach(coordinator.skills.list.filter { $0.enabled }) { skill in
-                menuRow(title: LocalizedStringKey(skill.name), shortcut: KeyboardShortcuts.getShortcut(for: skill.shortcut),
-                        action: { coordinator.invoke(skill) })
+                menuRow(
+                    title: LocalizedStringKey(skill.displayName),
+                    shortcut: KeyboardShortcuts.getShortcut(for: skill.shortcut),
+                    action: { coordinator.invoke(skill) })
             }
-            menuRow(title: "Capture & Look Up", shortcut: KeyboardShortcuts.getShortcut(for: .screenshotOCR),
-                    action: { coordinator.handleScreenshotOCR() })
+            menuRow(
+                title: "Capture & Look Up", shortcut: KeyboardShortcuts.getShortcut(for: .screenshotOCR),
+                action: { coordinator.handleScreenshotOCR() })
             menuRow(
                 title: "Captions Bar",
                 shortcut: KeyboardShortcuts.getShortcut(for: .captionBar),
@@ -46,24 +50,26 @@ struct MenuBarContent: View {
             Button("Quit Richer") { NSApp.terminate(nil) }
                 .keyboardShortcut("q")
         }
-        .padding(8)
-        .frame(width: 240)
+        .padding(12)
+        .frame(width: 268)
     }
 
     @ViewBuilder
-    private func menuRow(title: LocalizedStringKey, shortcut: KeyboardShortcuts.Shortcut?, action: (() -> Void)?) -> some View {
+    private func menuRow(title: LocalizedStringKey, shortcut: KeyboardShortcuts.Shortcut?, action: (() -> Void)?)
+        -> some View
+    {
         if let action {
             Button(action: action) {
                 HStack {
-                    Text(title)
+                    Text(title).lineLimit(1)
                     Spacer()
                     if let shortcut {
                         Text(verbatim: "\(shortcut)")
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
-                }
-            }
+                }.padding(.vertical, 3).contentShape(.rect)
+            }.buttonStyle(.plain)
         } else {
             HStack {
                 Text(title)

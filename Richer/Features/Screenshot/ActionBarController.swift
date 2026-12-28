@@ -28,7 +28,7 @@ final class ActionBarController {
         // Size: SwiftUI provides intrinsic sizing; cap width and let height auto-fit.
         let intrinsic = hosting.fittingSize
         let width = min(max(intrinsic.width, 360), 760)
-        let height = max(intrinsic.height, 70)
+        let height = max(intrinsic.height, 102)
         let panelRect = NSRect(x: 0, y: 0, width: width, height: height)
         let panel = ActionBarPanel(contentRect: panelRect)
 
@@ -39,12 +39,13 @@ final class ActionBarController {
             hosting.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             hosting.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             hosting.topAnchor.constraint(equalTo: container.topAnchor),
-            hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+            hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
         panel.contentView = container
 
-        let origin = clamp(origin: NSPoint(x: nearRect.midX - width / 2, y: nearRect.minY - height - 8),
-                           panelSize: panelRect.size)
+        let origin = clamp(
+            origin: NSPoint(x: nearRect.midX - width / 2, y: nearRect.minY - height - 8),
+            panelSize: panelRect.size)
         panel.setFrameOrigin(origin)
         panel.orderFrontRegardless()
 
@@ -61,11 +62,12 @@ final class ActionBarController {
     // MARK: - Monitors
 
     private func installMonitors() {
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
+            [weak self] _ in
             Task { @MainActor in self?.dismiss() }
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            if event.keyCode == 53 { // Esc
+            if event.keyCode == 53 {  // Esc
                 Task { @MainActor in self?.dismiss() }
                 return nil
             }

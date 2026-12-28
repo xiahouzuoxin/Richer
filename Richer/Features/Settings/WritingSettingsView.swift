@@ -19,7 +19,7 @@ struct WritingSettingsView: View {
             Picker("Writing", selection: $selection) {
                 ForEach(Section.allCases) { Text($0.label).tag($0) }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 360).frame(maxWidth: .infinity).padding(.top, 12)
 
             Group {
                 switch selection {
@@ -43,14 +43,18 @@ struct ReplySettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Replies are concise, polite, and accurate by default. Customize the writing instructions below; reply notes can guide each individual answer.")
-                .font(.callout).foregroundStyle(.secondary)
+            Text(
+                "Replies are concise, polite, and accurate by default. Customize the writing instructions below; reply notes can guide each individual answer."
+            )
+            .font(.callout).foregroundStyle(.secondary)
             Text("Reply prompt").font(.caption).foregroundStyle(.secondary)
             TextEditor(text: $instruction)
                 .frame(minHeight: 150)
-                .border(.separator)
-            Text("These instructions apply to both selection popups and input cards. Reply drafts use the message's language unless your reply notes request another language.")
-                .font(.caption).foregroundStyle(.secondary)
+                .padding(8).background(.background, in: .rect(cornerRadius: 9))
+            Text(
+                "These instructions apply to both selection popups and input cards. Reply drafts use the message's language unless your reply notes request another language."
+            )
+            .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button("Restore default") {
                     coordinator.replySettings.restoreDefault()

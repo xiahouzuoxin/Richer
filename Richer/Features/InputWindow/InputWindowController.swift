@@ -58,12 +58,12 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         .modelContainer(modelContainer)
 
         let hosting = NSHostingView(rootView: view)
-        let panel = InputPanel(contentRect: NSRect(x: 0, y: 0, width: 660, height: 76))
+        let panel = InputPanel(contentRect: NSRect(x: 0, y: 0, width: 660, height: 170))
         panel.delegate = self
         panel.titleVisibility = .hidden
         panel.title = "Richer"
         hosting.sizingOptions = []
-        panel.minSize = NSSize(width: 560, height: 76)
+        panel.minSize = NSSize(width: 560, height: 170)
         panel.contentView = hosting
         self.panel = panel
         self.viewModel = viewModel

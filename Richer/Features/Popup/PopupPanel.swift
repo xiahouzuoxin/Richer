@@ -5,7 +5,8 @@ final class PopupPanel: NSPanel {
 
     init(contentRect: NSRect, canBecomeKey: Bool) {
         self._canBecomeKey = canBecomeKey
-        let mask: NSWindow.StyleMask = canBecomeKey
+        let mask: NSWindow.StyleMask =
+            canBecomeKey
             ? [.titled, .closable, .fullSizeContentView, .resizable, .nonactivatingPanel]
             : [.borderless, .nonactivatingPanel, .hudWindow]
         super.init(
@@ -14,6 +15,9 @@ final class PopupPanel: NSPanel {
             backing: .buffered,
             defer: false
         )
+        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            standardWindowButton(type)?.isHidden = true
+        }
         self.titleVisibility = .hidden
         self.titlebarAppearsTransparent = true
         self.isMovableByWindowBackground = true

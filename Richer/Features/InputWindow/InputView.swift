@@ -35,12 +35,6 @@ struct InputView: View {
 
     private var hasFiles: Bool { !session.materials.items.isEmpty }
     private var hasResult: Bool { session.running || !session.output.isEmpty || !session.status.isEmpty }
-    private var compact: Bool {
-        session.retry == nil && !hasFiles && session.materials.notice == nil && !hasResult && !parallel
-            && session.skill.id == "free"
-            && viewModel.inputText.isEmpty && !viewModel.isRecording && viewModel.sttErrorMessage == nil
-            && !showPalette && !viewModel.pinned && viewModel.previousTask == nil
-    }
     private var suggestions: [Skill] {
         guard hasFiles, !showPalette, !hasResult, session.skill.id == "free", session.error == nil else { return [] }
         let ids =
@@ -49,11 +43,9 @@ struct InputView: View {
         return ids.compactMap { id in viewModel.library.list.first { $0.id == id && $0.enabled } }
     }
     private var editorHeight: CGFloat {
-        if compact { return 36 }
         return viewModel.inputText.prefix(43).count > 42 || viewModel.inputText.contains("\n") ? 92 : 46
     }
     private var desiredHeight: CGFloat {
-        if compact { return session.error == nil ? 76 : 112 }
         if parallel || hasResult || session.retry != nil || showPalette { return 520 }
         var height = 124 + editorHeight
         if hasFiles { height += 44 }
@@ -68,15 +60,22 @@ struct InputView: View {
     var body: some View {
         @Bindable var session = session
         VStack(alignment: .leading, spacing: 12) {
-            if !compact { topToolbar }
+            topToolbar
             if hasFiles || session.materials.notice != nil {
                 MaterialsBar(materials: session.materials)
+            }
+            if !parallel && (hasResult || session.retry != nil) {
+                TaskResultView(session: session, store: viewModel.providerStore)
+                Divider()
             }
             inputBlock
             if showPalette || !suggestions.isEmpty { skillList.layoutPriority(-1) }
             if let error = session.error, !hasResult && !parallel && session.retry == nil {
                 HStack {
                     Text(error).lineLimit(2).help(error).foregroundStyle(.secondary)
+                    if error == String(localized: "Allow Accessibility to capture selections, or paste manually.") {
+                        PermissionButton(kind: .accessibility)
+                    }
                     Spacer()
                     Button("OK") { session.error = nil }
                 }
@@ -87,13 +86,11 @@ struct InputView: View {
             if parallel {
                 if let error = session.error { Text(error).foregroundStyle(.orange) }
                 cardsList
-            } else if hasResult || session.retry != nil {
-                TaskResultView(session: session, store: viewModel.providerStore)
             }
-            if !compact { Spacer(minLength: 0) }
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 21).padding(.vertical, compact ? 0 : 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: compact ? .center : .top)
+        .padding(.horizontal, 21).padding(.vertical, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(.background.opacity(0.38)).background(.regularMaterial)
         .ignoresSafeArea(.container, edges: .top)
         .overlay {
@@ -150,6 +147,13 @@ struct InputView: View {
         .sheet(item: $session.pending) { plan in
             SendReview(plan: plan, session: session) {
                 session.run(plan, store: viewModel.providerStore, context: modelContext)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if session.error == String(localized: "Allow Accessibility to capture selections, or paste manually."),
+                AccessibilityGuard.isTrusted
+            {
+                session.error = nil
             }
         }
         .onChange(of: desiredHeight, initial: true) { _, height in
@@ -301,19 +305,33 @@ struct InputView: View {
         if !parallel {
             ConnectionMenu(
                 store: viewModel.providerStore, selected: session.provider(viewModel.providerStore),
-                dictionary: session.skill.id == "dictionary", compact: compact
+                dictionary: session.skill.id == "dictionary"
             ) { session.override = $0 }
             .disabled(session.running)
         }
+    }
+
+    private func saveSkill() {
+        initialSkill = Skill(
+            name: "", instruction: (session.lastSkill ?? session.skill).instruction, providerID: session.override?.id)
+        showSkills = true
     }
 
     private var topToolbar: some View {
         @Bindable var session = session
         return HStack(spacing: 10) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
-            Text("Richer").font(.system(size: 16, weight: .semibold))
-            if !hasResult { Text("New task").foregroundStyle(.secondary) }
+            Text(hasResult ? session.lastSkill?.displayName ?? "Richer" : "Richer")
+                .font(.system(size: 16, weight: .semibold)).lineLimit(1)
+            if hasResult {
+                Text(session.lastProvider?.label ?? "").foregroundStyle(.secondary).lineLimit(1)
+            } else {
+                Text("New task").foregroundStyle(.secondary)
+            }
             Spacer()
+            if hasResult && !session.running {
+                Button("Save as skill…", action: saveSkill).buttonStyle(.link)
+            }
             iconButton(systemName: "clock.arrow.circlepath", help: "History", action: onOpenHistory)
             iconButton(systemName: viewModel.pinned ? "pin.fill" : "pin", help: "Keep window on top") {
                 viewModel.pinned.toggle()
@@ -328,12 +346,12 @@ struct InputView: View {
                 }
                 Button("New task") { viewModel.resetForFreshInput() }
                 Button("Captions", action: viewModel.onCaptions)
-                Toggle("Review draft in a second step", isOn: $session.review)
-                Button("Save as skill…") {
-                    initialSkill = Skill(
-                        name: "", instruction: session.skill.instruction, providerID: session.override?.id)
-                    showSkills = true
+                if !parallel {
+                    Button("Preview request…") { session.prepare(viewModel, context: modelContext, preview: true) }
+                        .disabled(session.running || viewModel.isRecording || pendingDrops > 0)
                 }
+                Toggle("Review draft in a second step", isOn: $session.review)
+                Button("Save as skill…", action: saveSkill)
                 Button("Read aloud") { SpeechSynthesizer.shared.toggle(viewModel.inputText) }
                     .disabled(viewModel.inputText.isEmpty)
                 Button("Copy input") {
@@ -441,85 +459,75 @@ struct InputView: View {
 
     private var inputBlock: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 10) {
-                if compact {
-                    Button {
-                        showPalette = true
-                    } label: {
-                        Image(systemName: "magnifyingglass").font(.system(size: 22)).foregroundStyle(.secondary)
-                    }.buttonStyle(.plain).help("Skills")
-                }
-                ZStack(alignment: .topLeading) {
-                    RicherTextEditor(
-                        text: $viewModel.inputText,
-                        placeholder: String(localized: "Ask Richer or type / for skills"),
-                        onSubmit: submit,
-                        onPaste: { board in
-                            let items = Material.pasteboard(board)
-                            session.materials.add(items)
-                            return !items.isEmpty
-                        },
-                        onEscape: {
-                            if showPalette {
-                                showPalette = false
-                            } else if session.running {
-                                session.stop()
-                            } else {
-                                viewModel.hide()
-                            }
-                        },
-                        onDown: {
-                            highlighted = showPalette ? (highlighted + 1) % max(1, min(choices.count, 9)) : 0
-                            showPalette = true
-                        },
-                        onUp: {
-                            guard showPalette else { return false }
-                            highlighted = max(0, highlighted - 1)
-                            return true
+            ZStack(alignment: .topLeading) {
+                RicherTextEditor(
+                    text: $viewModel.inputText,
+                    placeholder: String(localized: "Ask Richer or type / for skills"),
+                    onSubmit: submit,
+                    onPaste: { board in
+                        let items = Material.pasteboard(board)
+                        session.materials.add(items)
+                        return !items.isEmpty
+                    },
+                    onEscape: {
+                        if showPalette {
+                            showPalette = false
+                        } else if session.running {
+                            session.stop()
+                        } else {
+                            viewModel.hide()
                         }
-                    )
-                    .frame(height: editorHeight)
-                    PlaceholderOverlay(
-                        text: String(localized: "Ask Richer or type / for skills"),
-                        isVisible: viewModel.inputText.isEmpty)
-                }.layoutPriority(1)
-                if compact {
-                    connection
-                    dictationControl
-                    attachButton
+                    },
+                    onDown: {
+                        highlighted = showPalette ? (highlighted + 1) % max(1, min(choices.count, 9)) : 0
+                        showPalette = true
+                    },
+                    onUp: {
+                        guard showPalette else { return false }
+                        highlighted = max(0, highlighted - 1)
+                        return true
+                    }
+                )
+                .frame(height: editorHeight)
+                PlaceholderOverlay(
+                    text: hasResult
+                        ? String(localized: "Ask a follow-up") : String(localized: "Ask Richer or type / for skills"),
+                    isVisible: viewModel.inputText.isEmpty)
+            }.layoutPriority(1)
+            HStack(spacing: 12) {
+                attachButton
+                skillMenu
+                connection
+                dictationControl
+                Spacer(minLength: 0)
+                if let err = viewModel.sttErrorMessage {
+                    if err == SpeechRecognitionError.microphoneDenied.errorDescription {
+                        PermissionButton(kind: .microphone)
+                    } else if err == SpeechRecognitionError.speechRecognitionDenied.errorDescription {
+                        PermissionButton(kind: .speech)
+                    }
+                    Text(err)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                        .help(err)
+                } else if viewModel.isRecording {
+                    Text("Listening… · \(activeMicName)")
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                        .lineLimit(1)
+                        .help(activeMicName)
                 }
-            }
-            if !compact {
-                HStack(spacing: 12) {
-                    attachButton
-                    skillMenu
-                    connection
-                    dictationControl
-                    Spacer(minLength: 0)
-                    if let err = viewModel.sttErrorMessage {
-                        Text(err)
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                            .lineLimit(1)
-                            .help(err)
-                    } else if viewModel.isRecording {
-                        Text("Listening… · \(activeMicName)")
-                            .font(.caption2)
-                            .foregroundStyle(.red)
-                            .lineLimit(1)
-                            .help(activeMicName)
-                    }
-                    if session.running {
-                        Button("Stop") { session.stop() }
-                    } else {
-                        Button(action: submit) {
-                            HStack {
-                                Text(viewModel.isRecording ? "Finish" : "Run")
-                                Image(systemName: "return")
-                            }.font(.body.weight(.medium)).padding(.horizontal, 14).frame(height: 31)
-                                .foregroundStyle(.white).background(Color.accentColor, in: .rect(cornerRadius: 8))
-                        }.buttonStyle(.plain).disabled(pendingDrops > 0)
-                    }
+                if session.running {
+                    Button("Stop") { session.stop() }
+                } else {
+                    Button(action: submit) {
+                        HStack {
+                            Text(viewModel.isRecording ? "Finish" : "Run")
+                            Image(systemName: "return")
+                        }.font(.body.weight(.medium)).padding(.horizontal, 14).frame(height: 31)
+                            .foregroundStyle(.white).background(Color.accentColor, in: .rect(cornerRadius: 8))
+                    }.buttonStyle(.plain).disabled(pendingDrops > 0)
                 }
             }
         }
@@ -528,7 +536,7 @@ struct InputView: View {
     private var attachButton: some View {
         iconButton(systemName: "plus", help: "Attach files") { importFiles = true }
             .frame(width: 30, height: 30)
-            .background(Color.primary.opacity(compact ? 0 : 0.06), in: .rect(cornerRadius: 8))
+            .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 8))
     }
 
     // MARK: - Language row
@@ -676,7 +684,7 @@ struct InputView: View {
         }
         guard !entries.isEmpty else { return }
         let group = CardBatch(entries: entries)
-        if entries.contains(where: { $0.1.batches > 0 || $0.1.privateSession && !$0.1.provider.isLocal }) {
+        if entries.contains(where: { $0.0.session.requiresReview($0.1) }) {
             batch = group
         } else {
             execute(group)

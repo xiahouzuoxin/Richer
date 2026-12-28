@@ -127,7 +127,7 @@ final class Coordinator {
             // triggers an async system prompt; if it says "not yet trusted" we route
             // the user to System Settings instead of running with no pixels.
             if !ScreenCaptureGuard.isTrusted {
-                ScreenCaptureGuard.requestTrust()
+                if PermissionKind.screen.canRequest { await PermissionKind.screen.request() }
                 openPopup(
                     with: "",
                     intent: .dictionary,

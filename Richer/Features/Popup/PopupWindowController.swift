@@ -21,7 +21,7 @@ final class PopupWindowController {
         let hosting = NSHostingView(rootView: view)
         hosting.translatesAutoresizingMaskIntoConstraints = false
 
-        let panelRect = NSRect(x: 0, y: 0, width: 620, height: 380)
+        let panelRect = NSRect(x: 0, y: 0, width: 510, height: 342)
         let panel = PopupPanel(contentRect: panelRect, canBecomeKey: true)
 
         let container = NSView(frame: panelRect)
@@ -31,9 +31,9 @@ final class PopupWindowController {
             hosting.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             hosting.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             hosting.topAnchor.constraint(equalTo: container.topAnchor),
-            hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+            hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
-        panel.contentMinSize = NSSize(width: 620, height: 320)
+        panel.contentMinSize = NSSize(width: 480, height: 320)
         panel.contentView = container
 
         let placed = clamp(origin: point, panel: panel)
@@ -52,11 +52,12 @@ final class PopupWindowController {
     }
 
     private func installMonitors() {
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
+            [weak self] _ in
             Task { @MainActor in if self?.panel?.attachedSheet == nil { self?.dismiss() } }
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            if event.keyCode == 53, self?.panel?.attachedSheet == nil {
+            if event.keyCode == 53, event.window === self?.panel, self?.panel?.attachedSheet == nil {
                 Task { @MainActor in if self?.panel?.attachedSheet == nil { self?.dismiss() } }
                 return nil
             }
@@ -66,7 +67,9 @@ final class PopupWindowController {
 
     private func removeMonitors() {
         [localMonitor, globalMonitor, keyMonitor].forEach { if let m = $0 { NSEvent.removeMonitor(m) } }
-        localMonitor = nil; globalMonitor = nil; keyMonitor = nil
+        localMonitor = nil
+        globalMonitor = nil
+        keyMonitor = nil
     }
 
     private func clamp(origin: NSPoint, panel: NSPanel) -> NSPoint {

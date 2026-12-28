@@ -91,18 +91,20 @@ struct SkillsView: View {
     }
 
     var body: some View {
-        HStack {
-            VStack {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
                 List(library.list) { skill in
                     Button {
                         item = skill
                     } label: {
                         Label(skill.displayName, systemImage: skill.symbol)
                             .foregroundStyle(skill.enabled ? Color.primary : .secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()).padding(
+                                .vertical, 4)
                     }.buttonStyle(.plain).listRowBackground(
                         item.id == skill.id ? Color.accentColor.opacity(0.15) : .clear)
-                }
+                }.listStyle(.sidebar)
+                Divider()
                 HStack {
                     Button {
                         item = Skill(name: "")
@@ -120,52 +122,67 @@ struct SkillsView: View {
                         item.name += " copy"
                         item.direct = false
                     }
-                }
-            }.frame(width: 175)
-            Form {
-                Toggle("Enabled", isOn: $item.enabled)
-                TextField("Name", text: $item.name)
-                if item.id == "refine" || item.id == "reply" {
-                    Text("Edit the built-in prompts in Writing.").font(.caption).foregroundStyle(.secondary)
-                }
-                if !["translate", "refine", "reply", "dictionary"].contains(item.id) {
-                    Section("Instructions · {{input}} and {{materials}}") {
-                        TextEditor(text: $item.instruction).frame(minHeight: 72).font(.body)
+                }.padding(10)
+            }.frame(width: 184)
+            Divider()
+            VStack(spacing: 0) {
+                Form {
+                    Section {
+                        TextField("Name", text: $item.name)
+                        Toggle("Enabled", isOn: $item.enabled)
+                    } header: {
+                        Label(
+                            item.name.isEmpty ? String(localized: "New skill") : item.displayName,
+                            systemImage: item.symbol
+                        )
+                        .font(.title3.weight(.semibold)).foregroundStyle(.primary)
                     }
-                    Stepper("Minimum inputs: \(item.minItems)", value: $item.minItems, in: 1...8)
-                    HStack {
-                        ForEach(["Text", "PDF", "Image"], id: \.self) { type in
-                            Toggle(
-                                type,
-                                isOn: Binding(
-                                    get: { item.types.contains(type) },
-                                    set: {
-                                        if $0 { item.types.insert(type) } else { item.types.remove(type) }
-                                    }))
+                    if item.id == "refine" || item.id == "reply" {
+                        Text("Edit the built-in prompts in Writing.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if !["translate", "refine", "reply", "dictionary"].contains(item.id) {
+                        Section("Instructions · {{input}} and {{materials}}") {
+                            TextEditor(text: $item.instruction).frame(minHeight: 88).font(.body)
+                                .scrollContentBackground(.hidden)
+                        }
+                        Stepper("Minimum inputs: \(item.minItems)", value: $item.minItems, in: 1...8)
+                        HStack {
+                            ForEach(["Text", "PDF", "Image"], id: \.self) { type in
+                                Toggle(
+                                    LocalizedStringKey(type),
+                                    isOn: Binding(
+                                        get: { item.types.contains(type) },
+                                        set: {
+                                            if $0 { item.types.insert(type) } else { item.types.remove(type) }
+                                        }))
+                            }
+                        }
+                        Picker("Output", selection: $item.format) {
+                            ForEach(["Automatic", "Table", "Bullets", "Markdown", "JSON"], id: \.self) {
+                                Text(LocalizedStringKey($0)).tag($0)
+                            }
+                        }
+                        Picker("Icon", selection: $item.symbol) {
+                            ForEach(
+                                [
+                                    "sparkles", "globe", "book", "doc.on.doc", "list.bullet", "wand.and.stars",
+                                    "arrowshape.turn.up.left",
+                                ], id: \.self
+                            ) { Image(systemName: $0).tag($0) }
                         }
                     }
-                    Picker("Output", selection: $item.format) {
-                        ForEach(["Automatic", "Table", "Bullets", "Markdown", "JSON"], id: \.self) { Text($0) }
+                    if item.id != "dictionary" {
+                        Picker("Model", selection: $item.providerID) {
+                            Text("Default").tag(UUID?.none)
+                            ForEach(store.providers.filter(\.kind.isLLMKind)) { Text($0.label).tag(Optional($0.id)) }
+                        }
                     }
-                    Picker("Icon", selection: $item.symbol) {
-                        ForEach(
-                            [
-                                "sparkles", "globe", "book", "doc.on.doc", "list.bullet", "wand.and.stars",
-                                "arrowshape.turn.up.left",
-                            ], id: \.self
-                        ) { Image(systemName: $0).tag($0) }
+                    Toggle("Run text selections immediately", isOn: $item.direct)
+                    if library.list.contains(where: { $0.id == item.id }) {
+                        ShortcutRecorder(name: item.shortcut, label: "Shortcut", library: library).id(item.id)
                     }
-                }
-                if item.id != "dictionary" {
-                    Picker("Model", selection: $item.providerID) {
-                        Text("Default").tag(UUID?.none)
-                        ForEach(store.providers.filter(\.kind.isLLMKind)) { Text($0.label).tag(Optional($0.id)) }
-                    }
-                }
-                Toggle("Run text selections immediately", isOn: $item.direct)
-                if library.list.contains(where: { $0.id == item.id }) {
-                    ShortcutRecorder(name: item.shortcut, label: "Shortcut", library: library).id(item.id)
-                }
+                }.formStyle(.grouped).toggleStyle(.switch)
+                Divider()
                 HStack {
                     if let initial = Skill.defaults.first(where: { $0.id == item.id }) {
                         Button("Restore default") { item = initial }
@@ -173,8 +190,8 @@ struct SkillsView: View {
                     Spacer()
                     if let trySkill { Button("Try…") { trySkill(item) }.disabled(!valid) }
                     Button("Save") { library.save(item) }.disabled(!valid).buttonStyle(.borderedProminent)
-                }
-            }.formStyle(.grouped)
+                }.padding(12)
+            }
         }.confirmationDialog("Delete skill and disable its linked cards?", isPresented: $deleting) {
             Button("Delete", role: .destructive) {
                 library.remove(item)

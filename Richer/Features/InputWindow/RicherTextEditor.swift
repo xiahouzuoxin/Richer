@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import os
 
 /// Multi-line text editor that:
 /// - Becomes first responder on appear (auto-focus).
@@ -9,6 +10,10 @@ struct RicherTextEditor: NSViewRepresentable {
     @Binding var text: String
     var placeholder: String
     var onSubmit: () -> Void
+    var onPaste: ((NSPasteboard) -> Bool)? = nil
+    var onEscape: (() -> Void)? = nil
+    var onDown: (() -> Void)? = nil
+    var onUp: (() -> Bool)? = nil
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = RicherInputTextView.scrollableTextView()
@@ -20,8 +25,9 @@ struct RicherTextEditor: NSViewRepresentable {
         guard let textView = scrollView.documentView as? NSTextView else {
             return scrollView
         }
+        (textView as? RicherInputTextView)?.accept = onPaste
         textView.delegate = context.coordinator
-        textView.font = NSFont.systemFont(ofSize: 14)
+        textView.font = NSFont.systemFont(ofSize: 17)
         textView.isRichText = false
         textView.allowsUndo = true
         textView.drawsBackground = false
@@ -34,8 +40,10 @@ struct RicherTextEditor: NSViewRepresentable {
 
         context.coordinator.textView = textView
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            textView.window?.makeFirstResponder(textView)
+        DispatchQueue.main.async {
+            if textView.window?.makeFirstResponder(textView) == true {
+                OSSignposter(subsystem: "com.zuoxin.Richer", category: "Interaction").emitEvent("Editor focused")
+            }
         }
 
         return scrollView
@@ -67,6 +75,15 @@ struct RicherTextEditor: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if !textView.hasMarkedText() {
+                if commandSelector == #selector(NSResponder.cancelOperation(_:)), let action = parent.onEscape {
+                    action()
+                    return true
+                }
+                if commandSelector == #selector(NSResponder.moveUp(_:)), parent.onUp?() == true { return true }
+                if commandSelector == #selector(NSResponder.moveDown(_:)), textView.selectedRange().location == textView.string.utf16.count,
+                   let action = parent.onDown { action(); return true }
+            }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 // Return confirms an IME candidate before it can submit a card.
                 if textView.hasMarkedText() { return false }
@@ -86,6 +103,14 @@ struct RicherTextEditor: NSViewRepresentable {
 /// Report the real overlay level to the text input system so it can place its
 /// candidate UI above Richer, including when another app owns the active Space.
 final class RicherInputTextView: NSTextView {
+    var accept: ((NSPasteboard) -> Bool)?
+    override func paste(_ sender: Any?) {
+        if accept?(.general) != true { super.paste(sender) }
+    }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if accept?(sender.draggingPasteboard) == true { return true }
+        return super.performDragOperation(sender)
+    }
     override var needsPanelToBecomeKey: Bool { true }
 
     override func windowLevel() -> Int {

@@ -14,9 +14,7 @@ struct ChatGPTProvider: LLMClient {
                     http.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     http.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     let instructions = request.messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
-                    let input = request.messages.filter { $0.role != .system }.map {
-                        ["role": $0.role.rawValue, "content": $0.content]
-                    }
+                    let input = request.wireMessages(.responses)
                     var body: [String: Any] = ["model": request.model, "input": input, "store": false, "stream": true]
                     if !instructions.isEmpty { body["instructions"] = instructions }
                     http.httpBody = try JSONSerialization.data(withJSONObject: body)

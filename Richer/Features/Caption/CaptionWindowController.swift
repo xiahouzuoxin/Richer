@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor
 final class CaptionWindowController {
     private var panel: CaptionPanel?
-    private var viewModel: CaptionViewModel?
+    private(set) var viewModel: CaptionViewModel?
     private var keyMonitor: Any?
 
     /// Toggle: if the bar is already up, close it. Otherwise show.
@@ -25,8 +25,7 @@ final class CaptionWindowController {
             },
             onSendToInput: { [weak coordinator, weak self] in
                 guard let text = self?.viewModel?.displayText, !text.isEmpty else { return }
-                self?.close()
-                coordinator?.openInputWindow(intent: .refine, prefilledText: text)
+                coordinator?.openInputWindow(prefilledText: text)
             },
             onClose: { [weak self] in
                 self?.close()

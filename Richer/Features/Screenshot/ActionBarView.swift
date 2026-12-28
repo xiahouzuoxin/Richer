@@ -5,7 +5,7 @@ struct ActionBarView: View {
     var onAction: (Action) -> Void
 
     enum Action {
-        case refine, translate, reply, dictionary, copy
+        case refine, translate, reply, dictionary, copy, attach
     }
 
     var body: some View {
@@ -17,6 +17,7 @@ struct ActionBarView: View {
                 actionButton(.refine, label: "Refine", systemImage: "wand.and.stars")
                 actionButton(.reply, label: "Reply", systemImage: "arrowshape.turn.up.left")
                 actionButton(.dictionary, label: "Dictionary", systemImage: "book")
+                actionButton(.attach, label: "Attach", systemImage: "paperclip")
                 actionButton(.copy, label: "Copy", systemImage: "doc.on.doc")
             }
         }

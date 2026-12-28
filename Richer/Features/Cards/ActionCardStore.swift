@@ -73,6 +73,9 @@ final class ActionCardStore {
         guard let data = UserDefaults.standard.data(forKey: storageKey),
               let decoded = try? JSONDecoder().decode([ActionCard].self, from: data)
         else { return }
+        if UserDefaults.standard.data(forKey: "richer.cards.preAgent") == nil {
+            UserDefaults.standard.set(data, forKey: "richer.cards.preAgent")
+        }
         cards = decoded
     }
 
@@ -93,6 +96,7 @@ private struct CardSignature: Hashable {
         case .refine(let mode): hasher.combine("refine"); hasher.combine(mode)
         case .translate: hasher.combine("translate")
         case .reply: hasher.combine("reply")
+        case .skill(let id): hasher.combine(id)
         case .dictionary: hasher.combine("dictionary")
         }
     }

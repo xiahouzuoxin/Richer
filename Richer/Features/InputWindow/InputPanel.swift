@@ -12,7 +12,10 @@ final class InputPanel: NSPanel {
             backing: .buffered,
             defer: false
         )
-        self.titleVisibility = .visible
+        self.titleVisibility = .hidden
+        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            standardWindowButton(type)?.isHidden = true
+        }
         self.titlebarAppearsTransparent = true
         self.isMovableByWindowBackground = true
         self.isFloatingPanel = true

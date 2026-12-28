@@ -2,22 +2,23 @@ import SwiftUI
 import KeyboardShortcuts
 
 struct HotkeysSettingsView: View {
+    @Environment(Coordinator.self) private var coordinator
     var body: some View {
         Form {
             Section("Selection") {
-                KeyboardShortcuts.Recorder("Translate selection", name: .selectionTranslate)
-                KeyboardShortcuts.Recorder("Refine selection", name: .selectionRefine)
-                KeyboardShortcuts.Recorder("Reply to selection", name: .selectionReply)
-                KeyboardShortcuts.Recorder("Look up selection", name: .selectionDictionary)
+                ShortcutRecorder(name: .selectionTranslate, label: "Translate selection", library: coordinator.skills)
+                ShortcutRecorder(name: .selectionRefine, label: "Refine selection", library: coordinator.skills)
+                ShortcutRecorder(name: .selectionReply, label: "Reply to selection", library: coordinator.skills)
+                ShortcutRecorder(name: .selectionDictionary, label: "Look up selection", library: coordinator.skills)
             }
             Section("Screen") {
-                KeyboardShortcuts.Recorder("Capture & lookup region", name: .screenshotOCR)
+                ShortcutRecorder(name: .screenshotOCR, label: "Capture & lookup region", library: coordinator.skills)
             }
             Section("Captions") {
-                KeyboardShortcuts.Recorder("Toggle captions bar", name: .captionBar)
+                ShortcutRecorder(name: .captionBar, label: "Toggle captions bar", library: coordinator.skills)
             }
             Section("Input window") {
-                KeyboardShortcuts.Recorder("Open input window", name: .inputWindow)
+                ShortcutRecorder(name: .inputWindow, label: "Open input window", library: coordinator.skills)
             }
         }
         .formStyle(.grouped)

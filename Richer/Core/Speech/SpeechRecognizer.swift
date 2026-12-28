@@ -47,8 +47,7 @@ final class SpeechRecognizer {
     /// (with the final transcription) or when the recognizer signals `isFinal`.
     ///
     /// If `deviceUID` is non-nil, route audio through that specific input device
-    /// (matched via CoreAudio). If nil — or if the requested device is no longer
-    /// present — fall back to whatever the OS has set as the default input.
+    /// (matched via CoreAudio). A nil ID follows the system input.
     func start(
         locale: String,
         deviceUID: String? = nil,
@@ -68,19 +67,23 @@ final class SpeechRecognizer {
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
+        guard recognizer.supportsOnDeviceRecognition || UserDefaults.standard.bool(forKey: "richer.allowNetworkSpeech") else {
+            lastError = SpeechRecognitionError.recognizerUnavailable(locale).errorDescription
+            return
         }
+        request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         self.request = request
 
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
 
-        // Pin the engine to a specific input device when the user picked one. Silently
-        // falls back to the OS default if the device went away (e.g., USB unplugged).
-        if let deviceUID,
-           let audioDeviceID = AudioDeviceList.audioDeviceID(for: deviceUID),
-           let audioUnit = inputNode.audioUnit {
+        // Pin the engine to a specific input device when the user picked one. Do not switch inputs without consent.
+        if let deviceUID {
+            guard let audioDeviceID = AudioDeviceList.audioDeviceID(for: deviceUID),
+                  let audioUnit = inputNode.audioUnit else {
+                lastError = "Selected microphone disconnected. Choose System default."
+                return
+            }
             var id = audioDeviceID
             let result = AudioUnitSetProperty(
                 audioUnit,
@@ -91,11 +94,16 @@ final class SpeechRecognizer {
                 UInt32(MemoryLayout<AudioDeviceID>.size)
             )
             if result != noErr {
-                NSLog("[Richer] failed to pin AVAudioEngine input to device \(deviceUID) (OSStatus \(result)); using default")
+                lastError = "Cannot open selected microphone. Choose System default."
+                return
             }
         }
 
         let format = inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            lastError = "Microphone unavailable. Choose a different input."
+            return
+        }
         // 1024 frames @ 44.1kHz ≈ 23ms per buffer — plenty of granularity for partials.
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak request] buffer, _ in
             request?.append(buffer)
@@ -116,7 +124,7 @@ final class SpeechRecognizer {
 
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor in
-                guard let self, self.isRecording else { return } // ignore late callbacks after manual stop()
+                guard let self, self.isRecording, self.request === request else { return } // ignore late callbacks after manual stop()
                 if let result {
                     let text = result.bestTranscription.formattedString
                     self.partial = text
@@ -146,8 +154,6 @@ final class SpeechRecognizer {
         guard isRecording else { return }
         let lastPartial = partial
         request?.endAudio()
-        audioEngine?.stop()
-        audioEngine?.inputNode.removeTap(onBus: 0)
         task?.cancel()
         finalize(with: lastPartial)
     }
@@ -156,12 +162,15 @@ final class SpeechRecognizer {
     /// `isRecording` is set to false FIRST so any in-flight task callback exits early.
     private func finalize(with text: String) {
         isRecording = false
+        audioEngine?.stop()
+        audioEngine?.inputNode.removeTap(onBus: 0)
         task = nil
         request = nil
         audioEngine = nil
-        finalHandler?(text)
+        let completion = finalHandler
         partialHandler = nil
         finalHandler = nil
         partial = ""
+        completion?(text)
     }
 }

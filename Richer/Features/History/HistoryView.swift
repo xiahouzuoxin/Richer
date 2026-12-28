@@ -82,6 +82,7 @@ private struct HistoryRow: View {
         case .refine: "wand.and.stars"
         case .translate: "globe"
         case .reply: "arrowshape.turn.up.left"
+        case .agent: "sparkles"
         case .dictionary: "book"
         }
     }
@@ -91,6 +92,7 @@ private struct HistoryRow: View {
         case .refine: String(localized: "Refine • \(entry.refineOptions.label)")
         case .reply: String(localized: "Reply")
         case .translate: String(localized: "Translate → \(entry.modeOrTargetLang)")
+        case .agent: "Richer · \(entry.modeOrTargetLang)"
         case .dictionary: String(localized: "Dictionary • \(entry.modeOrTargetLang)")
         }
     }

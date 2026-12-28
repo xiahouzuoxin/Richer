@@ -1,0 +1,237 @@
+import AppKit
+import ImageIO
+import Observation
+import PDFKit
+
+struct Material: Identifiable, Sendable {
+    enum Source: Sendable {
+        case file(URL)
+        case image(Data)
+        case selection(String)
+    }
+    let id = UUID()
+    let name: String
+    let source: Source
+    var text = ""
+    var bytes = 0
+    var pages = 0
+    var error: String?
+    var ready = false
+    var jpeg: Data?
+    var includeImage = false
+    var range: ClosedRange<Int>?
+    var type: String {
+        switch source {
+        case .selection: "Text"
+        case .image: "Image"
+        case .file(let url):
+            switch url.pathExtension.lowercased() {
+            case "pdf": "PDF"
+            case "md", "markdown", "txt": "Text"
+            default: "Image"
+            }
+        }
+    }
+    var usable: Bool { ready && error == nil && (!text.isEmpty || (includeImage && jpeg != nil)) }
+    var payload: String { "[\(name)]\n" + text }
+}
+
+struct TaskIssue: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+actor MaterialReader {
+    static let shared = MaterialReader()
+    static let maxBytes = 20 * 1024 * 1024
+
+    func read(_ source: Material) async throws -> Material {
+        var item = source
+        let data: Data
+        switch source.source {
+        case .selection(let value):
+            item.text = value
+            item.ready = true
+            return item
+        case .image(let bytes): data = bytes
+        case .file(let url):
+            let attrs = try url.resourceValues(forKeys: [
+                .isRegularFileKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey,
+            ])
+            guard attrs.isRegularFile == true else { throw TaskIssue("Choose a file, not a folder.") }
+            guard attrs.ubiquitousItemDownloadingStatus != .notDownloaded else {
+                throw TaskIssue("Download in Finder first.")
+            }
+            guard (attrs.fileSize ?? 0) <= Self.maxBytes else {
+                throw TaskIssue(String(localized: "File exceeds 20 MB."))
+            }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            data = try handle.read(upToCount: Self.maxBytes + 1) ?? Data()
+        }
+        try Task.checkCancellation()
+        guard data.count <= Self.maxBytes else { throw TaskIssue(String(localized: "File exceeds 20 MB.")) }
+        item.bytes = data.count
+        switch item.type {
+        case "Text":
+            guard let text = String(data: data, encoding: .utf8), !text.contains("\0") else {
+                throw TaskIssue("Use UTF-8 text.")
+            }
+            item.text = text
+        case "PDF":
+            guard let doc = PDFDocument(data: data), !doc.isLocked else {
+                throw TaskIssue("Unlock or repair the PDF first.")
+            }
+            guard doc.pageCount > 0 else { throw TaskIssue("Empty PDF.") }
+            item.pages = doc.pageCount
+            let range = item.range ?? 1...doc.pageCount
+            guard range.lowerBound > 0, range.upperBound <= doc.pageCount, range.count <= 100 else {
+                throw TaskIssue("Choose up to 100 valid pages.")
+            }
+            for number in range {
+                try Task.checkCancellation()
+                guard let page = doc.page(at: number - 1) else { throw TaskIssue("Cannot load page \(number).") }
+                var text = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if text.isEmpty {
+                    let thumb = page.thumbnail(of: CGSize(width: 1440, height: 1920), for: .mediaBox)
+                    guard let image = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                        throw TaskIssue("Cannot render page \(number).")
+                    }
+                    do { text = try await OCRService.recognize(image) } catch OCRError.noText {
+                        text = "[No text detected]"
+                    }
+                }
+                item.text += "[p.\(number)]\n\(text)\n"
+                guard item.text.utf8.count <= Self.maxBytes else { throw TaskIssue("Choose fewer pages.") }
+            }
+        default:
+            guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+                let image = CGImageSourceCreateThumbnailAtIndex(
+                    src, 0,
+                    [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 2048,
+                    ] as CFDictionary)
+            else { throw TaskIssue("Unsupported file. Use text, Markdown, PDF or an image.") }
+            item.jpeg = NSBitmapImageRep(cgImage: image).representation(
+                using: .jpeg, properties: [.compressionFactor: 0.87])
+            do { item.text = try await OCRService.recognize(image) } catch OCRError.noText { item.text = "" }
+        }
+        item.text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !item.text.isEmpty || item.jpeg != nil else { throw TaskIssue("No content found.") }
+        item.ready = true
+        return item
+    }
+}
+
+@Observable @MainActor
+final class Materials {
+    private(set) var items: [Material] = []
+    var notice: String?
+    private var reads: [UUID: Task<Void, Never>] = [:]
+    var revision = UUID()
+    var removal = UUID()
+    var issue: String? {
+        if items.contains(where: { !$0.usable }) {
+            return String(localized: "Wait for files, include images or remove unavailable items.")
+        }
+        if items.reduce(0, { $0 + $1.bytes }) > 50 * 1024 * 1024 { return "Total exceeds 50 MB." }
+        if items.reduce(0, { $0 + ($1.range?.count ?? $1.pages) }) > 100 { return "Select at most 100 PDF pages." }
+        return notice
+    }
+
+    func add(_ incoming: [Material]) {
+        for item in incoming {
+            if case .file(let url) = item.source,
+                items.contains(where: {
+                    if case .file(let existing) = $0.source {
+                        return existing.standardizedFileURL == url.standardizedFileURL
+                    }
+                    return false
+                })
+            {
+                continue
+            }
+            guard items.count < 8 else {
+                notice = "Only 8 items fit. Review the list before continuing."
+                break
+            }
+            revision = UUID()
+            items.append(item)
+            load(item)
+        }
+    }
+
+    func load(_ item: Material, range: ClosedRange<Int>? = nil) {
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        if items[index].ready { removal = UUID() }
+        reads[item.id]?.cancel()
+        revision = UUID()
+        var pending = item
+        pending.text = ""
+        pending.error = nil
+        pending.range = range
+        pending.ready = false
+        items[index] = pending
+        reads[item.id] = Task { [weak self] in
+            var resolved = pending
+            do { resolved = try await MaterialReader.shared.read(pending) } catch {
+                resolved.error = error.localizedDescription
+            }
+            guard !Task.isCancelled, let self, let i = self.items.firstIndex(where: { $0.id == item.id }) else {
+                return
+            }
+            self.items[i] = resolved
+            self.reads[item.id] = nil
+        }
+    }
+
+    func remove(_ id: UUID) {
+        reads.removeValue(forKey: id)?.cancel()
+        items.removeAll { $0.id == id }
+        removal = UUID()
+        revision = UUID()
+    }
+
+    func move(_ id: UUID, by offset: Int) {
+        guard let i = items.firstIndex(where: { $0.id == id }), items.indices.contains(i + offset) else { return }
+        items.swapAt(i, i + offset)
+        revision = UUID()
+    }
+
+    func toggleImage(_ id: UUID) {
+        guard let i = items.firstIndex(where: { $0.id == id }), items[i].jpeg != nil else { return }
+        items[i].includeImage.toggle()
+        if !items[i].includeImage { removal = UUID() }
+        revision = UUID()
+    }
+
+    func clear() {
+        reads.values.forEach { $0.cancel() }
+        reads.removeAll()
+        items.removeAll()
+        notice = nil
+        removal = UUID()
+        revision = UUID()
+    }
+}
+
+extension Material {
+    static func files(_ urls: [URL]) -> [Material] {
+        urls.filter(\.isFileURL).map { Material(name: $0.lastPathComponent, source: .file($0)) }
+    }
+
+    @MainActor static func pasteboard(_ board: NSPasteboard) -> [Material] {
+        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+            !urls.isEmpty
+        {
+            return files(urls)
+        }
+        if let data = board.data(forType: .png) ?? board.data(forType: .tiff) {
+            return [Material(name: "Image", source: .image(data))]
+        }
+        return []
+    }
+}

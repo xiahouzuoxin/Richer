@@ -14,16 +14,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fatalError("Could not create ModelContainer: \(error)")
         }
     }()
+    private var statusItem: StatusItemController?
     private let servicesHandler = ServicesHandler()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(UserDefaults.standard.bool(forKey: "richer.showDockIcon") ? .regular : .accessory)
         NSApp.servicesProvider = servicesHandler
         servicesHandler.coordinator = coordinator
         NSUpdateDynamicServices()
 
         coordinator.modelContainer = modelContainer
         coordinator.start()
+        statusItem = StatusItemController(coordinator: coordinator, container: modelContainer)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -14,7 +14,7 @@ final class PopupWindowController {
         dismiss()
 
         let view = PopupView(viewModel: viewModel) { [weak self] in
-            Task { @MainActor in self?.dismiss() }
+            Task { @MainActor in if self?.panel?.attachedSheet == nil { self?.dismiss() } }
         }
         .modelContainer(modelContainer)
 
@@ -53,11 +53,11 @@ final class PopupWindowController {
 
     private func installMonitors() {
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor in self?.dismiss() }
+            Task { @MainActor in if self?.panel?.attachedSheet == nil { self?.dismiss() } }
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            if event.keyCode == 53 {
-                Task { @MainActor in self?.dismiss() }
+            if event.keyCode == 53, self?.panel?.attachedSheet == nil {
+                Task { @MainActor in if self?.panel?.attachedSheet == nil { self?.dismiss() } }
                 return nil
             }
             return event

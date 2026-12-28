@@ -56,15 +56,4 @@ struct TranslateService {
         }
         return settings.primaryTarget
     }
-
-    func stream(text: String, provider: ProviderConfig, targetOverride: String? = nil, sourceOverride: String? = nil) throws -> (AsyncThrowingStream<TextDelta, Error>, String) {
-        let target = resolveTargetLanguage(for: text, targetOverride: targetOverride, sourceOverride: sourceOverride)
-        let client = try providerStore.makeClient(for: provider)
-        let context = [
-            "targetLanguage": LanguageDetector.displayName(for: target)
-        ]
-        let messages = DefaultPrompts.translate.messages(for: text, additionalContext: context)
-        let request = LLMRequest(model: provider.defaultModel, messages: messages, temperature: 0.2)
-        return (client.stream(request), target)
-    }
 }

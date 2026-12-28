@@ -38,7 +38,7 @@ struct OllamaProvider: LLMClient {
 
         let body: [String: Any] = [
             "model": req.model,
-            "messages": req.messages.map { ["role": $0.role.rawValue, "content": $0.content] },
+            "messages": req.wireMessages(.ollama),
             "stream": true,
             "options": ["temperature": req.temperature]
         ]

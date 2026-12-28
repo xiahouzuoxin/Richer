@@ -22,9 +22,7 @@ struct CaptionView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 14)
         .frame(width: 760)
-        // Translucent dark bar (YouTube-caption style) — lets the underlying app
-        // show through while keeping the text comfortably readable via the shadow.
-        .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 14))
+        .background(.regularMaterial, in: .rect(cornerRadius: 14))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
@@ -152,9 +150,7 @@ struct CaptionView: View {
                     proxy.scrollTo("captionTail", anchor: .bottom)
                 }
                 .onChange(of: viewModel.displayText) {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        proxy.scrollTo("captionTail", anchor: .bottom)
-                    }
+                    proxy.scrollTo("captionTail", anchor: .bottom)
                 }
             }
         }

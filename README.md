@@ -1,6 +1,18 @@
 # Richer
 
-A free, Bob-style **macOS translation & writing assistant** that lives in the menu bar. Refine, translate, look up, **read aloud**, **dictate**, or **caption** any text — through the LLM provider and dictionary of your choice.
+A native macOS task panel for text, images and documents. Richer uses SwiftUI, AppKit, Vision, Speech and PDFKit. Requires macOS 14 or later.
+
+## 0.4 preview
+
+- Press **⌥A** to open Richer. Supported applications expose selected text via Accessibility. Finder selection and dedicated action shortcuts can use the copy fallback. Enable **General → Open without selection** for an empty launch.
+- Drop files on the panel or menu bar icon, use **＋**, or paste. Click an attachment to preview extracted text, select PDF pages or include a vision image. Use the context menu to reorder or retry. Vision images are converted to JPEG, up to 2048 pixels on the longest side.
+- Choose a connection directly in the panel. Sign in through ChatGPT’s browser authorization, enter an API token, or use Ollama. **Test connection** queries the model list without sending your draft. Availability depends on the account and endpoint. **Use as default** changes the persistent choice.
+- Type a question and press Return, or use **/** to filter skills. Shift-Return inserts a newline. Escape closes the skill list, stops a running task or hides the panel. Use **New task** to clear conversation context. The close button discards the current task.
+- Create skills in **Skills**, save, then record a global shortcut. **Compare cards** retains the previous input-window workflow. Each card can also run a custom skill. Existing language, writing, shortcut, provider and card settings are reused.
+- For a second model pass, enable draft review under **…**. Review runs a second request. Long summaries use separate text batches followed by a merge. Failed steps can resume without regenerating completed steps.
+- Remote attachments require review. Attachment sessions skip SwiftData history. Hiding the panel preserves the session in memory. Plain-text tasks use local history. Dictation and captions default to on-device recognition. Optional network fallback for unsupported languages requires an explicit opt-in under General.
+
+Limits per task are 8 items, 20 MiB per file, 50 MiB combined and 100 PDF pages. Ordinary text requests have a 120,000-byte guard. Summaries can split up to 600,000 source bytes. Actual provider limits vary. The model generates citations. Use the source previews to verify them. This preview does not run shell commands, send messages or write back to source apps.
 
 ## Features
 
@@ -17,7 +29,7 @@ A free, Bob-style **macOS translation & writing assistant** that lives in the me
 
 The input window pins one **provider** to one **action** per card (e.g. *Polish · Claude*, *Translate · GLM*). Run multiple cards in parallel and compare results.
 
-![Input window](image/input-window.png)
+![Task panel](image/task-panel.png)
 
 ### Selection popup
 
@@ -42,7 +54,7 @@ All rebindable in *Settings → Hotkeys*.
 
 ### Use your ChatGPT subscription (no API key)
 
-In **Settings → Providers**, add a provider and choose **ChatGPT (subscription)**. Click **Continue with ChatGPT**, approve plan usage in your browser, select an available model, then **Save** and **Set Active**. Cards can also select this provider directly.
+In the panel’s model menu, choose **Sign in with ChatGPT…**. Click **Continue with ChatGPT**, approve plan usage in your browser, select an available model, then **Save**. Cards can also select this provider directly.
 
 This uses the official [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) flow and Responses API. Your account must be eligible for ChatGPT plan usage; plan and app limits apply. Credentials stay in macOS Keychain and refresh automatically. Each provider keeps its own account registration. **Sign out** clears local tokens and attempts to revoke the renewable session; you can also manage access in ChatGPT Settings. An existing OpenAI API provider still requires its own API key.
 
@@ -117,6 +129,19 @@ tools/tests/run-chatgpt-tests.sh
 
 The browser authorization flow and actual plan eligibility must be verified with your own ChatGPT account.
 
+### Offline regression suite
+
+After generating the project, build the Debug app and run the tests with Xcode 26.4 or later on macOS.
+
+```sh
+xcodebuild -project Richer.xcodeproj -scheme Richer -configuration Debug -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+sh tools/tests/run-refine-tests.sh
+sh tools/tests/run-chatgpt-tests.sh
+tools/tests/run-agent-tests.sh "$PWD/build/Build/Products/Debug"
+```
+
+Agent tests link against the Debug app’s testable dylib and use generated local files, an in-memory history store and scripted model responses. They do not authorize a real account, send documents to a provider, or record audio.
+
 ### Project layout
 
 ```
@@ -134,6 +159,7 @@ Richer/
     Permissions/       # Accessibility / Screen Recording / Mic / Speech
   Features/
     Popup/             # selection-hotkey panel
+    Agent/           # skills, materials, task planning, execution and confirmation
     InputWindow/       # input window with cards + dictation
     Caption/           # floating live-caption bar
     Cards/             # ActionCard model + view models

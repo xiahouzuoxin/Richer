@@ -41,7 +41,7 @@ struct OpenAICompatibleProvider: LLMClient {
 
         let body: [String: Any] = [
             "model": req.model,
-            "messages": req.messages.map { ["role": $0.role.rawValue, "content": $0.content] },
+            "messages": req.wireMessages(.chat),
             "temperature": req.temperature,
             "stream": true,
             "max_tokens": req.maxTokens as Any

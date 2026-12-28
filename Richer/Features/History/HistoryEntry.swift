@@ -6,6 +6,7 @@ enum HistoryKind: String, Codable {
     case translate
     case reply
     case dictionary
+    case agent
 }
 
 @Model

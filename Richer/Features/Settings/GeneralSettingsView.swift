@@ -4,6 +4,8 @@ import AppKit
 struct GeneralSettingsView: View {
     @AppStorage("richer.showDockIcon") private var showDockIcon: Bool = false
 
+    @AppStorage("richer.allowNetworkSpeech") private var networkSpeech = false
+    @AppStorage("richer.blank") private var blank = false
     var body: some View {
         Form {
             Section("Appearance") {
@@ -15,6 +17,7 @@ struct GeneralSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                Toggle("Open without selection", isOn: $blank)
                 LanguageSection()
             }
 
@@ -26,6 +29,7 @@ struct GeneralSettingsView: View {
                 MicrophoneSection()
                 Divider().opacity(0.4)
                 SpeechRecognitionSection()
+                Toggle("Allow Apple to process audio online when on-device recognition is unavailable", isOn: $networkSpeech)
             }
         }
         .formStyle(.grouped)

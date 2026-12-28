@@ -12,21 +12,21 @@ enum StreamFormat: Sendable {
 }
 
 struct StreamingClient {
-    let session: URLSession
-
-    init() {
-        let config = URLSessionConfiguration.default
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 600
-        self.session = URLSession(configuration: config)
-    }
+        return URLSession(configuration: config)
+    }()
 
     func bytes(for request: URLRequest, format: StreamFormat) -> AsyncThrowingStream<StreamLine, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    NSLog("[Richer] LLM request: \(request.httpMethod ?? "?") \(request.url?.absoluteString ?? "?")")
-                    let (bytes, response) = try await session.bytes(for: request)
+                    NSLog("[Richer] LLM request: \(request.httpMethod ?? "?") \(request.url?.host ?? "?")")
+                    let (bytes, response) = try await Self.session.bytes(for: request)
                     if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                         var body = ""
                         for try await line in bytes.lines { body += line + "\n"; if body.count > 2000 { break } }

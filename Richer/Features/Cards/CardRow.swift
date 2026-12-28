@@ -38,6 +38,15 @@ struct CardRow: View {
             }
             .buttonStyle(.plain)
 
+            HStack {
+                ConnectionMenu(store: viewModel.store, selected: viewModel.provider,
+                               dictionary: viewModel.card.action == .dictionary) {
+                    viewModel.session.override = $0
+                    viewModel.reset()
+                }.disabled(viewModel.isStreaming)
+                Spacer()
+                if viewModel.isStreaming { Button("Stop") { viewModel.cancel() } }
+            }.padding(.horizontal, 12).padding(.bottom, 8)
             if viewModel.isExpanded {
                 Divider().opacity(0.5)
                 expandedBody

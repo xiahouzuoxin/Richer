@@ -13,22 +13,17 @@ extension KeyboardShortcuts.Name {
 
 @MainActor
 final class HotkeyManager {
-    func register(
-        onSelectionRefine: @escaping @MainActor () -> Void,
-        onSelectionTranslate: @escaping @MainActor () -> Void,
-        onSelectionReply: @escaping @MainActor () -> Void,
-        onSelectionDictionary: @escaping @MainActor () -> Void,
-        onScreenshotOCR: @escaping @MainActor () -> Void,
-        onCaptionBar: @escaping @MainActor () -> Void,
-        onInputWindow: @escaping @MainActor () -> Void
-    ) {
-        KeyboardShortcuts.onKeyDown(for: .selectionRefine) { onSelectionRefine() }
-        KeyboardShortcuts.onKeyDown(for: .selectionTranslate) { onSelectionTranslate() }
-        KeyboardShortcuts.onKeyDown(for: .selectionReply) { onSelectionReply() }
-        KeyboardShortcuts.onKeyDown(for: .selectionDictionary) { onSelectionDictionary() }
-        KeyboardShortcuts.onKeyDown(for: .screenshotOCR) { onScreenshotOCR() }
-        KeyboardShortcuts.onKeyDown(for: .captionBar) { onCaptionBar() }
-        KeyboardShortcuts.onKeyDown(for: .inputWindow) { onInputWindow() }
+    func register(skills: [Skill], invoke: @escaping @MainActor (Skill) -> Void,
+                  screenshot: @escaping @MainActor () -> Void,
+                  captions: @escaping @MainActor () -> Void,
+                  input: @escaping @MainActor () -> Void) {
+        unregister()
+        for skill in skills where skill.enabled {
+            KeyboardShortcuts.onKeyDown(for: skill.shortcut) { invoke(skill) }
+        }
+        KeyboardShortcuts.onKeyDown(for: .screenshotOCR) { screenshot() }
+        KeyboardShortcuts.onKeyDown(for: .captionBar) { captions() }
+        KeyboardShortcuts.onKeyDown(for: .inputWindow) { input() }
     }
 
     func unregister() {

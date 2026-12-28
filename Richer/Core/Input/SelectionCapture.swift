@@ -15,40 +15,48 @@ enum SelectionCaptureError: LocalizedError {
 
 @MainActor
 final class SelectionCapture {
-    private let pollIntervalNs: UInt64 = 10_000_000   // 10 ms
-    private let timeoutMs: Int = 500
+    private let pollIntervalMs = 10
+    private let timeoutMs = 500
 
-    func captureSelection() async throws -> String {
-        guard AccessibilityGuard.isTrusted else { throw SelectionCaptureError.accessibilityDenied }
+    private var capturing = false
 
-        let pasteboard = NSPasteboard.general
-        let savedItems = snapshot(pasteboard)
-        let initialChange = pasteboard.changeCount
-
-        postCommandC()
-
-        let elapsedLimit = timeoutMs * 1_000_000
-        var elapsed = 0
-        var capturedString: String? = nil
-        while elapsed < elapsedLimit {
-            try await Task.sleep(nanoseconds: pollIntervalNs)
-            elapsed += Int(pollIntervalNs)
-            if pasteboard.changeCount != initialChange {
-                capturedString = pasteboard.string(forType: .string)
-                break
+    func capture(from source: NSRunningApplication?, allowCopy: Bool) async throws -> [Material] {
+        guard !capturing, !IsSecureEventInputEnabled(), AccessibilityGuard.isTrusted else {
+            throw SelectionCaptureError.accessibilityDenied
+        }
+        capturing = true
+        defer { capturing = false }
+        guard let app = source, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { throw SelectionCaptureError.noSelection }
+        let pid = app.processIdentifier
+        if app.bundleIdentifier != "com.apple.finder" {
+            let value = await Task.detached(priority: .userInitiated) { AXFallback.readSelectedText(pid: pid) }.value
+            if let value, !value.isEmpty, !IsSecureEventInputEnabled() {
+                return [Material(name: app.localizedName ?? "Selection", source: .selection(value))]
             }
+            guard allowCopy else { throw SelectionCaptureError.noSelection }
         }
-
-        restore(pasteboard, items: savedItems)
-
-        if let text = capturedString, !text.isEmpty {
-            return text
+        guard app == NSWorkspace.shared.frontmostApplication, !IsSecureEventInputEnabled() else {
+            throw SelectionCaptureError.noSelection
         }
-
-        if let axText = AXFallback.readSelectedText(), !axText.isEmpty {
-            return axText
+        let board = NSPasteboard.general
+        let initial = board.changeCount
+        let saved = snapshot(board)
+        guard board.changeCount == initial else { throw SelectionCaptureError.noSelection }
+        postCommandC()
+        for _ in 0..<(timeoutMs / pollIntervalMs) {
+            try await Task.sleep(for: .milliseconds(Int(pollIntervalMs)))
+            let changed = board.changeCount
+            guard changed != initial else { continue }
+            guard app == NSWorkspace.shared.frontmostApplication else { break }
+            var values = Material.pasteboard(board)
+            if values.isEmpty, let text = board.string(forType: .string), !text.isEmpty {
+                values = [Material(name: app.localizedName ?? "Selection", source: .selection(text))]
+            }
+            guard board.changeCount == changed else { break }
+            restore(board, items: saved)
+            if !values.isEmpty { return values }
+            break
         }
-
         throw SelectionCaptureError.noSelection
     }
 

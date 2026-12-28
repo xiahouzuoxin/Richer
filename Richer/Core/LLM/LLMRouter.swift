@@ -100,7 +100,10 @@ final class ProviderStore {
     private let storageKey = "richer.providers.v1"
     private let activeKey = "richer.activeProviderID.v1"
 
-    init() {
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         load()
     }
 
@@ -122,7 +125,11 @@ final class ProviderStore {
     }
 
     func remove(_ id: UUID) {
+        let account = providers.first { $0.id == id }?.keychainKeyId
         providers.removeAll { $0.id == id }
+        if let account, !providers.contains(where: { $0.keychainKeyId == account }) {
+            KeychainStore.shared.delete(account: account)
+        }
         if activeProviderID == id { activeProviderID = providers.first?.id }
         save()
     }
@@ -184,7 +191,6 @@ final class ProviderStore {
     }
 
     private func load() {
-        let defaults = UserDefaults.standard
         if let data = defaults.data(forKey: storageKey),
            let decoded = try? JSONDecoder().decode([ProviderConfig].self, from: data) {
             providers = decoded
@@ -195,7 +201,6 @@ final class ProviderStore {
     }
 
     private func save() {
-        let defaults = UserDefaults.standard
         if let data = try? JSONEncoder().encode(providers) {
             defaults.set(data, forKey: storageKey)
         }

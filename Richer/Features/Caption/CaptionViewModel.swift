@@ -63,6 +63,7 @@ final class CaptionViewModel {
     // MARK: - Internal
 
     private func startRecording() {
+        guard !isStopping, !userPaused else { return }
         errorMessage = nil
         if !MicrophoneGuard.isTrusted {
             MicrophoneGuard.requestTrust { [weak self] granted in
@@ -84,6 +85,7 @@ final class CaptionViewModel {
             }
             return
         }
+        errorMessage = nil
         recognizer.start(
             locale: sttLocale,
             deviceUID: sttDeviceUID,
@@ -126,6 +128,7 @@ final class CaptionViewModel {
                 self.startRecording()
             }
         )
+        errorMessage = recognizer.lastError
     }
 
     private func refreshDisplay() {

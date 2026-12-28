@@ -89,6 +89,7 @@ struct CardsSettingsView: View {
 }
 
 private struct CardListRow: View {
+    @Environment(Coordinator.self) private var coordinator
     let card: ActionCard
     let providers: [ProviderConfig]
     let onToggleEnabled: (Bool) -> Void
@@ -98,7 +99,7 @@ private struct CardListRow: View {
             Image(systemName: card.action.symbol)
                 .foregroundStyle(card.enabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             VStack(alignment: .leading, spacing: 1) {
-                Text(card.action.label)
+                Text(coordinator.skills.list.first { $0.id == card.action.skillID }?.displayName ?? card.action.label)
                     .font(.body)
                     .foregroundStyle(card.enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                 Text(providers.first { $0.id == card.providerID }?.label ?? "Missing provider")
@@ -124,79 +125,52 @@ private struct CardEditor: View {
     let onSave: (ActionCard) -> Void
 
     @State private var providerID: UUID
-    @State private var actionTag: ActionTag
+    @State private var skillID: String
     @State private var refineOptions: RefineOptions
-
-    enum ActionTag: String, CaseIterable, Identifiable {
-        case translate, refine, reply, dictionary
-        var id: String { rawValue }
-        var label: String {
-            switch self {
-            case .refine: String(localized: "Refine")
-            case .translate: String(localized: "Translate")
-            case .reply: String(localized: "Reply")
-            case .dictionary: String(localized: "Dictionary")
-            }
-        }
-
-        func compatibleProviderKinds(_ kind: ProviderKind) -> Bool {
-            switch self {
-            case .refine, .translate, .reply: kind.isLLMKind
-            case .dictionary: kind.isDictionaryKind
-            }
-        }
-    }
 
     init(card: ActionCard, providers: [ProviderConfig], onSave: @escaping (ActionCard) -> Void) {
         self.card = card
         self.providers = providers
         self.onSave = onSave
         _providerID = State(initialValue: card.providerID)
-        switch card.action {
-        case .refine(let mode):
-            _actionTag = State(initialValue: .refine)
-            _refineOptions = State(initialValue: mode)
-        case .translate:
-            _actionTag = State(initialValue: .translate)
-            _refineOptions = State(initialValue: .polish)
-        case .reply:
-            _actionTag = State(initialValue: .reply)
-            _refineOptions = State(initialValue: .polish)
-        case .dictionary:
-            _actionTag = State(initialValue: .dictionary)
-            _refineOptions = State(initialValue: .polish)
+        _skillID = State(initialValue: card.action.skillID)
+        if case .refine(let options) = card.action { _refineOptions = State(initialValue: options) }
+        else { _refineOptions = State(initialValue: .polish) }
+    }
+
+    private var action: ActionKind {
+        switch skillID {
+        case "refine": .refine(refineOptions)
+        case "translate": .translate
+        case "reply": .reply
+        case "dictionary": .dictionary
+        default: .skill(skillID)
         }
     }
 
     private var filteredProviders: [ProviderConfig] {
-        providers.filter { actionTag.compatibleProviderKinds($0.kind) }
+        providers.filter { action.compatibleProviderKinds($0.kind) }
     }
 
     var body: some View {
         Form {
             Section("Action") {
-                Picker("Action", selection: $actionTag) {
-                    ForEach(ActionTag.allCases) { Text($0.label).tag($0) }
+                Picker("Skill", selection: $skillID) {
+                    ForEach(coordinator.skills.list.filter { $0.enabled }) { Text($0.displayName).tag($0.id) }
                 }
-                .pickerStyle(.menu)
-                .onChange(of: actionTag) { _, newTag in
-                    // If the current provider isn't compatible with the new action,
-                    // pick the first compatible one (or leave unchanged if none).
-                    if let current = providers.first(where: { $0.id == providerID }),
-                       !newTag.compatibleProviderKinds(current.kind),
-                       let firstCompatible = providers.first(where: { newTag.compatibleProviderKinds($0.kind) }) {
-                        providerID = firstCompatible.id
+                .onChange(of: skillID) { _, _ in
+                    if !filteredProviders.contains(where: { $0.id == providerID }), let first = filteredProviders.first {
+                        providerID = first.id
                     }
                 }
-
-                if actionTag == .refine {
+                if skillID == "refine" {
                     RefineOptionsView(options: $refineOptions)
                 }
             }
             Section("Provider") {
                 if filteredProviders.isEmpty {
                     Label(
-                        actionTag == .dictionary
+                        skillID == "dictionary"
                             ? "No dictionary provider configured. Add one in Settings → Providers."
                             : "No LLM provider configured. Add one in Settings → Providers.",
                         systemImage: "exclamationmark.triangle.fill"
@@ -214,13 +188,6 @@ private struct CardEditor: View {
             HStack {
                 Spacer()
                 Button("Save") {
-                    let action: ActionKind
-                    switch actionTag {
-                    case .refine: action = .refine(refineOptions)
-                    case .translate: action = .translate
-                    case .reply: action = .reply
-                    case .dictionary: action = .dictionary
-                    }
                     onSave(ActionCard(id: card.id, providerID: providerID, action: action, enabled: card.enabled))
                 }
                 .buttonStyle(.borderedProminent)

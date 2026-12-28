@@ -1,0 +1,206 @@
+import AppKit
+import PDFKit
+import SwiftData
+import SwiftUI
+
+@testable import Richer
+
+@main struct AgentTests {
+    @MainActor static func main() async throws {
+        _ = NSApplication.shared
+        let display = CGRect(x: -1440, y: 300, width: 1440, height: 900)
+        let crop = ScreenshotCapture.sourceRect(CGRect(x: -1400, y: 1000, width: 200, height: 80), display: display)
+        precondition(crop == CGRect(x: 40, y: 120, width: 200, height: 80))
+        precondition(ScreenshotCapture.sourceRect(CGRect(x: 10, y: 10, width: 2, height: 2), display: display) == nil)
+        print("PASS: ScreenCaptureKit display-local crop and off-screen rejection")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let text = folder.appendingPathComponent("notes.md")
+        try "Release date: June 19".write(to: text, atomically: true, encoding: .utf8)
+        let invalid = folder.appendingPathComponent("binary.txt")
+        try Data([0xff, 0x00]).write(to: invalid)
+        let pdf = folder.appendingPathComponent("plan.pdf")
+        let label = NSTextField(labelWithString: "Release date: June 12")
+        label.frame = NSRect(x: 0, y: 0, width: 320, height: 44)
+        try label.dataWithPDF(inside: label.bounds).write(to: pdf)
+        let suite = "Richer.AgentTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ProviderStore(defaults: defaults)
+        let config = ProviderConfig(
+            id: UUID(), kind: .ollama, label: "Test", baseURL: "https://remote.invalid",
+            defaultModel: "fake", keychainKeyId: nil)
+        store.add(config)
+        defer { store.remove(config.id) }
+        precondition(!config.isLocal)
+        var local = config
+        local.baseURL = "http://127.0.0.1:11434"
+        precondition(local.isLocal)
+        let vm = InputViewModel(
+            providerStore: store, refinePromptStore: RefinePromptStore(), translateSettings: TranslateSettings(),
+            replySettings: ReplySettings(), actionCardStore: ActionCardStore(), library: SkillLibrary())
+        let session = vm.session
+        session.override = config
+        let files = session.materials
+        files.add(Material.files([text, text, invalid, folder, pdf]))
+        for _ in 0..<500 where files.items.contains(where: { !$0.ready && $0.error == nil }) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        precondition(files.items.count == 4 && files.issue != nil)
+        precondition(files.items[1].error != nil && files.items[2].error != nil)
+        files.remove(files.items[2].id)
+        files.remove(files.items[1].id)
+        precondition(files.issue == nil && files.items[1].text.contains("[p.1]"))
+        files.move(files.items[1].id, by: -1)
+        precondition(files.items[0].name == "plan.pdf")
+        session.skill = Skill.defaults.first { $0.id == "compare" }!
+        session.review = true
+        let container = try ModelContainer(
+            for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        session.prepare(vm, context: container.mainContext)
+        guard let plan = session.pending else { fatalError("Remote attachments require review") }
+        precondition(!session.running && plan.requests.count == 2)
+        precondition(plan.original.contains("June 19") && !plan.original.contains(folder.path))
+        files.remove(files.items[0].id)
+        session.run(plan, store: store, context: container.mainContext)
+        precondition(session.error != nil && !session.running)
+        precondition((try? session.makePlan(vm)) == nil)
+        files.clear()
+        files.add(Material.files([text]))
+        files.clear()
+        try await Task.sleep(for: .milliseconds(30))
+        precondition(files.items.isEmpty)
+        print(
+            "PASS: text/PDF, invalid file, folder, dedup, order, cancellation, destination, review, stale approvals and skill constraints"
+        )
+        var request = LLMRequest(
+            model: "fake",
+            messages: [
+                .init(role: .system, content: "system"), .init(role: .user, content: "first"),
+                .init(role: .user, content: "second"),
+            ])
+        request.images = [Data([1, 2, 3])]
+        for format in [LLMRequest.WireFormat.responses, .chat, .claude, .ollama] {
+            let rows = request.wireMessages(format)
+            precondition(JSONSerialization.isValidJSONObject(rows))
+            let body = String(decoding: try JSONSerialization.data(withJSONObject: rows), as: UTF8.self)
+            precondition(body.components(separatedBy: "AQID").count == 2)
+            precondition(rows.dropLast().last?["content"] as? String == "first")
+        }
+        print("PASS: four image request formats, only last user message includes images")
+        let fake = ScriptedClient()
+        let agent = TaskSession { _, _ in fake }
+        agent.override = config
+        agent.review = true
+        vm.inputText = "compare"
+        agent.materials.add(Material.files([text]))
+        for _ in 0..<100 where agent.materials.issue != nil { try await Task.sleep(for: .milliseconds(10)) }
+        agent.prepare(vm, context: container.mainContext)
+        guard let approved = agent.pending else { fatalError("review required") }
+        agent.run(approved, store: store, context: container.mainContext)
+        for _ in 0..<100 where agent.running { try await Task.sleep(for: .milliseconds(5)) }
+        guard let retry = agent.retry else { fatalError("missing checkpoint") }
+        precondition(retry.step == 1 && retry.completed == ["answer 1"])
+        agent.run(retry, store: store, context: container.mainContext)
+        for _ in 0..<100 where agent.running { try await Task.sleep(for: .milliseconds(5)) }
+        precondition(agent.output == "answer 3" && agent.conversation.count == 2)
+        let count = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
+        precondition(count == 0)
+        agent.review = false
+        let followup = try agent.makePlan(vm)
+        precondition(followup.requests[0].messages.contains { $0.content == "answer 3" })
+        agent.run(followup, store: store, context: container.mainContext)
+        try await Task.sleep(for: .milliseconds(10))
+        agent.stop()
+        try await Task.sleep(for: .milliseconds(200))
+        precondition(agent.output.isEmpty && !agent.running)
+        print("PASS: staged streaming, failed-step retry, follow-up, private history, late response cancellation")
+        let lib = SkillLibrary(defaults: defaults)
+        let custom = Skill(
+            name: "Meeting notes", instruction: "Summarize {{materials}} for {{input}}.", providerID: config.id)
+        lib.save(custom)
+        precondition(SkillLibrary(defaults: defaults).list.last == custom)
+        precondition(ProviderStore(defaults: defaults).activeProvider == config)
+        let legacy = ActionCard(providerID: config.id, action: .refine(.polish), enabled: false)
+        let customCard = ActionCard(providerID: config.id, action: .skill(custom.id))
+        let data = try JSONEncoder().encode([legacy, customCard])
+        let decoded = try JSONDecoder().decode([ActionCard].self, from: data)
+        precondition(decoded == [legacy, customCard] && decoded.last?.action.skillID == custom.id)
+        let first = CardViewModel(card: customCard, store: store, materials: files, skill: custom)
+        let other = CardViewModel(card: legacy, store: store, materials: files, skill: Skill.defaults[1])
+        precondition(first.session !== other.session && first.session.materials === other.session.materials)
+        let popup = PopupViewModel(input: vm, intent: .refine)
+        session.output = "same answer"
+        var expanded = false
+        popup.onExpand = { expanded = true }
+        popup.expand()
+        popup.cancel()
+        precondition(expanded && session.output == "same answer" && popup.session === vm.session)
+        session.invalidate()
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.writeObjects([text as NSURL, pdf as NSURL])
+        precondition(Material.pasteboard(board).map(\.name) == ["notes.md", "plan.pdf"])
+        let oversized = folder.appendingPathComponent("large.txt")
+        try Data(count: 20 * 1024 * 1024 + 1).write(to: oversized)
+        let rejected = try? await MaterialReader.shared.read(Material.files([oversized])[0])
+        precondition(rejected == nil)
+        let many = (0..<9).map { Material(name: "item-\($0)", source: .selection("text")) }
+        files.add(many)
+        precondition(files.items.count == 8 && files.notice != nil)
+        files.clear()
+        print(
+            "PASS: persisted skill/provider, legacy and custom cards, isolated sessions, popup handoff, multi-file pasteboard and size/count limits"
+        )
+        var long = Material(name: "中文.md", source: .selection(""))
+        long.text = String(repeating: "甲乙丙🍎", count: 18000)
+        let chunks = TaskSession.summaryBatches(items: [long], model: "fake", instruction: "Summarize", input: "")
+        let joined = chunks.dropLast().map { $0.messages[1].content.split(separator: "\n", maxSplits: 1)[1] }.joined()
+        precondition(chunks.count == 4 && joined == long.text)
+        print("PASS: lossless multilingual summary batching with final reduction")
+        let view = InputView(viewModel: vm, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {})
+        let host = NSHostingView(rootView: view.modelContainer(container))
+        host.frame = NSRect(x: 0, y: 0, width: 680, height: 460)
+        host.layoutSubtreeIfNeeded()
+        precondition(host.fittingSize.width <= 700)
+        if let path = ProcessInfo.processInfo.environment["RICHER_SNAPSHOT"] {
+            let window = InputPanel(contentRect: NSRect(x: 0, y: 0, width: 680, height: 250))
+            window.contentView = host
+            session.skill = .free
+            vm.inputText = "Compare the release dates and cite the sources."
+            files.add(Material.files([text, pdf]))
+            try await Task.sleep(for: .milliseconds(250))
+            host.layoutSubtreeIfNeeded()
+            let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+        }
+        print("PASS: native InputView layout")
+    }
+}
+private final class ScriptedClient: LLMClient, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
+        let step = lock.withLock {
+            count += 1
+            return count
+        }
+        return AsyncThrowingStream { continuation in
+            if step == 2 {
+                continuation.finish(throwing: TaskIssue("offline retry"))
+            } else if step == 4 {
+                let worker = Task {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    continuation.yield(.init(text: "stale"))
+                    continuation.finish()
+                }
+                continuation.onTermination = { _ in worker.cancel() }
+            } else {
+                continuation.yield(.init(text: "answer \(step)"))
+                continuation.finish()
+            }
+        }
+    }
+}

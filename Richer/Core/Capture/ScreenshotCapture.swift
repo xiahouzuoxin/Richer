@@ -1,40 +1,33 @@
 import AppKit
-import CoreGraphics
+import ScreenCaptureKit
 
 enum ScreenshotCapture {
-    /// Capture a CGImage of the given screen rectangle (in global screen coordinates,
-    /// AppKit/Cocoa convention: origin bottom-left, points). Returns nil if the system
-    /// declined to provide pixels (typically: Screen Recording permission missing or
-    /// the rect lies outside any active display).
-    ///
-    /// Coordinate note: `CGWindowListCreateImage` expects rects in CoreGraphics
-    /// coordinates (origin top-left). We convert from AppKit (origin bottom-left)
-    /// using the primary display height per Apple's documented convention.
-    static func capture(rect: CGRect) -> CGImage? {
-        let cgRect = convertToCGCoordinates(rect)
-        return CGWindowListCreateImage(
-            cgRect,
-            .optionOnScreenOnly,
-            kCGNullWindowID,
-            [.nominalResolution, .boundsIgnoreFraming]
-        )
+    /// The region picker belongs to one display. ScreenCaptureKit expects
+    /// display-local points measured from its top left, including on Retina.
+    static func sourceRect(_ region: CGRect, display: CGRect) -> CGRect? {
+        let clipped = region.intersection(display)
+        guard !clipped.isEmpty else { return nil }
+        return CGRect(x: clipped.minX - display.minX, y: display.maxY - clipped.maxY,
+                      width: clipped.width, height: clipped.height)
     }
 
-    private static func convertToCGCoordinates(_ appKitRect: CGRect) -> CGRect {
-        // AppKit's global coordinate space has origin at the bottom-left of the
-        // primary screen. CG/Cocoa screenshots want top-left origin.
-        // Total visible vertical span: max y of any screen.
-        guard let primary = NSScreen.screens.first else { return appKitRect }
-        let primaryHeight = primary.frame.height
-        // In multi-display setups, all screens share AppKit's coordinate space,
-        // so converting against the primary screen's height is correct as long as
-        // we use the primary's frame.height (not visibleFrame).
-        let flippedY = primaryHeight - appKitRect.origin.y - appKitRect.height
-        return CGRect(
-            x: appKitRect.origin.x,
-            y: flippedY,
-            width: appKitRect.width,
-            height: appKitRect.height
-        )
+    @MainActor static func capture(rect: CGRect) async -> CGImage? {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }),
+              let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let crop = sourceRect(rect, display: screen.frame) else { return nil }
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let display = content.displays.first(where: { $0.displayID == number.uint32Value }) else { return nil }
+            let filter = SCContentFilter(display: display, excludingWindows: [])
+            let config = SCStreamConfiguration()
+            config.sourceRect = crop
+            config.width = max(1, Int((crop.width * screen.backingScaleFactor).rounded()))
+            config.height = max(1, Int((crop.height * screen.backingScaleFactor).rounded()))
+            config.showsCursor = false
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        } catch {
+            return nil
+        }
     }
 }

@@ -52,10 +52,7 @@ struct ClaudeProvider: LLMClient {
         urlReq.setValue("text/event-stream", forHTTPHeaderField: "Accept")
 
         let systemMessages = req.messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
-        let userAssistantMessages = req.messages
-            .filter { $0.role != .system }
-            .map { ["role": $0.role.rawValue, "content": $0.content] }
-
+        let userAssistantMessages = req.wireMessages(.claude)
         var body: [String: Any] = [
             "model": req.model,
             "messages": userAssistantMessages,

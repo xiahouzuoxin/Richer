@@ -18,8 +18,8 @@ settings:
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     PRODUCT_BUNDLE_IDENTIFIER: com.zuoxin.Richer
-    MARKETING_VERSION: "0.3.1"
-    CURRENT_PROJECT_VERSION: "9"
+    MARKETING_VERSION: "0.4.0"
+    CURRENT_PROJECT_VERSION: "10"
     GENERATE_INFOPLIST_FILE: NO
     INFOPLIST_FILE: Richer/Resources/Info.plist
     ENABLE_HARDENED_RUNTIME: YES
@@ -44,8 +44,8 @@ targets:
         CFBundleIconFile: AppIcon
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        NSMicrophoneUsageDescription: "Richer needs microphone access for the input window's dictation button. Your audio is processed on-device by Apple's Speech framework and never leaves your Mac."
-        NSSpeechRecognitionUsageDescription: "Richer uses Apple's on-device speech recognition to turn dictated speech into text. No audio is sent to external servers."
+        NSMicrophoneUsageDescription: "Richer needs microphone access for the input window's dictation button. Recognition runs on device by default."
+        NSSpeechRecognitionUsageDescription: "Richer uses Apple Speech for dictation and captions. Online recognition requires your opt-in in Richer settings."
     settings:
       base:
         ENABLE_APP_SANDBOX: NO

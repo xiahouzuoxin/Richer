@@ -8,8 +8,9 @@ struct ChatMessage: Sendable, Equatable {
 
 struct LLMRequest: Sendable {
     let model: String
-    let messages: [ChatMessage]
+    var messages: [ChatMessage]
     let temperature: Double
+    var images: [Data] = []
     let maxTokens: Int?
 
     init(model: String, messages: [ChatMessage], temperature: Double = 0.3, maxTokens: Int? = 2048) {
@@ -42,6 +43,36 @@ enum LLMError: LocalizedError {
         case .http(let status, let body): "HTTP \(status): \(body)"
         case .decoding(let msg): "Decoding error: \(msg)"
         case .noActiveProvider: "No active LLM provider is configured. Open Settings → Providers."
+        }
+    }
+}
+
+extension LLMRequest {
+    enum WireFormat { case responses, chat, claude, ollama }
+
+    func wireMessages(_ format: WireFormat) -> [[String: Any]] {
+        let last = messages.lastIndex { $0.role == .user }
+        return messages.enumerated().compactMap { i, message in
+            if message.role == .system && (format == .claude || format == .responses) { return nil }
+            var row: [String: Any] = ["role": message.role.rawValue, "content": message.content]
+            guard i == last, !images.isEmpty else { return row }
+            let encoded = images.map { $0.base64EncodedString() }
+            if format == .ollama {
+                row["images"] = encoded
+                return row
+            }
+            var parts: [[String: Any]] = [["type": format == .responses ? "input_text" : "text", "text": message.content]]
+            for data in encoded {
+                let url = "data:image/jpeg;base64," + data
+                switch format {
+                case .responses: parts.append(["type": "input_image", "image_url": url])
+                case .chat: parts.append(["type": "image_url", "image_url": ["url": url]])
+                case .claude: parts.append(["type": "image", "source": ["type":"base64", "media_type":"image/jpeg", "data": data]])
+                case .ollama: break
+                }
+            }
+            row["content"] = parts
+            return row
         }
     }
 }

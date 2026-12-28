@@ -5,12 +5,19 @@ enum ActionKind: Codable, Equatable, Sendable {
     case translate
     case reply
     case dictionary
+    case skill(String)
+
+    var skillID: String {
+        if case .skill(let id) = self { return id }
+        return historyKind.rawValue
+    }
 
     var label: String {
         switch self {
         case .refine(let mode): mode.label
         case .translate: String(localized: "Translate")
         case .reply: String(localized: "Reply")
+        case .skill: String(localized: "Skill")
         case .dictionary: String(localized: "Dictionary")
         }
     }
@@ -20,6 +27,7 @@ enum ActionKind: Codable, Equatable, Sendable {
         case .refine(let mode): mode.symbol
         case .translate: "globe"
         case .reply: "arrowshape.turn.up.left"
+        case .skill: "sparkles"
         case .dictionary: "book"
         }
     }
@@ -29,13 +37,14 @@ enum ActionKind: Codable, Equatable, Sendable {
         case .refine: .refine
         case .translate: .translate
         case .reply: .reply
+        case .skill: .agent
         case .dictionary: .dictionary
         }
     }
 
     var compatibleProviderKinds: (ProviderKind) -> Bool {
         switch self {
-        case .refine, .translate, .reply: { $0.isLLMKind }
+        case .refine, .translate, .reply, .skill: { $0.isLLMKind }
         case .dictionary: { $0.isDictionaryKind }
         }
     }

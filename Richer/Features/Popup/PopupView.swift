@@ -55,6 +55,15 @@ struct PopupView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            Button { viewModel.expand() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                .help("Expand task")
+            if viewModel.intent != .dictionary {
+                ConnectionMenu(store: viewModel.providerStore, selected: viewModel.selected ?? viewModel.providerStore.activeProvider) {
+                    viewModel.selected = $0
+                }
+                Button { viewModel.run(modelContext: modelContext) } label: { Image(systemName: "arrow.clockwise") }
+                    .help("Run with selected model")
+            }
             Button {
                 onClose()
             } label: {

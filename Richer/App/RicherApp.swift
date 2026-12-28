@@ -7,15 +7,6 @@ struct RicherApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        MenuBarExtra {
-            MenuBarContent()
-                .environment(appDelegate.coordinator)
-                .modelContainer(appDelegate.modelContainer)
-        } label: {
-            Image("MenuBarIcon")
-        }
-        .menuBarExtraStyle(.window)
-
         Settings {
             SettingsScene()
                 .environment(appDelegate.coordinator)
@@ -33,34 +24,15 @@ struct MenuBarContent: View {
             menuRow(
                 title: "Open Input Window",
                 shortcut: KeyboardShortcuts.getShortcut(for: .inputWindow),
-                action: { coordinator.openInputWindow(intent: .refine) }
+                action: { coordinator.openInputWindow() }
             )
 
-            menuRow(
-                title: "Translate Selection",
-                shortcut: KeyboardShortcuts.getShortcut(for: .selectionTranslate),
-                action: nil
-            )
-            menuRow(
-                title: "Refine Selection",
-                shortcut: KeyboardShortcuts.getShortcut(for: .selectionRefine),
-                action: nil
-            )
-            menuRow(
-                title: "Reply to Selection",
-                shortcut: KeyboardShortcuts.getShortcut(for: .selectionReply),
-                action: nil
-            )
-            menuRow(
-                title: "Look Up Selection",
-                shortcut: KeyboardShortcuts.getShortcut(for: .selectionDictionary),
-                action: nil
-            )
-            menuRow(
-                title: "Capture & Look Up",
-                shortcut: KeyboardShortcuts.getShortcut(for: .screenshotOCR),
-                action: nil
-            )
+            ForEach(coordinator.skills.list.filter { $0.enabled }) { skill in
+                menuRow(title: LocalizedStringKey(skill.name), shortcut: KeyboardShortcuts.getShortcut(for: skill.shortcut),
+                        action: { coordinator.invoke(skill) })
+            }
+            menuRow(title: "Capture & Look Up", shortcut: KeyboardShortcuts.getShortcut(for: .screenshotOCR),
+                    action: { coordinator.handleScreenshotOCR() })
             menuRow(
                 title: "Captions Bar",
                 shortcut: KeyboardShortcuts.getShortcut(for: .captionBar),

@@ -1,255 +1,9 @@
-import SwiftUI
-import SwiftData
-import Observation
-import AppKit
 import AVFoundation
-
-@Observable
-@MainActor
-final class InputViewModel {
-    var inputText: String = ""
-    var pinned: Bool = false
-    var sourceOverride: String? = nil    // nil = auto-detect
-    var targetOverride: String? = nil    // nil = auto-select (use primary/secondary fallback)
-    var sttLocale: String = InputViewModel.defaultSTTLocale()
-    /// `nil` means follow the OS default input; a non-nil value pins AVAudioEngine to
-    /// a specific microphone via its `AVCaptureDevice.uniqueID`.
-    var sttDeviceUID: String? = nil
-    var sttErrorMessage: String?
-
-    let speechRecognizer = SpeechRecognizer()
-
-    /// Text in the input field at the moment STT started. STT writes are placed AFTER
-    /// this; the user's pre-existing input is never touched.
-    private var sttBasePrefix: String = ""
-    /// The longest STT transcription we've ever committed to `inputText`. We only ever
-    /// extend this (new partials must be strict prefix-extensions of what's committed),
-    /// so STT can never delete or rewrite characters already visible to the user.
-    private var sttCommittedSuffix: String = ""
-
-    let providerStore: ProviderStore
-    let refinePromptStore: RefinePromptStore
-    let translateSettings: TranslateSettings
-    let replySettings: ReplySettings
-    let actionCardStore: ActionCardStore
-
-    private(set) var cardViewModels: [UUID: CardViewModel] = [:]
-
-    init(
-        providerStore: ProviderStore,
-        refinePromptStore: RefinePromptStore,
-        translateSettings: TranslateSettings,
-        replySettings: ReplySettings,
-        actionCardStore: ActionCardStore
-    ) {
-        self.providerStore = providerStore
-        self.refinePromptStore = refinePromptStore
-        self.translateSettings = translateSettings
-        self.replySettings = replySettings
-        self.actionCardStore = actionCardStore
-        rebuildViewModels()
-    }
-
-    var isRecording: Bool { speechRecognizer.isRecording }
-
-    // MARK: - STT control
-
-    func toggleDictation() {
-        if speechRecognizer.isRecording {
-            speechRecognizer.stop()
-            return
-        }
-        sttErrorMessage = nil
-        startDictationFlow()
-    }
-
-    private func startDictationFlow() {
-        // Permission cascade: microphone first (low cost to check), then speech recognition.
-        if !MicrophoneGuard.isTrusted {
-            MicrophoneGuard.requestTrust { [weak self] granted in
-                Task { @MainActor in
-                    guard let self else { return }
-                    if granted {
-                        self.startDictationFlow()
-                    } else {
-                        self.sttErrorMessage = SpeechRecognitionError.microphoneDenied.errorDescription
-                    }
-                }
-            }
-            return
-        }
-        if !SpeechRecognitionGuard.isTrusted {
-            SpeechRecognitionGuard.requestTrust { [weak self] granted in
-                Task { @MainActor in
-                    guard let self else { return }
-                    if granted {
-                        self.startDictationFlow()
-                    } else {
-                        self.sttErrorMessage = SpeechRecognitionError.speechRecognitionDenied.errorDescription
-                    }
-                }
-            }
-            return
-        }
-        sttBasePrefix = inputText
-        sttCommittedSuffix = ""
-        speechRecognizer.start(
-            locale: sttLocale,
-            deviceUID: sttDeviceUID,
-            onPartial: { [weak self] partial in
-                self?.applySTTResult(partial)
-            },
-            onFinal: { [weak self] final in
-                guard let self else { return }
-                self.applySTTResult(final)
-                self.sttBasePrefix = ""
-                self.sttCommittedSuffix = ""
-                if let recognizerError = self.speechRecognizer.lastError {
-                    self.sttErrorMessage = recognizerError
-                }
-            }
-        )
-    }
-
-    /// Apply an SFSpeech transcription. The contract:
-    ///
-    /// 1. **User content is sacred.** The `sttBasePrefix` (what was in the field when
-    ///    dictation started) and any text the user typed *after* our last STT write
-    ///    are both preserved verbatim across every update.
-    /// 2. **SFSpeech may refine its own portion freely.** Partials are not strictly
-    ///    monotonic — the recognizer revises earlier guesses as more audio arrives
-    ///    ("hi there" → "high there", number normalization, homophone correction).
-    ///    Forcing prefix-extension would kill STT the moment the recognizer second-
-    ///    guesses itself; instead we always write the latest transcription into the
-    ///    STT slot. The user's content around it stays put.
-    /// 3. **Never write empty.** Protects against premature `stop()` finalizing with
-    ///    no recognized audio.
-    /// 4. **Bail on manual edits inside the STT portion.** If the user has clearly
-    ///    touched the dictated text (the expected prefix no longer matches), stop
-    ///    contributing for this session rather than fight their cursor.
-    private func applySTTResult(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-
-        let expected = compose(prefix: sttBasePrefix, suffix: sttCommittedSuffix)
-        let userTail: String
-        if inputText.hasPrefix(expected) {
-            userTail = String(inputText.dropFirst(expected.count))
-        } else {
-            return
-        }
-
-        sttCommittedSuffix = trimmed
-        let newComposed = compose(prefix: sttBasePrefix, suffix: trimmed)
-        inputText = newComposed + userTail
-    }
-
-    private func compose(prefix: String, suffix: String) -> String {
-        if prefix.isEmpty { return suffix }
-        if suffix.isEmpty { return prefix }
-        let needsSpace = !prefix.hasSuffix(" ") && !prefix.hasSuffix("\n")
-        return prefix + (needsSpace ? " " : "") + suffix
-    }
-
-    private static func defaultSTTLocale() -> String {
-        let base = Locale.current.language.languageCode?.identifier ?? "en"
-        switch base {
-        case "zh":
-            return (Locale.current.language.script?.identifier == "Hant") ? "zh-TW" : "zh-CN"
-        case "ja": return "ja-JP"
-        case "ko": return "ko-KR"
-        case "es": return "es-ES"
-        case "fr": return "fr-FR"
-        case "de": return "de-DE"
-        case "it": return "it-IT"
-        case "ru": return "ru-RU"
-        case "pt": return "pt-BR"
-        default: return "en-US"
-        }
-    }
-
-    func rebuildViewModels() {
-        var next: [UUID: CardViewModel] = [:]
-        for card in enabledCards {
-            // Reuse the existing view model only if the card's content hasn't changed.
-            // CardViewModel snapshots `card` at init, so any edit (action, provider,
-            // refine mode) needs a fresh view model to render correctly.
-            if let existing = cardViewModels[card.id], existing.card == card {
-                next[card.id] = existing
-            } else {
-                next[card.id] = CardViewModel(
-                    card: card,
-                    providerStore: providerStore,
-                    refinePromptStore: refinePromptStore,
-                    translateSettings: translateSettings,
-                    replySettings: replySettings
-                )
-            }
-        }
-        cardViewModels = next
-    }
-
-    var enabledCards: [ActionCard] {
-        actionCardStore.cards.filter { $0.enabled }
-    }
-
-    func cancelAll() {
-        for vm in cardViewModels.values { vm.cancel() }
-    }
-
-    func resetForFreshInput() {
-        speechRecognizer.stop()
-        sttErrorMessage = nil
-        sttBasePrefix = ""
-        sttCommittedSuffix = ""
-        cancelAll()
-        inputText = ""
-        resetAllResults()
-    }
-
-    func resetAllResults() {
-        for vm in cardViewModels.values {
-            vm.collapse()
-            vm.reset()
-        }
-    }
-
-    var hasTranslateCard: Bool {
-        enabledCards.contains { card in
-            if case .translate = card.action { return true } else { return false }
-        }
-    }
-}
-
-enum STTLocaleOption: CaseIterable, Identifiable {
-    case enUS, zhCN, zhTW, jaJP, koKR, esES, frFR, deDE
-
-    var id: String { code }
-    var code: String {
-        switch self {
-        case .enUS: "en-US"
-        case .zhCN: "zh-CN"
-        case .zhTW: "zh-TW"
-        case .jaJP: "ja-JP"
-        case .koKR: "ko-KR"
-        case .esES: "es-ES"
-        case .frFR: "fr-FR"
-        case .deDE: "de-DE"
-        }
-    }
-    var label: String {
-        switch self {
-        case .enUS: "English"
-        case .zhCN: "简体中文"
-        case .zhTW: "繁體中文"
-        case .jaJP: "日本語"
-        case .koKR: "한국어"
-        case .esES: "Español"
-        case .frFR: "Français"
-        case .deDE: "Deutsch"
-        }
-    }
-}
+import AppKit
+import Observation
+import SwiftData
+import SwiftUI
+import UniformTypeIdentifiers
 
 struct InputView: View {
     @Bindable var viewModel: InputViewModel
@@ -259,68 +13,267 @@ struct InputView: View {
     var onPinChanged: (Bool) -> Void
     var onOpenHistory: () -> Void
 
-    var body: some View {
-        VStack(spacing: 0) {
-            topToolbar
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-                .padding(.bottom, 6)
-
-            inputBlock
-                .padding(.horizontal, 12)
-                .padding(.bottom, 10)
-
-            if viewModel.hasTranslateCard {
-                languageRow
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+    @State private var initialSkill: Skill?
+    @State private var showSkills = false
+    @State private var dropping = false
+    @State private var importFiles = false
+    @State private var batch: CardBatch?
+    @State private var pendingDrops = 0
+    @State private var highlighted = 0
+    @State private var showPalette = false
+    @State private var pausedCaption = false
+    private var session: TaskSession { viewModel.session }
+    private var parallel: Bool { session.skill.id == "cards" }
+    private var choices: [Skill] {
+        let query = viewModel.inputText.hasPrefix("/") ? String(viewModel.inputText.dropFirst()) : ""
+        return ([Skill.free] + viewModel.library.list.filter(\.enabled) + [.parallel])
+            .filter {
+                query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
+                    || $0.displayName.localizedCaseInsensitiveContains(query)
             }
+    }
 
-            cardsList
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
+    private var desiredHeight: CGFloat {
+        if parallel || session.running || !session.output.isEmpty || session.error != nil || showPalette { return 520 }
+        return 212 + (session.materials.items.isEmpty ? 0 : 50) + (session.skill.id == "free" ? 0 : 55)
+    }
+
+    var body: some View {
+        @Bindable var session = session
+        VStack(alignment: .leading, spacing: 9) {
+            topToolbar
+            if !session.materials.items.isEmpty || session.materials.notice != nil {
+                MaterialsBar(materials: session.materials)
+            }
+            inputBlock
+            if showPalette {
+                ScrollView {
+                    VStack {
+                        ForEach(Array(choices.prefix(9).enumerated()), id: \.element.id) { index, skill in
+                            Button {
+                                pick(skill)
+                            } label: {
+                                HStack {
+                                    Label(skill.displayName, systemImage: skill.symbol)
+                                    Spacer()
+                                    Text("⌘\(index + 1)").foregroundStyle(.secondary)
+                                }.contentShape(Rectangle()).padding(5)
+                            }.buttonStyle(.plain).background(
+                                index == highlighted ? Color.accentColor.opacity(0.15) : Color.clear,
+                                in: .rect(cornerRadius: 6)
+                            ).keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                        }
+                    }
+                }.frame(maxHeight: 200)
+            }
+            if session.skill.id == "translate" || (parallel && viewModel.hasTranslateCard) { languageRow }
+            if session.skill.id == "refine" { RefineOptionsView(options: $session.options, compact: true) }
+            if session.skill.id == "reply" { ReplyContextView(context: $session.notes, onGenerate: submit) }
+            if parallel {
+                if let error = session.error { Text(error).foregroundStyle(.orange) }
+                cardsList
+            } else if session.running || !session.output.isEmpty || session.error != nil || !session.status.isEmpty {
+                TaskResultView(session: session, store: viewModel.providerStore)
+            }
+            Spacer(minLength: 0)
         }
-        .frame(minWidth: 420, idealWidth: 480)
-        .frame(minHeight: 320)
+        .padding(.horizontal, 16).padding(.bottom, 12).padding(.top, 12)
+        .frame(minWidth: 560, minHeight: 190, alignment: .top)
         .background(.regularMaterial)
-        .onChange(of: viewModel.inputText) { _, _ in
+        .ignoresSafeArea(.container, edges: .top)
+        .overlay {
+            if dropping {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12).fill(.regularMaterial)
+                    RoundedRectangle(cornerRadius: 12).stroke(.tint, lineWidth: 3)
+                    Label("Drop to attach", systemImage: "arrow.down.doc").font(.title3)
+                }.allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropping) { providers in
+            receive(providers)
+            return true
+        }
+        .fileImporter(isPresented: $importFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) {
+            result in
+            do { session.materials.add(Material.files(try result.get())) } catch {
+                session.error = error.localizedDescription
+            }
+        }
+        .sheet(isPresented: $showSkills) {
+            VStack {
+                SkillsView(library: viewModel.library, store: viewModel.providerStore, initial: initialSkill) {
+                    pick($0)
+                    showSkills = false
+                }
+                Button("Done") { showSkills = false }.keyboardShortcut(.cancelAction)
+            }.padding().frame(width: 720, height: 525)
+        }
+        .sheet(item: $batch) { group in
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Review recipients").font(.headline)
+                ScrollView {
+                    ForEach(group.entries.indices, id: \.self) { index in
+                        let plan = group.entries[index].1
+                        DisclosureGroup(plan.provider.destination + " · " + plan.skill.name) {
+                            Text(plan.requests.flatMap(\.messages).map(\.content).joined(separator: "\n"))
+                                .textSelection(.enabled)
+                            Text("Requests: \(plan.requests.count) · Images: \(plan.requests[0].images.count)")
+                        }.padding(6)
+                    }
+                }
+                HStack {
+                    Spacer()
+                    Button("Cancel") { batch = nil }.keyboardShortcut(.cancelAction)
+                    Button("Send and run") {
+                        batch = nil
+                        execute(group)
+                    }.buttonStyle(.borderedProminent)
+                }
+            }.padding().frame(width: 550, height: 410)
+        }
+        .sheet(item: $session.pending) { plan in
+            SendReview(plan: plan, session: session) {
+                session.run(plan, store: viewModel.providerStore, context: modelContext)
+            }
+        }
+        .onChange(of: desiredHeight, initial: true) { _, height in
+            DispatchQueue.main.async { viewModel.resize(height) }
+        }
+        .onChange(of: viewModel.inputText) { _, value in
+            if parallel { viewModel.resetAllResults() }
+            highlighted = 0
+            showPalette = value.hasPrefix("/") && !value.contains("\n")
+        }
+        .onChange(of: session.materials.revision) { _, _ in
+            session.pending = nil
+            session.retry = nil
+            session.error = nil
             viewModel.resetAllResults()
         }
-        .onChange(of: viewModel.actionCardStore.cards) { _, _ in
+        .onChange(of: session.materials.removal) { _, _ in session.invalidate() }
+        .onChange(of: viewModel.library.list) { _, items in
+            if let updated = items.first(where: { $0.id == session.skill.id && $0.enabled }) {
+                session.skill = updated
+            } else if !parallel {
+                session.skill = .free
+            }
             viewModel.rebuildViewModels()
         }
-        .onDisappear {
-            viewModel.cancelAll()
+        .onChange(of: viewModel.actionCardStore.cards) { _, _ in viewModel.rebuildViewModels() }
+        .onChange(of: session.running) { wasRunning, running in
+            if wasRunning && !running && session.error == nil && !session.output.isEmpty && session.status != "Stopped"
+            {
+                if viewModel.inputText == session.lastInput { viewModel.inputText = "" }
+                if session.skill.id != "dictionary" {
+                    session.override = session.lastProvider
+                    session.skill = .free
+                }
+            }
         }
     }
 
-    // MARK: - Top toolbar
+    private func receive(_ providers: [NSItemProvider]) {
+        pendingDrops += 1
+        Task { @MainActor in
+            defer { pendingDrops -= 1 }
+            for provider in providers {
+                let file = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+                let type = file ? UTType.fileURL.identifier : UTType.image.identifier
+                let data: Data? = await withCheckedContinuation { continuation in
+                    provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
+                        continuation.resume(returning: data)
+                    }
+                }
+                if let data, file, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL {
+                    session.materials.add(Material.files([url]))
+                } else if let data, !file {
+                    session.materials.add([Material(name: "Image", source: .image(data))])
+                } else {
+                    session.materials.notice = "Could not read drop. Save it in Finder and try again."
+                }
+            }
+        }
+    }
+
+    private func pick(_ skill: Skill) {
+        if viewModel.inputText.hasPrefix("/") { viewModel.inputText = "" }
+        session.retry = nil
+        showPalette = false
+        session.skill = skill
+        if parallel { viewModel.rebuildViewModels() }
+        session.error = nil
+    }
+
+    private func submit() {
+        guard pendingDrops == 0 else {
+            session.error = "Receiving attachments…"
+            return
+        }
+        if viewModel.isRecording {
+            viewModel.toggleDictation()
+            return
+        }
+        if showPalette {
+            if choices.indices.contains(highlighted) { pick(choices[highlighted]) }
+            return
+        }
+        if parallel { runAllCards() } else { session.prepare(viewModel, context: modelContext) }
+    }
 
     private var topToolbar: some View {
-        HStack(spacing: 0) {
-            iconButton(
-                systemName: viewModel.pinned ? "pin.fill" : "pin",
-                help: "Keep window on top"
-            ) {
+        @Bindable var session = session
+        return HStack(spacing: 10) {
+            Menu {
+                ForEach([Skill.free] + viewModel.library.list.filter(\.enabled) + [.parallel]) { skill in
+                    Button {
+                        pick(skill)
+                    } label: {
+                        Label(skill.displayName, systemImage: skill.symbol)
+                    }
+                }
+                Divider()
+                Button("Edit skills…") {
+                    initialSkill = nil
+                    showSkills = true
+                }
+            } label: {
+                Label(session.skill.displayName, systemImage: session.skill.symbol)
+            }
+            .menuStyle(.borderlessButton).fixedSize().disabled(session.running)
+            if !parallel {
+                ConnectionMenu(
+                    store: viewModel.providerStore, selected: session.provider(viewModel.providerStore),
+                    dictionary: session.skill.id == "dictionary"
+                ) { session.override = $0 }
+                .disabled(session.running)
+            }
+            Spacer()
+            iconButton(systemName: viewModel.pinned ? "pin.fill" : "pin", help: "Keep window on top") {
                 viewModel.pinned.toggle()
                 onPinChanged(viewModel.pinned)
             }
-            .foregroundStyle(viewModel.pinned ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-
-            Spacer()
-
-            iconButton(systemName: "arrow.clockwise", help: "Re-run expanded cards") {
-                runExpandedOrAll()
+            if parallel {
+                iconButton(systemName: "arrow.clockwise", help: "Re-run expanded cards") { runExpandedOrAll() }
             }
-            iconButton(systemName: "clock.arrow.circlepath", help: "History") {
-                onOpenHistory()
-            }
-            iconButton(systemName: "switch.2", help: "Settings") {
-                openSettings()
-            }
-            iconButton(systemName: "xmark", help: "Close") {
-                onClose()
-            }
+            iconButton(systemName: "clock.arrow.circlepath", help: "History", action: onOpenHistory)
+            Menu {
+                if let previous = viewModel.previousTask {
+                    Button("Close and return to previous task", action: previous)
+                }
+                Button("New task") { viewModel.resetForFreshInput() }
+                Button("Captions", action: viewModel.onCaptions)
+                Toggle("Review draft in a second step", isOn: $session.review)
+                Button("Save as skill…") {
+                    initialSkill = Skill(
+                        name: "", instruction: session.skill.instruction, providerID: session.override?.id)
+                    showSkills = true
+                }
+                Button("Settings…") { openSettings() }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }.menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden)
+            iconButton(systemName: "xmark", help: "Close", action: onClose)
         }
     }
 
@@ -330,7 +283,8 @@ struct InputView: View {
     /// if the user changes it in System Settings → Sound → Input).
     private var activeMicName: String {
         if let uid = viewModel.sttDeviceUID,
-           let picked = AudioDeviceList.availableMicrophones().first(where: { $0.uniqueID == uid }) {
+            let picked = AudioDeviceList.availableMicrophones().first(where: { $0.uniqueID == uid })
+        {
             return picked.name
         }
         return AVCaptureDevice.default(for: .audio)?.localizedName
@@ -345,7 +299,18 @@ struct InputView: View {
                 systemName: viewModel.isRecording ? "mic.fill" : "mic",
                 help: viewModel.isRecording ? "Stop dictating" : "Dictate"
             ) {
-                viewModel.toggleDictation()
+                if let caption = viewModel.caption(), caption.isRecording {
+                    pausedCaption = true
+                } else {
+                    viewModel.toggleDictation()
+                }
+            }
+            .confirmationDialog("Captions are listening", isPresented: $pausedCaption) {
+                Button("Insert captions") { viewModel.inputText += viewModel.caption()?.displayText ?? "" }
+                Button("Pause captions and dictate") {
+                    if let caption = viewModel.caption(), caption.isRecording { caption.toggleMic() }
+                    viewModel.toggleDictation()
+                }
             }
             .foregroundStyle(viewModel.isRecording ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
 
@@ -407,13 +372,39 @@ struct InputView: View {
             ZStack(alignment: .topLeading) {
                 RicherTextEditor(
                     text: $viewModel.inputText,
-                    placeholder: "Type or paste text here…",
-                    onSubmit: { runAllCards() }
+                    placeholder: String(localized: "Ask Richer, drop files or type / for skills…"),
+                    onSubmit: submit,
+                    onPaste: { board in
+                        let items = Material.pasteboard(board)
+                        session.materials.add(items)
+                        return !items.isEmpty
+                    },
+                    onEscape: {
+                        if showPalette {
+                            showPalette = false
+                        } else if session.running {
+                            session.stop()
+                        } else {
+                            viewModel.hide()
+                        }
+                    },
+                    onDown: {
+                        highlighted = showPalette ? (highlighted + 1) % max(1, min(choices.count, 9)) : 0
+                        showPalette = true
+                    },
+                    onUp: {
+                        guard showPalette else { return false }
+                        highlighted = max(0, highlighted - 1)
+                        return true
+                    }
                 )
                 .frame(minHeight: 50, maxHeight: 100)
-                PlaceholderOverlay(text: "Type or paste text here…", isVisible: viewModel.inputText.isEmpty)
+                PlaceholderOverlay(
+                    text: String(localized: "Ask Richer, drop files or type / for skills…"),
+                    isVisible: viewModel.inputText.isEmpty)
             }
             HStack(spacing: 8) {
+                iconButton(systemName: "plus", help: "Attach files") { importFiles = true }
                 dictationControl
 
                 let speaker = SpeechSynthesizer.shared
@@ -445,10 +436,19 @@ struct InputView: View {
                         .foregroundStyle(.red)
                         .lineLimit(1)
                         .help(activeMicName)
+                }
+                if session.running {
+                    Button("Stop") { session.stop() }
                 } else {
-                    Text("Enter to run · Shift↵ for newline")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                    Button(action: submit) {
+                        Label(
+                            viewModel.isRecording ? "Finish" : "Run",
+                            systemImage: viewModel.isRecording ? "stop.fill" : "arrow.up.circle.fill"
+                        )
+                        .font(.body.weight(.medium))
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .foregroundStyle(.white).background(Color.accentColor, in: Capsule())
+                    }.buttonStyle(.plain).disabled(pendingDrops > 0)
                 }
             }
         }
@@ -463,7 +463,6 @@ struct InputView: View {
     // MARK: - Language row
 
     private var languageRow: some View {
-        @Bindable var translateSettings = viewModel.translateSettings
         return HStack(spacing: 10) {
             sourcePicker
             Image(systemName: "arrow.left.arrow.right")
@@ -476,10 +475,13 @@ struct InputView: View {
     }
 
     private var sourcePicker: some View {
-        Picker("", selection: Binding(
-            get: { viewModel.sourceOverride ?? "auto" },
-            set: { viewModel.sourceOverride = $0 == "auto" ? nil : $0 }
-        )) {
+        Picker(
+            "",
+            selection: Binding(
+                get: { viewModel.sourceOverride ?? "auto" },
+                set: { viewModel.sourceOverride = $0 == "auto" ? nil : $0 }
+            )
+        ) {
             Text("Auto-detect").tag("auto")
             ForEach(LanguageOptions.codes, id: \.self) { code in
                 Text(LanguageDetector.displayName(for: code)).tag(code)
@@ -491,10 +493,13 @@ struct InputView: View {
     }
 
     private var targetPicker: some View {
-        Picker("", selection: Binding(
-            get: { viewModel.targetOverride ?? "auto" },
-            set: { viewModel.targetOverride = $0 == "auto" ? nil : $0 }
-        )) {
+        Picker(
+            "",
+            selection: Binding(
+                get: { viewModel.targetOverride ?? "auto" },
+                set: { viewModel.targetOverride = $0 == "auto" ? nil : $0 }
+            )
+        ) {
             Text("Auto (en ↔ zh)").tag("auto")
             ForEach(LanguageOptions.codes, id: \.self) { code in
                 Text(LanguageDetector.displayName(for: code)).tag(code)
@@ -519,23 +524,15 @@ struct InputView: View {
                                 CardRow(
                                     viewModel: cardVM,
                                     onTap: {
-                                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                            cardVM.toggle(
-                                                input: viewModel.inputText,
-                                                targetOverride: viewModel.targetOverride,
-                                                sourceOverride: viewModel.sourceOverride,
-                                                modelContext: modelContext
-                                            )
+                                        if cardVM.isExpanded {
+                                            cardVM.collapse()
+                                        } else if cardVM.isStreaming || !cardVM.result.isEmpty {
+                                            cardVM.isExpanded = true
+                                        } else {
+                                            runCards([cardVM])
                                         }
                                     },
-                                    onRerun: {
-                                        cardVM.run(
-                                            input: viewModel.inputText,
-                                            targetOverride: viewModel.targetOverride,
-                                            sourceOverride: viewModel.sourceOverride,
-                                            modelContext: modelContext
-                                        )
-                                    }
+                                    onRerun: { runCards([cardVM]) }
                                 )
                             }
                         }
@@ -582,194 +579,51 @@ struct InputView: View {
         .help(help)
     }
 
+    private var cards: [CardViewModel] {
+        viewModel.enabledCards.compactMap { viewModel.cardViewModels[$0.id] }
+    }
+
     private func runExpandedOrAll() {
-        // Pressing the refresh / Enter implicitly ends dictation: the user is signaling
-        // "I'm done speaking, act on this text now."
-        if viewModel.isRecording {
-            viewModel.toggleDictation()
-        }
-        let cards = viewModel.enabledCards
-        let toRun = cards.filter { viewModel.cardViewModels[$0.id]?.isExpanded == true }
-        let runList = toRun.isEmpty ? cards : toRun
-        for card in runList {
-            guard let cardVM = viewModel.cardViewModels[card.id] else { continue }
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                cardVM.isExpanded = true
+        let expanded = cards.filter(\.isExpanded)
+        runCards(expanded.isEmpty ? cards : expanded)
+    }
+
+    private func runAllCards() { runCards(cards) }
+
+    private func runCards(_ cards: [CardViewModel]) {
+        guard pendingDrops == 0 else { return }
+        session.error = nil
+        var entries: [(CardViewModel, TaskPlan)] = []
+        for card in cards {
+            do {
+                let plan = try card.session.makePlan(viewModel)
+                entries.append((card, plan))
+            } catch {
+                card.session.error = error.localizedDescription
+                card.isExpanded = true
             }
-            cardVM.run(
-                input: viewModel.inputText,
-                targetOverride: viewModel.targetOverride,
-                sourceOverride: viewModel.sourceOverride,
-                modelContext: modelContext
-            )
+        }
+        guard !entries.isEmpty else { return }
+        let group = CardBatch(entries: entries)
+        if entries.contains(where: { $0.1.batches > 0 || $0.1.privateSession && !$0.1.provider.isLocal }) {
+            batch = group
+        } else {
+            execute(group)
         }
     }
 
-    /// Triggered by Enter on the input area. Expands all enabled cards and runs them in parallel.
-    /// Also force-stops dictation if active — Enter means "input is done."
-    private func runAllCards() {
-        if viewModel.isRecording {
-            viewModel.toggleDictation()
-        }
-        let trimmed = viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        for card in viewModel.enabledCards {
-            guard let cardVM = viewModel.cardViewModels[card.id] else { continue }
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                cardVM.isExpanded = true
-            }
-            cardVM.run(
-                input: viewModel.inputText,
-                targetOverride: viewModel.targetOverride,
-                sourceOverride: viewModel.sourceOverride,
-                modelContext: modelContext
-            )
+    private func execute(_ group: CardBatch) {
+        for (card, plan) in group.entries where viewModel.cardViewModels[card.card.id] === card {
+            card.isExpanded = true
+            card.cancel()
+            if plan.skill.id == "translate" { card.resolvedTargetLanguage = plan.target }
+            card.session.run(plan, store: viewModel.providerStore, context: modelContext)
         }
     }
 }
 
 enum LanguageOptions {
     static let codes: [String] = [
-        "en", "zh", "ja", "ko", "es", "fr", "de", "pt", "ru", "it"
+        "en", "zh", "ja", "ko", "es", "fr", "de", "pt", "ru", "it",
     ]
-}
-
-@MainActor
-final class InputWindowController {
-    private var panel: InputPanel?
-    private(set) var viewModel: InputViewModel?
-    private var globalMonitor: Any?
-    private var isPinned: Bool = false
-
-    /// True when a panel + viewModel exist (window may be minimized or visible).
-    /// Lets callers like the caption bar's "Send to input" know whether to reuse
-    /// the existing input session or open a fresh one.
-    var hasActiveSession: Bool { panel != nil && viewModel != nil }
-
-    /// Append text to the active input window's text field, with a separator if the
-    /// existing content is non-empty. No-op if no session is active.
-    func appendToInput(_ text: String) {
-        guard let viewModel else { return }
-        let separator = viewModel.inputText.isEmpty ? "" : "\n"
-        viewModel.inputText += separator + text
-    }
-
-    func show(viewModel: InputViewModel, modelContainer: ModelContainer, onOpenHistory: @escaping @MainActor () -> Void) {
-        NSLog("[Richer] InputWindowController.show entered")
-        // A regular app (including one with the Dock icon enabled) cannot host
-        // this overlay's text-input UI reliably in another app's full-screen Space.
-        // Temporarily act as a utility; restore the Dock preference on dismissal.
-        NSApp.setActivationPolicy(.accessory)
-
-        if let existing = panel {
-            NSLog("[Richer] reusing existing input panel")
-            existing.setFrameOrigin(originNearMouse(for: existing.frame.size))
-            existing.presentForTextInput()
-            installOutsideMonitorIfNeeded()
-            return
-        }
-        let onPinChanged: (Bool) -> Void = { [weak self] pinned in
-            guard let self else { return }
-            self.isPinned = pinned
-            self.panel?.level = InputPanel.presentationLevel
-        }
-        let view = InputView(
-            viewModel: viewModel,
-            onClose: { [weak self] in
-                Task { @MainActor in self?.close() }
-            },
-            onPinChanged: onPinChanged,
-            onOpenHistory: onOpenHistory
-        )
-        .modelContainer(modelContainer)
-
-        let hosting = NSHostingView(rootView: view)
-        let panel = InputPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 380))
-        panel.title = "Richer"
-        panel.contentView = hosting
-        panel.setFrameOrigin(originNearMouse(for: panel.frame.size))
-        self.panel = panel
-        self.viewModel = viewModel
-        panel.presentForTextInput()
-        installOutsideMonitorIfNeeded()
-        NSLog("[Richer] input panel shown at \(panel.frame)")
-    }
-
-    /// Full close: tear the panel down and let next show() create a fresh one.
-    func close() {
-        removeOutsideMonitor()
-        panel?.orderOut(nil)
-        panel = nil
-        viewModel = nil
-        restoreActivationPolicy()
-    }
-
-    /// Hide without destroying: next show() reuses the panel and preserves all state
-    /// (typed text, expanded cards, streamed results).
-    func minimize() {
-        guard let panel else { return }
-        removeOutsideMonitor()
-        panel.orderOut(nil)
-        restoreActivationPolicy()
-    }
-
-    private func restoreActivationPolicy() {
-        let showDockIcon = UserDefaults.standard.bool(forKey: "richer.showDockIcon")
-        NSApp.setActivationPolicy(showDockIcon ? .regular : .accessory)
-    }
-
-    private func installOutsideMonitorIfNeeded() {
-        guard globalMonitor == nil else { return }
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, !self.isPinned else { return }
-                // Candidate selection belongs to the input session even though
-                // the IME's candidate window is owned by another process.
-                if let editor = self.panel?.firstResponder as? NSTextView,
-                   editor.hasMarkedText() { return }
-                self.minimize()
-            }
-        }
-    }
-
-    private func removeOutsideMonitor() {
-        if let m = globalMonitor { NSEvent.removeMonitor(m) }
-        globalMonitor = nil
-    }
-
-    private func originNearMouse(for size: NSSize) -> NSPoint {
-        let point = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(point) })
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-        guard let visible = screen?.visibleFrame else {
-            return NSPoint(x: point.x + 16, y: point.y - size.height - 16)
-        }
-
-        let gap: CGFloat = 16
-        let margin: CGFloat = 10
-        var x = point.x + gap
-        var y = point.y - size.height - gap
-
-        if x + size.width > visible.maxX {
-            x = point.x - size.width - gap
-        }
-        if y < visible.minY {
-            y = point.y + gap
-        }
-        if x < visible.minX {
-            x = visible.minX + margin
-        }
-        if y + size.height > visible.maxY {
-            y = visible.maxY - size.height - margin
-        }
-        if x + size.width > visible.maxX {
-            x = visible.maxX - size.width - margin
-        }
-        if y < visible.minY {
-            y = visible.minY + margin
-        }
-
-        return NSPoint(x: x, y: y)
-    }
 }

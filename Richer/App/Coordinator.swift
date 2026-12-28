@@ -33,6 +33,7 @@ final class Coordinator {
     private var loadedHistory = false
     private var presentation = UUID()
     private var cleanup: Task<Void, Never>?
+    private var retentionObserver: NSObjectProtocol?
     let providerStore: ProviderStore
 
     init(providerStore: ProviderStore? = nil, comparisonStore: ComparisonStore? = nil) {
@@ -42,11 +43,24 @@ final class Coordinator {
     let comparisonStore: ComparisonStore
     var modelContainer: ModelContainer?
 
-    func start() {
-        cleanup = Task { [weak self] in
+    private func scheduleCleanup() {
+        cleanup?.cancel()
+        cleanup = nil
+        guard UserDefaults.standard.integer(forKey: HistoryWriter.retentionKey) > 0 else { return }
+        cleanup = Task(priority:.background) { [weak self] in
             while !Task.isCancelled {
                 if let context = self?.modelContainer?.mainContext { try? HistoryWriter.prune(context) }
-                try? await Task.sleep(for: .seconds(3600))
+                do { try await Task.sleep(for:.seconds(3600),tolerance:.seconds(300)) }
+                catch { return }
+            }
+        }
+    }
+
+    func start() {
+        scheduleCleanup()
+        if retentionObserver == nil {
+            retentionObserver = NotificationCenter.default.addObserver(forName:HistoryWriter.retentionChanged,object:nil,queue:.main) { [weak self] _ in
+                Task { @MainActor in self?.scheduleCleanup() }
             }
         }
         comparisonStore.onChange = { [weak self] in self?.bindShortcuts() }
@@ -77,6 +91,8 @@ final class Coordinator {
         inputController.close()
         clearNavigation()
         cleanup?.cancel()
+        if let retentionObserver { NotificationCenter.default.removeObserver(retentionObserver) }
+        retentionObserver = nil
     }
 
     func openAsk() {

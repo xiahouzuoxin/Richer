@@ -40,8 +40,8 @@ struct MCPTool: Identifiable {
 final class MCPClient {
     typealias Object = [String: Any]
     let server: MCPServer
-    private let session = DirectConnection.session()
-    private var process: MCPProcess?
+    private let session: URLSession?
+    private var process: AgentPipe?
     private var sessionID: String?
     private var version: String?
     private var token: String?
@@ -51,8 +51,9 @@ final class MCPClient {
     init(_ server:MCPServer, tokens:MCPTokenStore = .shared) {
         self.server = server
         self.tokens = tokens
+        session = server.local ? nil : DirectConnection.session()
     }
-    deinit { session.invalidateAndCancel() }
+    deinit { session?.invalidateAndCancel() }
 
     static func json(_ value: Any) throws -> String {
         String(decoding: try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]), as: UTF8.self)
@@ -68,7 +69,11 @@ final class MCPClient {
 
     func connect() async throws -> [MCPTool] {
         try server.validate()
-        if server.local { process = try MCPProcess(server) }
+        if server.local {
+            process = try AgentPipe(binary:URL(fileURLWithPath:server.endpoint),
+                                    arguments:server.arguments.split(separator:"\n").map(String.init),
+                                    directory:FileManager.default.temporaryDirectory,name:"MCP")
+        }
         if server.oauth == true {
             token = try await tokens.access(server)
         } else if server.hasToken {
@@ -128,9 +133,9 @@ final class MCPClient {
         let data = try JSONSerialization.data(withJSONObject: body)
         let response: Object
         if let process {
-            try await process.send(data)
+            try await process.sendBytes(data + Data([10]))
             if notify { return [:] }
-            response = try await process.receive(id: sequence)
+            response = try await process.receive(until:.now.advanced(by:.seconds(60)),matchingID:sequence)
         } else {
             do { response = try await post(data,notify:notify) }
             catch let challenge as MCPLoginRequired {
@@ -153,7 +158,7 @@ final class MCPClient {
     }
 
     private func post(_ data: Data, notify: Bool) async throws -> Object {
-        guard let url = URL(string: server.endpoint) else { throw URLError(.badURL) }
+        guard let session, let url = URL(string: server.endpoint) else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = data
@@ -193,69 +198,5 @@ final class MCPClient {
             throw TaskIssue("Missing MCP response.")
         }
         return obj
-    }
-}
-
-// Use pipes directly: never interpret a shell command or inherit provider secrets.
-private final class MCPProcess {
-    private let child = Process()
-    private let input = Pipe(), output = Pipe()
-    private var buffer = Data()
-    init(_ server: MCPServer) throws {
-        child.executableURL = URL(fileURLWithPath: server.endpoint)
-        child.arguments = server.arguments.split(separator: "\n").map(String.init)
-        child.environment = ["HOME": NSHomeDirectory(), "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
-                             "LANG": "en_US.UTF-8", "TMPDIR": NSTemporaryDirectory()]
-        child.currentDirectoryURL = FileManager.default.temporaryDirectory
-        child.standardInput = input
-        child.standardOutput = output
-        child.standardError = FileHandle.nullDevice
-        let writer = input.fileHandleForWriting.fileDescriptor
-        let reader = output.fileHandleForReading.fileDescriptor
-        guard fcntl(writer, F_SETNOSIGPIPE, 1) == 0, fcntl(writer, F_SETFL, O_NONBLOCK) == 0,
-              fcntl(reader, F_SETFL, O_NONBLOCK) == 0 else { throw TaskIssue("Cannot configure MCP pipes.") }
-        try child.run()
-    }
-    deinit {
-        try? input.fileHandleForWriting.close()
-        if child.isRunning { child.terminate() }
-    }
-    func send(_ data: Data) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        let message = data + Data([10])
-        var offset = 0
-        while offset < message.count {
-            try Task.checkCancellation()
-            guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
-            let n = message.withUnsafeBytes {
-                Darwin.write(input.fileHandleForWriting.fileDescriptor, $0.baseAddress!.advanced(by: offset), message.count - offset)
-            }
-            if n > 0 { offset += n }
-            else if errno == EAGAIN { try await Task.sleep(for: .milliseconds(15)) }
-            else { throw TaskIssue("MCP stdin closed.") }
-        }
-    }
-    func receive(id: Int) async throws -> MCPClient.Object {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(60))
-        var bytes = [UInt8](repeating: 0, count: 16384)
-        var total = 0
-        while ContinuousClock.now < deadline {
-            try Task.checkCancellation()
-            while let newline = buffer.firstIndex(of: 10) {
-                let line = buffer[..<newline]
-                buffer.removeSubrange(...newline)
-                if line.isEmpty { continue }
-                if let obj = try JSONSerialization.jsonObject(with: line) as? MCPClient.Object,
-                   obj["id"] as? Int == id, obj["method"] == nil { return obj }
-            }
-            let n = Darwin.read(output.fileHandleForReading.fileDescriptor, &bytes, bytes.count)
-            if n > 0 {
-                total += n
-                guard total <= 2_000_000 else { throw TaskIssue("MCP response exceeds 2 MB.") }
-                buffer.append(contentsOf: bytes.prefix(n))
-            } else if n < 0 && errno == EAGAIN { try await Task.sleep(for: .milliseconds(20)) }
-            else { throw TaskIssue(String(localized: "MCP process closed. Check the executable and arguments.")) }
-        }
-        throw URLError(.timedOut)
     }
 }

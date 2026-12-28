@@ -5,6 +5,7 @@ typealias AgentObject = [String: Any]
 /// One sequential consumer per subprocess. JSONL framing and pipe I/O run off the UI actor.
 class AgentPipe {
     private let name: String
+    private let isMCP: Bool
     private let process = Process()
     private let input = Pipe(), output = Pipe()
     private var buffer = Data()
@@ -43,16 +44,23 @@ class AgentPipe {
 
     init(binary:URL, arguments:[String], directory:URL, name:String) throws {
         self.name = name
+        isMCP = name == "MCP"
         process.executableURL = binary
         process.arguments = arguments
         process.currentDirectoryURL = directory
-        var env = Self.environment
-        let keys = name == "Claude Code" ? ["CLAUDE_CONFIG_DIR"] : name == "OpenCode" ?
-            ["OPENCODE_CONFIG_DIR","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_STATE_HOME"] : []
-        let inherited = ProcessInfo.processInfo.environment
-        for key in keys { env[key] = inherited[key] }
-        env["PATH"] = binary.deletingLastPathComponent().path + ":" + (env["PATH"] ?? "")
-        process.environment = env
+        if isMCP {
+            // Do not pass agent login paths or SSH agent sockets to tool servers.
+            process.environment = ["HOME": NSHomeDirectory(), "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+                                   "LANG":"en_US.UTF-8", "TMPDIR":NSTemporaryDirectory()]
+        } else {
+            var env = Self.environment
+            let keys = name == "Claude Code" ? ["CLAUDE_CONFIG_DIR"] : name == "OpenCode" ?
+                ["OPENCODE_CONFIG_DIR","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_STATE_HOME"] : []
+            let inherited = ProcessInfo.processInfo.environment
+            for key in keys { env[key] = inherited[key] }
+            env["PATH"] = binary.deletingLastPathComponent().path + ":" + (env["PATH"] ?? "")
+            process.environment = env
+        }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -67,6 +75,10 @@ class AgentPipe {
         guard !closed else { return }
         closed = true
         try? input.fileHandleForWriting.close()
+        if isMCP {
+            if process.isRunning { process.terminate() }
+            return
+        }
         let child = process
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
             if child.isRunning { child.terminate() }
@@ -80,7 +92,7 @@ class AgentPipe {
 
     func sendBytes(_ message:Data) async throws {
         var offset = 0
-        let deadline = ContinuousClock.now.advanced(by: .seconds(12))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(isMCP ? 10 : 12))
         while offset < message.count {
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
@@ -93,19 +105,26 @@ class AgentPipe {
         }
     }
 
-    func receive(until deadline: ContinuousClock.Instant = .now.advanced(by:.seconds(300))) async throws -> AgentObject {
+    func receive(until deadline: ContinuousClock.Instant = .now.advanced(by:.seconds(300)), matchingID:Int? = nil) async throws -> AgentObject {
         var scanned = 0
+        var remaining = 2_000_000
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             if let newline = buffer.dropFirst(scanned).firstIndex(of: 10) {
                 let line = buffer[..<newline]
                 buffer = buffer[buffer.index(after: newline)...]
                 scanned = 0
+                if isMCP {
+                    remaining -= line.count + 1
+                    guard remaining >= 0 else { throw TaskIssue("MCP response exceeds 2 MB.") }
+                }
                 if line.isEmpty { continue }
                 guard let obj = try JSONSerialization.jsonObject(with: line) as? AgentObject else { throw TaskIssue("Invalid agent response.") }
+                if let matchingID, obj["id"] as? Int != matchingID || obj["method"] != nil { continue }
                 return obj
             }
             scanned = buffer.count
+            if isMCP && scanned >= remaining { throw TaskIssue("MCP response exceeds 2 MB.") }
             guard scanned <= 16 * 1024 * 1024 else { throw TaskIssue("Agent event too large.") }
             let n = Darwin.read(output.fileHandleForReading.fileDescriptor, &chunk, chunk.count)
             if n > 0 {
@@ -113,6 +132,7 @@ class AgentPipe {
             } else if n < 0 && (errno == EAGAIN || errno == EINTR) {
                 try await waitForIO(until:deadline)
             }
+            else if isMCP { throw TaskIssue(String(localized:"MCP process closed. Check the executable and arguments.")) }
             else { throw TaskIssue(name + " · " + String(localized:"Check the CLI installation and login.")) }
         }
         throw URLError(.timedOut)

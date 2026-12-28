@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import ImageIO
 import Observation
 import PDFKit
@@ -20,9 +21,14 @@ struct Material: Identifiable, Sendable {
     var ready = false
     var jpeg: Data?
     var includeImage = false
-    static let previewPages = 10
     var range: ClosedRange<Int>?
     var automaticPreview = false
+    var scannedPreviewDigest: SHA256.Digest?
+    mutating func apply(_ pages:DocumentPages?) {
+        self.pages = pages?.total ?? 0
+        range = pages?.range
+        automaticPreview = pages?.automatic ?? false
+    }
     var pageInfo: String {
         guard let range, pages > 0 else { return "" }
         return "\(range.lowerBound)–\(range.upperBound) / \(pages)"
@@ -55,8 +61,9 @@ actor MaterialReader {
     static let shared = MaterialReader()
     static let maxBytes = 20 * 1024 * 1024
 
-    func read(_ source: Material) async throws -> Material {
+    func read(_ source: Material, limit:Int = DocumentPages.limit(), extending previous:Material? = nil) async throws -> Material {
         var item = source
+        item.scannedPreviewDigest = nil
         let data: Data
         switch source.source {
         case .selection(let value):
@@ -92,12 +99,20 @@ actor MaterialReader {
         item.bytes = data.count
         let content: DocumentReader.Content
         if case .image = item.source { content = .image }
-        else { content = try DocumentReader.read(data, name: item.name) }
+        else { content = try DocumentReader.read(data, name:item.name, requested:item.range, limit:limit) }
         switch content {
         case .text(let text, let format):
             item.detectedType = "Text"
             item.format = format
             item.includeImage = false
+            let (excerpt,pages) = try DocumentPages.excerpt(text,requested:item.range,limit:limit)
+            item.apply(pages)
+            item.text = excerpt
+        case .paged(let text, let format, let pages):
+            item.detectedType = "Text"
+            item.format = format
+            item.includeImage = false
+            item.apply(pages)
             item.text = text
         case .pdf:
             item.detectedType = "PDF"
@@ -107,19 +122,26 @@ actor MaterialReader {
                 throw TaskIssue("Unlock or repair the PDF first.")
             }
             guard doc.pageCount > 0 else { throw TaskIssue("Empty PDF.") }
-            item.pages = doc.pageCount
-            let range = item.range ?? 1...min(Material.previewPages,doc.pageCount)
-            guard range.lowerBound > 0, range.upperBound <= doc.pageCount else {
-                throw TaskIssue(String(localized:"Choose a valid page range."))
-            }
-            item.automaticPreview = item.range == nil && range.count < doc.pageCount
-            item.range = range
+            let pages = try DocumentPages(total:doc.pageCount,requested:item.range,limit:limit)
+            item.apply(pages)
             item.text = ""
-            for number in range {
+            var first = pages.range.lowerBound
+            // Only extend an unchanged scan. A replacement at the same URL must
+            // never be combined with text extracted from the previous file.
+            if let previous, previous.id == item.id, let digest = previous.scannedPreviewDigest,
+               let prefix = previous.range, prefix.lowerBound == first, prefix.upperBound < pages.range.upperBound,
+               SHA256.hash(data:data) == digest {
+                first = prefix.upperBound + 1
+                item.text = previous.text
+            }
+            for number in first...pages.range.upperBound {
                 try Task.checkCancellation()
                 guard let page = doc.page(at: number - 1) else { throw TaskIssue("Cannot load page \(number).") }
                 var text = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if text.isEmpty {
+                    if pages.automatic && item.scannedPreviewDigest == nil {
+                        item.scannedPreviewDigest = SHA256.hash(data:data)
+                    }
                     let thumb = page.thumbnail(of: CGSize(width: 1440, height: 1920), for: .mediaBox)
                     guard let image = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
                         throw TaskIssue("Cannot render page \(number).")
@@ -172,9 +194,9 @@ final class Materials {
         return notice
     }
 
-    static func requestsFullPDF(_ input: String) -> Bool {
+    static func requestsFullDocument(_ input: String) -> Bool {
         let query = input.lowercased()
-        let pattern = #"(?:全文|全篇|全部页|所有页|每一页|整[份本篇个](?:文档|报告|文件|书|pdf)|通读|逐页|\b(?:all pages|every page|(?:full|entire|whole) (?:text|file|document|book|report|pdf))\b)"#
+        let pattern = #"(?:全文|全篇|全部页|所有页|所有幻灯片|所有工作表|全部工作表|全部幻灯片|每一页|整[份本篇个](?:文档|报告|文件|书|pdf)|通读|逐页|\b(?:all (?:pages|slides|sheets|worksheets)|every (?:page|slide|sheet|worksheet)|(?:full|entire|whole) (?:text|file|document|book|report|presentation|spreadsheet|pdf))\b)"#
         let negative = #"(?:不用|不要|无需|不必|不需要|只读|只看|don't|do not|no need|only)"#
         return query.range(of:pattern,options:.regularExpression) != nil &&
             query.range(of:negative + #".{0,16}"# + pattern,options:.regularExpression) == nil
@@ -186,7 +208,7 @@ final class Materials {
         for i in expanded.indices where expanded[i].automaticPreview {
             var source = expanded[i]
             source.range = 1...source.pages
-            expanded[i] = try await MaterialReader.shared.read(source)
+            expanded[i] = try await MaterialReader.shared.read(source, extending:expanded[i])
             try Task.checkCancellation()
             guard revision == expected else { throw TaskIssue(String(localized:"Input or permissions changed. Run again.")) }
         }
@@ -237,7 +259,7 @@ final class Materials {
         items[index] = pending
         reads[item.id] = Task { [weak self] in
             var resolved = pending
-            do { resolved = try await MaterialReader.shared.read(pending) } catch {
+            do { resolved = try await MaterialReader.shared.read(pending, extending:item) } catch {
                 resolved.error = error.localizedDescription
             }
             guard !Task.isCancelled, let self, let i = self.items.firstIndex(where: { $0.id == item.id }) else {

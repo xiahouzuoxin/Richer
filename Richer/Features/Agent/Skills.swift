@@ -42,6 +42,13 @@ struct Skill: Codable, Identifiable, Equatable {
     }
     var builtin: Bool { Self.defaults.contains { $0.id == id } }
     var writing: Bool { ["translate", "refine", "reply"].contains(id) }
+    var normalizedInputs: Skill {
+        guard writing else { return self }
+        var value = self
+        value.types = ["Text","Image","PDF"]
+        value.minItems = 1
+        return value
+    }
     static let defaults = [
         Skill(
             id: "translate", name: "Translate",
@@ -90,7 +97,7 @@ final class SkillLibrary {
         let stored =
             defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([Skill].self, from: $0) }
             ?? []
-        list = stored.filter { !Skill.retired.contains($0) } + Skill.defaults.filter { item in !stored.contains { $0.id == item.id } }
+        list = stored.filter { !Skill.retired.contains($0) }.map(\.normalizedInputs) + Skill.defaults.filter { item in !stored.contains { $0.id == item.id } }
         if !defaults.bool(forKey: "richer.writingSkillsMigrated") {
             let old = [
                 "translate": "Translate the input.", "refine": "Polish the input.",
@@ -134,7 +141,8 @@ final class SkillLibrary {
         persist()
     }
 
-    func save(_ item: Skill) {
+    func save(_ incoming: Skill) {
+        let item = incoming.normalizedInputs
         if let i = list.firstIndex(where: { $0.id == item.id }) {
             list[i] = item
         } else {
@@ -292,16 +300,18 @@ struct SkillsView: View {
                                     .buttonStyle(.link)
                             }
                         }
-                        Stepper("Minimum inputs: \(item.minItems)", value: $item.minItems, in: 1...8)
-                        HStack {
-                            ForEach(["Text", "PDF", "Image"], id: \.self) { type in
-                                Toggle(
-                                    LocalizedStringKey(type),
-                                    isOn: Binding(
-                                        get: { item.types.contains(type) },
-                                        set: {
-                                            if $0 { item.types.insert(type) } else { item.types.remove(type) }
-                                        }))
+                        if !item.writing {
+                            Stepper("Minimum inputs: \(item.minItems)", value: $item.minItems, in: 1...8)
+                            HStack {
+                                ForEach(["Text", "PDF", "Image"], id: \.self) { type in
+                                    Toggle(
+                                        LocalizedStringKey(type),
+                                        isOn: Binding(
+                                            get: { item.types.contains(type) },
+                                            set: {
+                                                if $0 { item.types.insert(type) } else { item.types.remove(type) }
+                                            }))
+                                }
                             }
                         }
                         Picker("Output", selection: $item.format) {
@@ -357,7 +367,7 @@ struct SkillsView: View {
     }
 
     private var valid: Bool {
-        !item.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !item.types.isEmpty
+        !item.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (item.writing || !item.types.isEmpty)
             && (item.id == "dictionary"
                 || !item.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }

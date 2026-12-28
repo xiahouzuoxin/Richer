@@ -1,9 +1,14 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Applies to new attachments. Each PDF page, slide or worksheet counts as one page. Text without page breaks uses 4,000 characters per page. You can always choose a range or read the entire document.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "适用于新添加的附件。PDF 每页、每张幻灯片或每个工作表计为一页。无分页的文本按每 4,000 个字符计一页。可在附件中指定范围或读取全文。"}}}},
+    "Document reading": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "文档读取"}}}},
+    "Unlimited": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "不限"}}}},
+    "Default page limit": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "默认最多读取页数"}}}},
+    "Pages": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "页数"}}}},
     "Choose a valid page range.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择有效的页码范围。"}}}},
-    "Reading entire PDF…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在读取全文…"}}}},
-    "Read entire PDF": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "读取全文"}}}},
+    "Reading entire document…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在读取全文…"}}}},
+    "Read entire document": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "读取全文"}}}},
     "Each request updates the notes used for the final answer.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "逐批更新笔记，最后根据累计笔记作答。"}}}},
     "This document needs multiple requests.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "文档较长，将分批处理。"}}}},
     "Sign in with browser…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在浏览器中登录…"}}}},

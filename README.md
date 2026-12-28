@@ -61,7 +61,7 @@ Attachments are classified locally by content. UTF-8 text works with any filenam
 
 Office extraction reads selected XML parts in memory (32 MiB total). It includes cached spreadsheet values and may include hidden cells or slides. It does not recalculate formulas, run macros, preserve page layout or extract embedded images. Encrypted documents, legacy binary Office files and general archives are unsupported.
 
-PDF attachments initially read up to 10 pages and show the range and total. Open the attachment to choose any valid range or read the whole PDF. Explicit requests like “read the entire PDF” and “阅读全文” expand automatic previews before sending. A manually selected range takes precedence. Long text-only PDF tasks use a reviewed sequence of requests with cumulative notes, so detail can be lost. For exact wording, select the relevant pages. Only image-only pages need OCR. Richer starts a local Vision helper for OCR and closes it after three idle seconds. Images travel through memory pipes.
+**Settings → General → Document reading** controls the initial page limit for new file attachments. The default is 10. Choose Unlimited to read all pages within the existing file and extraction budgets. PDF pages, slides and worksheets count as individual units. Text documents use explicit page breaks where present, otherwise 4,000 characters per logical page. Direct text selections and folder searches are independent of this setting. Attachments show the selected range and total. Open the attachment to choose any valid range or read the whole PDF. Explicit requests like “read the entire PDF” and “阅读全文” expand automatic previews before sending. A manually selected range takes precedence. Long text-only document tasks use a reviewed sequence of requests with cumulative notes, so detail can be lost. For exact wording, select the relevant pages. Only image-only pages need OCR. Richer starts a local Vision helper for OCR and closes it after three idle seconds. Images travel through memory pipes.
 
 Limits per task are 8 items, 20 MiB per file and 50 MiB combined. Ordinary text requests have a 120,000-byte guard. Summaries can split up to 600,000 source bytes. Actual provider limits vary. The model generates citations. Use the source previews to verify them. Connected MCP tools may act outside Richer.
 
@@ -91,7 +91,7 @@ Use **Settings → MCP → Add MCP server** to register a trusted [MCP](https://
 - **Live captions** — floating subtitle bar that transcribes mic audio in real-time, you can use anywhere
 - **Screen OCR** — capture any region, OCR with Vision, then route to refine/translate/dictionary
 
-### Skills, tools and comparisons
+### Skills, tools and comparisons\n\nTranslate, Refine and Reply accept all supported input types. Custom skills can restrict attachment types and specify a minimum number of inputs.
 
 - **Ask Richer** answers directly. Choose **Auto-select skill** to let the selected model pick one compatible skill or answer directly. Picking a skill explicitly skips routing.
 - Richer, Codex, Claude Code and OpenCode decide when to inspect and use configured MCP servers. Service names are visible to the agent. Discovery can start the configured local executable or connect to a remote server. On Richer, configured servers can add a model planning request even when no tool runs. Local agents see a temporary stdio server named `richer_task` through a private Unix socket. Their global settings stay unchanged.

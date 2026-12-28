@@ -250,7 +250,21 @@ import SwiftUI
         let isolatedName = "Richer.Order." + UUID().uuidString
         let orderDefaults = UserDefaults(suiteName: isolatedName)!
         defer { orderDefaults.removePersistentDomain(forName: isolatedName) }
+        var restricted = Skill.defaults.filter(\.writing)
+        for i in restricted.indices {
+            restricted[i].types = ["Text"]
+            restricted[i].minItems = 3
+            restricted[i].instruction = "User prompt"
+        }
+        orderDefaults.set(try JSONEncoder().encode(restricted),forKey:"richer.skills.v1")
+        orderDefaults.set(true,forKey:"richer.writingSkillsMigrated")
         let sortable = SkillLibrary(defaults: orderDefaults)
+        precondition(sortable.list.filter(\.writing).allSatisfy {
+            $0.instruction == "User prompt" && $0.types == ["Text","Image","PDF"] && $0.minItems == 1
+        })
+        let limitedSkill = Skill(name:"Text workflow",instruction:"Check",minItems:2,types:["Text"])
+        precondition(limitedSkill.normalizedInputs == limitedSkill)
+        print("PASS: writing skills accept all inputs, retaining custom prompts and custom workflow restrictions")
         let firstSkill = sortable.list[0]
         sortable.move(fromOffsets: IndexSet(integer: 0), toOffset: sortable.list.count)
         precondition(SkillLibrary(defaults: orderDefaults).list.last == firstSkill)
@@ -789,6 +803,8 @@ import SwiftUI
             coordinator.inputController.viewModel?.previousTask?()
             precondition(coordinator.inputController.viewModel?.inputText == "edited draft")
             precondition(coordinator.inputController.panel === sharedPanel && !draftVM.session.running)
+            let fresh = InputViewModel(providerStore:fixture,comparisonStore:ComparisonStore(),library:SkillLibrary())
+            try await snapshot("newTask", InputView(viewModel:fresh,onClose:{},onPinChanged:{ _ in },onOpenHistory:{}),660,209)
             try await snapshot("taskNav", InputView(viewModel: draftVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 170)
             coordinator.stop()
             print("PASS: single panel, previous and next saved session, multiple editable drafts, new and forward boundary")
@@ -1166,6 +1182,35 @@ extension AgentTests {
             "xl/worksheets/sheet1.xml": #"<worksheet><row><c r="A1" t="s"><v>0</v></c><c r="B1"><v>42</v></c></row></worksheet>"#]), "table.xlsx", "A1=Demo\tB1=42")
         try await check(package(["ppt/presentation.xml":"<slides/>", "ppt/slides/slide1.xml":"<s><p><t>Slide</t></p></s>"]), "slide.pptx", "Slide")
         try await check(package(["content.xml":"<doc><p>Open</p></doc>", "META-INF/manifest.xml":"<manifest/>"]), "sample.odt", "Open")
+        let previewSuite = "Richer.PageTests." + UUID().uuidString
+        let preferences = UserDefaults(suiteName:previewSuite)!
+        defer { preferences.removePersistentDomain(forName:previewSuite) }
+        precondition(DocumentPages.limit(in:preferences) == 10)
+        preferences.set(2,forKey:DocumentPages.key)
+        func preview(_ data:Data,_ name:String,_ needle:String) async throws {
+            let url = folder.appendingPathComponent(name)
+            try data.write(to:url)
+            let source = Material.files([url])[0]
+            let first = try await MaterialReader.shared.read(source,limit:DocumentPages.limit(in:preferences))
+            precondition(first.pages == 3 && first.range == 1...2 && first.automaticPreview && !first.text.contains(needle),name)
+            var last = source
+            last.range = 3...3
+            let third = try await MaterialReader.shared.read(last,limit:1)
+            precondition(third.text.contains(needle) && !third.automaticPreview)
+            let all = try await MaterialReader.shared.read(source,limit:0)
+            precondition(all.text.contains(needle) && !all.automaticPreview)
+        }
+        var slides = ["ppt/presentation.xml":"<slides/>"], sheets = ["xl/workbook.xml":"<book/>"]
+        for n in 1...3 {
+            slides["ppt/slides/slide\(n).xml"] = "<s><p><t>Slide\(n)</t></p></s>"
+            sheets["xl/worksheets/sheet\(n).xml"] = "<worksheet><row><c><v>Value\(n)</v></c></row></worksheet>"
+        }
+        try await preview(package(slides),"slides.pptx","Slide3")
+        try await preview(package(sheets),"sheets.xlsx","Value3")
+        try await preview(Data((String(repeating:"👋🏼",count:8000)+"last").utf8),"long.txt","last")
+        try await preview(Data("one\u{c}two\u{c}three".utf8),"pages.txt","three")
+        try await preview(package(["word/document.xml":#"<w:document xmlns:w="urn:word"><w:t>a</w:t><w:br w:type="page"/><w:t>b</w:t><w:br w:type="page"/><w:t>three</w:t></w:document>"#]),"pages.docx","three")
+        print("PASS: shared page preference, manual range and unlimited slides, sheets, DOCX and Unicode text")
         for data in [Data(repeating: 0, count: 64), try package(["foo":"bar"]), try package(["word/document.xml":"<!DOCTYPE doc><doc/>"])] {
             precondition((try? DocumentReader.read(data, name: "pretend.txt")) == nil)
         }
@@ -1435,6 +1480,30 @@ extension AgentTests {
 
 extension AgentTests {
     @MainActor static func testLongDocument(_ pdf:URL,_ store:ProviderStore,_ config:ProviderConfig,_ db:ModelContainer) async throws {
+        let scanURL = pdf.deletingLastPathComponent().appendingPathComponent("scan-preview.pdf")
+        defer { try? FileManager.default.removeItem(at:scanURL) }
+        var scanBox = CGRect(x:0,y:0,width:240,height:180)
+        func writeScan(_ color:CGColor) {
+            let context = CGContext(scanURL as CFURL,mediaBox:&scanBox,nil)!
+            for _ in 1...2 {
+                context.beginPDFPage(nil)
+                context.setFillColor(color)
+                context.fill(scanBox)
+                context.endPDFPage()
+            }
+            context.closePDF()
+        }
+        writeScan(CGColor(gray:1,alpha:1))
+        var preview = try await MaterialReader.shared.read(Material.files([scanURL])[0],limit:1)
+        preview.text += "REUSE-MARKER"
+        var full = preview
+        full.range = 1...2
+        let reused = try await MaterialReader.shared.read(full,extending:preview)
+        precondition(reused.text.contains("REUSE-MARKER") && reused.text.contains("[p.2]"))
+        writeScan(CGColor(gray:0.9,alpha:1))
+        let replaced = try await MaterialReader.shared.read(full,extending:preview)
+        precondition(!replaced.text.contains("REUSE-MARKER") && replaced.text.contains("[p.1]"))
+        print("PASS: scanned PDF extension reuses only unchanged preview pages")
         let long = PDFDocument()
         let original = PDFDocument(url:pdf)!
         let page = original.page(at:0)!
@@ -1450,7 +1519,7 @@ extension AgentTests {
         let item = s.materials.items[0]
         precondition(item.automaticPreview && item.pages == 125 && item.range == 1...10)
         precondition(item.payload.contains("[p.10]") && !item.payload.contains("[p.11]"))
-        precondition(!Materials.requestsFullPDF("不需要读全文") && Materials.requestsFullPDF("read the entire PDF"))
+        precondition(!Materials.requestsFullDocument("不需要读全文") && Materials.requestsFullDocument("read the entire PDF"))
         vm.inputText = "请阅读全文并总结"
         s.prepare(vm,context:db.mainContext,preview:true)
         for _ in 0..<500 where s.running { try await Task.sleep(for:.milliseconds(10)) }

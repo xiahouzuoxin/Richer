@@ -81,6 +81,7 @@ struct HistoryView: View {
         }
         .frame(minWidth: 560, minHeight: 420)
         .onAppear { try? HistoryWriter.prune(modelContext) }
+        .onChange(of:days) { _,_ in NotificationCenter.default.post(name:HistoryWriter.retentionChanged,object:nil) }
         .confirmationDialog("Delete expired sessions?", isPresented: $confirm) {
             Button("Apply and delete", role: .destructive) {
                 do {

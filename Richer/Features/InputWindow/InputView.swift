@@ -95,7 +95,7 @@ struct InputView: View {
                 if let error = session.error { Text(error).foregroundStyle(.orange) }
                 comparisonList
             }
-            Spacer(minLength: 0)
+            actionRow
         }
         .padding(.horizontal, 21).padding(.vertical, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -657,93 +657,95 @@ struct InputView: View {
     // MARK: - Input block
 
     private var inputBlock: some View {
-        VStack(spacing: 12) {
-            ZStack(alignment: .topLeading) {
-                RicherTextEditor(
-                    text: $viewModel.inputText,
-                    fontSize: CGFloat(size),
-                    onSubmit: submit,
-                    onPaste: { board in
-                        let items = Material.pasteboard(board)
-                        session.materials.add(items)
-                        return !items.isEmpty
-                    },
-                    onEscape: {
-                        if completing { composer.dismiss() }
-                        else if showPalette {
-                            showPalette = false
-                        } else if session.running {
-                            session.stop()
-                        } else {
-                            viewModel.hide()
-                        }
-                    },
-                    onDown: nativeAgent && !completing ? nil : {
-                        if nativeAgent {
-                            composer.index = (composer.index + 1) % max(1,composer.rows.count)
-                            return
-                        }
-                        highlighted = showPalette ? (highlighted + 1) % max(1, min(choices.count, 9)) : 0
-                        showPalette = true
-                    },
-                    onCompletion: complete,
-                    onCaret: nativeAgent ? { editor in
-                        composer.editor = editor
-                        refreshCompletion()
-                    } : nil,
-                    wantsNavigation: completing,
-                    onUp: {
-                        if completing {
-                            composer.index = max(0,composer.index - 1)
-                            return true
-                        }
-                        guard showPalette else { return false }
-                        highlighted = max(0, highlighted - 1)
+        let expandable = !parallel && !hasResult && !showPalette && !completing && session.retry == nil && suggestions.isEmpty
+        return ZStack(alignment: .topLeading) {
+            RicherTextEditor(
+                text: $viewModel.inputText,
+                fontSize: CGFloat(size),
+                onSubmit: submit,
+                onPaste: { board in
+                    let items = Material.pasteboard(board)
+                    session.materials.add(items)
+                    return !items.isEmpty
+                },
+                onEscape: {
+                    if completing { composer.dismiss() }
+                    else if showPalette {
+                        showPalette = false
+                    } else if session.running {
+                        session.stop()
+                    } else {
+                        viewModel.hide()
+                    }
+                },
+                onDown: nativeAgent && !completing ? nil : {
+                    if nativeAgent {
+                        composer.index = (composer.index + 1) % max(1,composer.rows.count)
+                        return
+                    }
+                    highlighted = showPalette ? (highlighted + 1) % max(1, min(choices.count, 9)) : 0
+                    showPalette = true
+                },
+                onCompletion: complete,
+                onCaret: nativeAgent ? { editor in
+                    composer.editor = editor
+                    refreshCompletion()
+                } : nil,
+                wantsNavigation: completing,
+                onUp: {
+                    if completing {
+                        composer.index = max(0,composer.index - 1)
                         return true
                     }
-                )
-                .frame(height: editorHeight)
-                PlaceholderOverlay(
-                    text: placeholder,
-                    isVisible: viewModel.inputText.isEmpty, fontSize: CGFloat(size))
-            }.layoutPriority(1)
-            HStack(spacing: 12) {
-                attachButton
-                iconButton(systemName: "camera.viewfinder", help: "Attach screenshot", action: viewModel.onScreenshot)
-                    .disabled(session.running)
-                skillMenu
-                connection
-                dictationControl
-                Spacer(minLength: 0)
-                if let err = viewModel.sttErrorMessage {
-                    if err == SpeechRecognitionError.microphoneDenied.errorDescription {
-                        PermissionButton(kind: .microphone)
-                    } else if err == SpeechRecognitionError.speechRecognitionDenied.errorDescription {
-                        PermissionButton(kind: .speech)
-                    }
-                    Text(err)
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                        .lineLimit(1)
-                        .help(err)
-                } else if viewModel.isRecording {
-                    Text("Listening… · \(activeMicName)")
-                        .font(.caption2)
-                        .foregroundStyle(.red)
-                        .lineLimit(1)
-                        .help(activeMicName)
+                    guard showPalette else { return false }
+                    highlighted = max(0, highlighted - 1)
+                    return true
                 }
-                if session.running {
-                    Button("Stop") { session.stop() }
-                } else {
-                    Button(action: submit) {
-                        HStack {
-                            Text(viewModel.isRecording ? "Finish" : "Run")
-                            Image(systemName: "return")
-                        }.font(.body.weight(.medium)).padding(.horizontal, 14).frame(height: 31)
-                            .foregroundStyle(.white).background(Color.accentColor, in: Capsule())
-                    }.buttonStyle(.plain).disabled(pendingDrops > 0)
+            )
+            .frame(minHeight: editorHeight, maxHeight: expandable ? .infinity : editorHeight)
+            PlaceholderOverlay(
+                text: placeholder,
+                isVisible: viewModel.inputText.isEmpty, fontSize: CGFloat(size))
+        }.layoutPriority(1)
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 12) {
+            attachButton
+            iconButton(systemName: "camera.viewfinder", help: "Attach screenshot", action: viewModel.onScreenshot)
+                .disabled(session.running)
+            skillMenu
+            connection
+            dictationControl
+            Spacer(minLength: 0)
+            if let err = viewModel.sttErrorMessage {
+                if err == SpeechRecognitionError.microphoneDenied.errorDescription {
+                    PermissionButton(kind: .microphone)
+                } else if err == SpeechRecognitionError.speechRecognitionDenied.errorDescription {
+                    PermissionButton(kind: .speech)
                 }
+                Text(err)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+                    .help(err)
+            } else if viewModel.isRecording {
+                Text("Listening… · \(activeMicName)")
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+                    .help(activeMicName)
+            }
+            if session.running {
+                Button("Stop") { session.stop() }
+            } else {
+                Button(action: submit) {
+                    HStack {
+                        Text(viewModel.isRecording ? "Finish" : "Run")
+                        Image(systemName: "return")
+                    }.font(.body.weight(.medium)).padding(.horizontal, 14).frame(height: 31)
+                        .foregroundStyle(.white).background(Color.accentColor, in: Capsule())
+                }.buttonStyle(.plain).disabled(pendingDrops > 0)
             }
         }
     }
@@ -898,7 +900,7 @@ struct InputView: View {
     private func runComparisons(_ cards: [ComparisonModel]) {
         guard pendingDrops == 0 else { return }
         session.error = nil
-        if session.expandPDFIfNeeded(viewModel,proceed:{ runComparisons(cards) }) { return }
+        if session.expandDocumentIfNeeded(viewModel,proceed:{ runComparisons(cards) }) { return }
         var entries: [(ComparisonModel, TaskPlan)] = []
         for card in cards {
             do {

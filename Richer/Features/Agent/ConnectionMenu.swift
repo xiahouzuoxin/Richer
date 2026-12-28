@@ -143,7 +143,7 @@ struct ConnectionMenu: View {
         }.padding(8).background(Color.accentColor.opacity(active ? 0.1 : 0), in: .rect(cornerRadius: 8))
     }
 
-    private static let agentPaths = LocalAgent.searchPaths()
+    @State private var installedAgents = [AgentEngine]()
 
     private func agentRow(_ config:ProviderConfig) -> some View {
         let active = selected?.kind == config.kind
@@ -181,6 +181,7 @@ struct ConnectionMenu: View {
     }
 
     var pickerContent: some View {
+        let matchingAgents = installedAgents.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
         let visible = accounts.filter { config in
             matches(config) || (!dictionary && models(for: config).contains { $0.localizedCaseInsensitiveContains(query) })
         }
@@ -190,15 +191,21 @@ struct ConnectionMenu: View {
             }
             if codexSession != nil, !dictionary {
                 VStack(spacing:2) {
-                    ForEach(AgentEngine.allCases.filter { $0 != .richer }) { engine in
-                        if (query.isEmpty || engine.title.localizedCaseInsensitiveContains(query)),
-                           let configuration = store.configuration(engine),
-                           engine.local?.find(in:Self.agentPaths,apps:[]) != nil {
+                    ForEach(matchingAgents) { engine in
+                        if let configuration = store.configuration(engine) {
                             agentRow(configuration)
                         }
                     }
                 }
                 Divider()
+                    .task {
+                        // One inventory per presentation, independent of the query.
+                        let found = await Task.detached(priority:.userInitiated) {
+                            let paths = LocalAgent.searchPaths()
+                            return AgentEngine.allCases.filter { $0.local?.find(in:paths,apps:[]) != nil }
+                        }.value
+                        if !Task.isCancelled && installedAgents != found { installedAgents = found }
+                    }
             }
             if codexSession != nil && !dictionary && query.isEmpty {
                 if visible.isEmpty, let codexSession, selected?.kind.engine != nil {
@@ -212,7 +219,7 @@ struct ConnectionMenu: View {
                 }
             }
             if visible.isEmpty {
-                if !query.isEmpty && !AgentEngine.allCases.contains(where:{ $0.title.localizedCaseInsensitiveContains(query) && $0.local?.find(in:Self.agentPaths,apps:[]) != nil }) { Text("No matching connections").foregroundStyle(.secondary) }
+                if !query.isEmpty && matchingAgents.isEmpty { Text("No matching connections").foregroundStyle(.secondary) }
             } else {
                 if visible.count <= 3 {
                     VStack(spacing: 4) { ForEach(visible) { config in row(config) } }

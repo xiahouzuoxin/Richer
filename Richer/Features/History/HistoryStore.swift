@@ -4,6 +4,7 @@ import SwiftData
 
 @MainActor
 enum HistoryWriter {
+    nonisolated static let retentionChanged = Notification.Name("richer.historyRetentionChanged")
     nonisolated static let retentionKey = "richer.historyRetentionDays"
 
     static func prune(_ context: ModelContext, days: Int = UserDefaults.standard.integer(forKey: retentionKey),

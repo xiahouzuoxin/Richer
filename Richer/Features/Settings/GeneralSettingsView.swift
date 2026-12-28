@@ -10,6 +10,9 @@ struct GeneralSettingsView: View {
     @AppStorage("richer.clipboardOnWake") private var clipboard = false
     @AppStorage("richer.sendImage") private var sendImage = true
 
+    @AppStorage("richer.previousDocumentLimit") private var previousLimit = DocumentPages.standard
+    @AppStorage(DocumentPages.key) private var pageLimit = DocumentPages.standard
+
     var body: some View {
         Form {
             Section("Input & output") {
@@ -24,6 +27,30 @@ struct GeneralSettingsView: View {
                 Toggle("Include images with recognized text", isOn: $sendImage)
                 Text("Applies to new attachments. Turn off for OCR only, or change each image in its preview.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                HStack {
+                    Text("Default page limit")
+                    Spacer()
+                    if pageLimit > 0 {
+                        TextField("Pages",value:$pageLimit,format:.number.grouping(.never))
+                            .labelsHidden().multilineTextAlignment(.trailing).frame(width:70)
+                            .onChange(of:pageLimit) { _,value in
+                                if value < 0 { pageLimit = DocumentPages.standard }
+                            }
+                        Stepper("Pages",value:$pageLimit,in:1...Int.max).labelsHidden()
+                    }
+                    Toggle("Unlimited",isOn:Binding(get:{ pageLimit == 0 },
+                        set:{ unlimited in
+                            if unlimited { previousLimit = max(1,pageLimit); pageLimit = 0 }
+                            else { pageLimit = max(1,previousLimit) }
+                        }))
+                        .toggleStyle(.checkbox)
+                }
+            } header: {
+                Text("Document reading")
+            } footer: {
+                Text("Applies to new attachments. Each PDF page, slide or worksheet counts as one page. Text without page breaks uses 4,000 characters per page. You can always choose a range or read the entire document.")
             }
             Section("General") {
                 Toggle("Show Dock icon", isOn: $showDockIcon)

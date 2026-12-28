@@ -3,10 +3,62 @@ import ImageIO
 import UniformTypeIdentifiers
 import ZIPFoundation
 
+/// Page selection shared by PDF, Office and text attachments.
+struct DocumentPages {
+    static let key = "richer.documentPageLimit"
+    static let standard = 10
+    static let characters = 4000
+
+    let total: Int
+    let range: ClosedRange<Int>
+    let automatic: Bool
+
+    static func limit(in defaults: UserDefaults = .standard) -> Int {
+        guard let n = defaults.object(forKey:key) as? Int, n >= 0 else { return standard }
+        return n
+    }
+
+    init(total:Int, requested:ClosedRange<Int>?, limit:Int) throws {
+        guard total > 0 else { throw DocumentReader.invalid }
+        let selected = requested ?? 1...(limit > 0 ? min(limit,total) : total)
+        guard selected.lowerBound >= 1, selected.upperBound <= total else {
+            throw TaskIssue(String(localized:"Choose a valid page range."))
+        }
+        self.total = total
+        range = selected
+        automatic = requested == nil && selected.count < total
+    }
+
+    // Keep UTF-8 graphemes intact. Prefer explicit page breaks to estimated pages.
+    static func excerpt(_ text:String, requested:ClosedRange<Int>?, limit:Int) throws -> (String,Self?) {
+        if text.utf8.contains(12) {
+            let total = text.utf8.reduce(1) { $0 + ($1 == 12 ? 1 : 0) }
+            let pages = try Self(total:total,requested:requested,limit:limit)
+            var page = 1, start = text.startIndex
+            var end = text.endIndex
+            for i in text.utf8.indices where text.utf8[i] == 12 {
+                if page == pages.range.upperBound { end = i; break }
+                page += 1
+                if page == pages.range.lowerBound { start = text.utf8.index(after:i) }
+            }
+            return (text[start..<end].replacingOccurrences(of:"\u{c}",with:"\n"),pages)
+        }
+        if text.utf8.count <= characters && requested == nil { return (text,nil) }
+        let count = text.count
+        if count <= characters && requested == nil { return (text,nil) }
+        let pages = try Self(total:max(1,(count + characters - 1)/characters),requested:requested,limit:limit)
+        if pages.range.count == pages.total { return (text,pages) }
+        let start = text.index(text.startIndex,offsetBy:(pages.range.lowerBound-1)*characters)
+        let end = text.index(start,offsetBy:pages.range.count*characters,limitedBy:text.endIndex) ?? text.endIndex
+        return (String(text[start..<end]),pages)
+    }
+}
+
 /// File extensions are hints for legacy encodings, never sufficient to classify binary data.
 enum DocumentReader {
     enum Content {
         case text(String, String)
+        case paged(String,String,DocumentPages)
         case pdf
         case image
     }
@@ -14,10 +66,10 @@ enum DocumentReader {
     static var tooLarge: TaskIssue { TaskIssue(String(localized: "Document exceeds the extraction limit.")) }
     static var binary: TaskIssue { TaskIssue(String(localized: "Unsupported binary file. No data was sent.")) }
 
-    static func read(_ data: Data, name: String) throws -> Content {
+    static func read(_ data: Data, name: String, requested:ClosedRange<Int>? = nil, limit:Int = DocumentPages.limit()) throws -> Content {
         guard !data.isEmpty else { throw TaskIssue(String(localized: "Empty text file.")) }
         if data.starts(with: "%PDF-".utf8) { return .pdf }
-        if data.starts(with: [0x50, 0x4b, 3, 4]) { return try office(data) }
+        if data.starts(with: [0x50, 0x4b, 3, 4]) { return try office(data,requested:requested,limit:limit) }
         if data.starts(with: "bplist00".utf8) {
             let value = try PropertyListSerialization.propertyList(from: data, format: nil)
             let xml = try PropertyListSerialization.data(fromPropertyList: value, format: .xml, options: 0)
@@ -86,7 +138,7 @@ enum DocumentReader {
     }
 
     // Only read known XML members in memory. Never extract paths, attachments or macros.
-    private static func office(_ data: Data) throws -> Content {
+    private static func office(_ data: Data, requested:ClosedRange<Int>?, limit:Int) throws -> Content {
         guard let archive = try? Archive(data: data, accessMode: .read, pathEncoding: nil) else { throw invalid }
         var entries: [String: Entry] = [:]
         for entry in archive {
@@ -134,17 +186,18 @@ enum DocumentReader {
             $0.hasPrefix(prefix) && $0.hasSuffix(".xml") && Int($0.dropFirst(prefix.count).dropLast(4)) != nil
         }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         guard !members.isEmpty else { throw invalid }
-        guard members.count <= 300 else { throw tooLarge }
+        let pages = try DocumentPages(total:members.count,requested:requested,limit:limit)
         let strings = excel && entries["xl/sharedStrings.xml"] != nil ? try parse("xl/sharedStrings.xml", .shared).strings : []
         var output = ""
-        for path in members {
+        for number in pages.range {
+            let path = members[number-1]
             let part = try parse(path, slides ? .document : .sheet, strings: strings)
             let value = part.output.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty else { continue }
             guard output.utf8.count + value.utf8.count + 128 < MaterialReader.maxBytes else { throw tooLarge }
             output += "[\((path as NSString).lastPathComponent.dropLast(4))]\n" + value + "\n\n"
         }
-        return .text(output, slides ? String(localized: "Presentation") : String(localized: "Spreadsheet"))
+        return .paged(output, slides ? String(localized: "Presentation") : String(localized: "Spreadsheet"),pages)
     }
 }
 
@@ -155,6 +208,8 @@ private final class OfficeText: NSObject, XMLParserDelegate {
     var output = ""
     var overflow = false
     var failed = false
+    private var startedPage = false
+    private var spreadsheet = false
     private var collecting = false
     private var current = ""
     private var cellType = ""
@@ -179,8 +234,17 @@ private final class OfficeText: NSObject, XMLParserDelegate {
         case .document:
             if name == "t" { collecting = true }
             if name == "tab" { append("\t", parser) }
-            if name == "br" { append("\n", parser) }
+            if name == "br" {
+                let page = attributes["type"] == "page" || attributes["w:type"] == "page"
+                append(page ? "\u{c}" : "\n",parser)
+            }
         case .openDocument:
+            if name == "page" || (name == "table" && spreadsheet && namespaceURI?.hasSuffix(":table:1.0") == true) {
+                if startedPage { append("\u{c}",parser) }
+                startedPage = true
+            }
+            if name == "spreadsheet" { spreadsheet = true }
+            if name == "soft-page-break" { append("\u{c}",parser) }
             if name == "p" || name == "h" { collecting = true }
             if name == "s" { append(" ", parser) }
         case .shared:

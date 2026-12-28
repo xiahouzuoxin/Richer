@@ -201,12 +201,12 @@ final class TaskSession {
         running = false
     }
 
-    func expandPDFIfNeeded(_ vm:InputViewModel, proceed:@escaping @MainActor () -> Void) -> Bool {
+    func expandDocumentIfNeeded(_ vm:InputViewModel, proceed:@escaping @MainActor () -> Void) -> Bool {
         guard !running else { return true }
-        if materials.issue == nil && materials.items.contains(where: \.automaticPreview) && Materials.requestsFullPDF(vm.inputText) {
+        if materials.issue == nil && materials.items.contains(where: \.automaticPreview) && Materials.requestsFullDocument(vm.inputText) {
             let input = vm.inputText
             running = true
-            status = String(localized:"Reading entire PDF…")
+            status = String(localized:"Reading entire document…")
             task = Task {
                 do {
                     try await materials.expandPreviews()
@@ -228,7 +228,7 @@ final class TaskSession {
     func prepare(_ vm: InputViewModel, context: ModelContext, preview: Bool = false) {
         error = nil
         guard !running else { return }
-        if expandPDFIfNeeded(vm,proceed:{ self.prepare(vm,context:context,preview:preview) }) { return }
+        if expandDocumentIfNeeded(vm,proceed:{ self.prepare(vm,context:context,preview:preview) }) { return }
         do {
             let plan = try makePlan(vm)
             if preview || requiresReview(plan) {
@@ -294,8 +294,8 @@ final class TaskSession {
             throw TaskIssue(String(localized: "Choose a vision model or use OCR only."))
         }
         let sourceSize = items.reduce(0, { $0 + $1.text.utf8.count })
-        let batchPDF = items.contains { $0.pages > 0 }
-        let batch = sourceSize > 110_000 && (batchPDF || (!native && skill.id == "summary" && sourceSize <= 600_000))
+        let pagedDocument = items.contains { $0.pages > 0 }
+        let batch = sourceSize > 110_000 && (pagedDocument || (!native && skill.id == "summary" && sourceSize <= 600_000))
             && images.isEmpty && !items.contains { $0.folder != nil } && input.utf8.count < 4000 && skill.id != "dictionary"
         guard batch || sourceSize <= 120_000 else {
             throw TaskIssue(String(localized: "Context exceeds 120 KB. Select fewer pages or start a new task."))

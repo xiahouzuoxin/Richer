@@ -51,9 +51,16 @@ final class InputViewModel {
     let providerStore: ProviderStore
     let comparisonStore: ComparisonStore
     private let toolDefaults: UserDefaults
+    @ObservationIgnored private var cachedServers: (data:Data, servers:[MCPServer])?
     var mcpServers: [MCPServer] {
-        guard let data = toolDefaults.data(forKey: MCPServer.key) else { return [] }
-        return (try? JSONDecoder().decode([MCPServer].self, from: data)) ?? []
+        guard let data = toolDefaults.data(forKey:MCPServer.key) else {
+            cachedServers = nil
+            return []
+        }
+        if let cachedServers, cachedServers.data == data { return cachedServers.servers }
+        let servers = (try? JSONDecoder().decode([MCPServer].self, from:data)) ?? []
+        cachedServers = (data,servers)
+        return servers
     }
 
     private(set) var comparisons: [UUID: ComparisonModel] = [:]

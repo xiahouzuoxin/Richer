@@ -98,7 +98,7 @@ struct MaterialPreview: View {
                         get: { materials.items.first { $0.id == item.id }?.includeImage ?? false },
                         set: { _ in materials.toggleImage(item.id) }))
             }
-            if item.type == "PDF" {
+            if item.pages > 1 || item.type == "PDF" {
                 if !item.pageInfo.isEmpty { Text(verbatim:item.pageInfo).font(.caption).foregroundStyle(.secondary) }
                 HStack {
                     TextField("First page", value: $start, format: .number)
@@ -109,14 +109,14 @@ struct MaterialPreview: View {
                     }
                     .disabled(start < 1 || start > end || (item.pages > 0 && end > item.pages))
                     if item.pages > 0 && item.range?.count != item.pages {
-                        Button("Read entire PDF") {
+                        Button("Read entire document") {
                             materials.load(item, range: 1...item.pages)
                             dismiss()
                         }
                     }
                 }.onAppear {
                     start = item.range?.lowerBound ?? 1
-                    end = item.range?.upperBound ?? max(1, min(Material.previewPages, item.pages))
+                    end = item.range?.upperBound ?? max(1, item.pages)
                 }
             }
             if item.folder != nil, let codex {

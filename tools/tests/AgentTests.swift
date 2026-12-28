@@ -830,6 +830,9 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             print("PASS: resizable sidebar and bottom composer")
             let shot = workspaceBody.bitmapImageRepForCachingDisplay(in: workspaceBody.bounds)!
             workspaceBody.cacheDisplay(in:workspaceBody.bounds,to:shot)
+            let dividerX = Int((target + split.dividerThickness / 2) * CGFloat(shot.pixelsWide) / split.bounds.width)
+            let dividerPixel = shot.colorAt(x:dividerX,y:shot.pixelsHigh/2)!
+            precondition(dividerPixel.alphaComponent > 0.98, "Wallpaper visible through split divider")
             try shot.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:path).deletingLastPathComponent().appendingPathComponent("panel.workspace.png"))
             coordinator.openHistoryWindow()
             try await Task.sleep(for:.milliseconds(180))

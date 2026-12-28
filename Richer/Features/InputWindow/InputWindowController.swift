@@ -8,6 +8,18 @@ import Observation
     var selected: UUID? { current?.session.chat.id }
 }
 
+/// Draw only the separator. AppKit keeps its wider hit area and resize cursor.
+private final class ChatSplitView: NSSplitView {
+    override func drawDivider(in rect: NSRect) {
+        // Both blur views stop at the divider. Without a base the desktop
+        // shows through this one-point gap, making it black on dark wallpaper.
+        NSColor.windowBackgroundColor.withAlphaComponent(1).setFill()
+        rect.fill()
+        NSColor.labelColor.withAlphaComponent(0.14).setFill()
+        rect.fill()
+    }
+}
+
 final class ChatWindow: NSWindow, ChatEditorWindow {
     weak var owner: InputWindowController?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -239,7 +251,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             win.setFrameAutosaveName("RicherWorkspace")
             let list = NSHostingView(rootView: SessionSidebar(state:browser).environment(coordinator).modelContainer(container))
             list.sizingOptions = []
-            let split = NSSplitView(frame:win.contentView!.bounds)
+            let split = ChatSplitView(frame:win.contentView!.bounds)
             split.isVertical = true
             split.dividerStyle = .thin
             split.addSubview(list)

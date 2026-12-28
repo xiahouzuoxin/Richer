@@ -40,7 +40,6 @@ final class InputViewModel {
 
     var inProgress: Bool {
         session.running || parallelBusy || !followUps.isEmpty || !session.agentInput.unconfirmed.isEmpty || hasDraft || session.pending != nil || session.retry != nil ||
-        (session.temporary && !session.chat.turns.isEmpty) ||
         session.materials.items.contains { material in
             !session.sourceIDs.contains(material.id) && !lanes.contains { $0.session.sourceIDs.contains(material.id) }
         }

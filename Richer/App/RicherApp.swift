@@ -18,6 +18,7 @@ struct RicherApp: App {
 
 struct MenuBarContent: View {
     @Environment(Coordinator.self) private var coordinator
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -47,7 +48,7 @@ struct MenuBarContent: View {
 
             Divider()
 
-            SettingsLink { Text("Settings…") }
+            Button("Settings…") { SettingsNavigator.shared.show(nil, using: openSettings) }
                 .keyboardShortcut(",")
             Button("Quit Richer") { NSApp.terminate(nil) }
                 .keyboardShortcut("q")

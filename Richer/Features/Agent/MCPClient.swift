@@ -35,6 +35,16 @@ struct MCPTool: Identifiable {
     let readOnly: Bool
     var taskSupport: String?
     var id: String { name }
+
+    static func declaresReadOnly(_ annotations: [String: Any]?) -> Bool {
+        // JSON numbers also bridge to Bool. Require actual boolean hints.
+        func flag(_ key: String, missing: Bool) -> Bool? {
+            guard let raw = annotations?[key] else { return missing }
+            guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+            return number.boolValue
+        }
+        return flag("readOnlyHint", missing:false) == true && flag("destructiveHint", missing:false) == false
+    }
 }
 
 // One initialized connection per tool sheet. Commands are serialized by the sheet.
@@ -108,7 +118,7 @@ final class MCPClient {
                       let schema = row["inputSchema"] as? Object, !found.contains(where: { $0.name == name }),
                       found.count < 500 else { throw TaskIssue("Invalid or oversized MCP catalog.") }
                 found.append(MCPTool(name: name, hint: row["description"] as? String ?? "", schema: try Self.json(schema),
-                    readOnly: (row["annotations"] as? Object)?["readOnlyHint"] as? Bool == true,
+                    readOnly: MCPTool.declaresReadOnly(row["annotations"] as? Object),
                     taskSupport: (row["execution"] as? Object)?["taskSupport"] as? String))
             }
             guard let cursor = page["nextCursor"] as? String, !cursor.isEmpty else {

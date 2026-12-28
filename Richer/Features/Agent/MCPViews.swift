@@ -78,7 +78,11 @@ struct MCPServerEditor: View {
             Label("MCP server", systemImage: "server.rack").font(.title2.bold())
             Form {
                 TextField("Name", text: $server.name)
-                Toggle("Trust read-only tools", isOn: Binding(get:{ server.trustReadOnly == true }, set:{ server.trustReadOnly = $0 }))
+                Picker("Read-only tools", selection: $server.trustReadOnly) {
+                    Text("Automatic (no attachments)").tag(nil as Bool?)
+                    Text("Always ask").tag(Optional(false))
+                    Text("Trust read-only tools").tag(Optional(true))
+                }
                 Picker("Transport", selection: $server.local) {
                     Text("Streamable HTTP").tag(false)
                     Text("stdio").tag(true)

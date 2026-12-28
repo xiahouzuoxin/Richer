@@ -147,7 +147,7 @@ final class Coordinator {
         let session = vm.session
         let unsent = session.materials.items.contains { !session.sourceIDs.contains($0.id) }
         if !session.agentInput.unconfirmed.isEmpty || !vm.followUps.isEmpty || !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
-            || session.temporary || unsent || vm.isRecording || vm.parallel
+            || (session.temporary && !session.chat.turns.isEmpty) || unsent || vm.isRecording || vm.parallel
             || (session.output.isEmpty && !session.notes.isEmpty) { return .draft(vm) }
         if !session.chat.turns.isEmpty { return .saved(session.chat.id) }
         return session.output.isEmpty ? .blank : .draft(vm)
@@ -205,7 +205,10 @@ final class Coordinator {
 
     private func restoreSlot(_ item: TaskSlot, context: ModelContext) -> InputViewModel? {
         switch item {
-        case .blank: return makeInput()
+        case .blank:
+            let vm = makeInput()
+            vm.session.temporary = inputController.window == nil
+            return vm
         case .draft(let vm): return vm
         case .saved(let id):
             let request = FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.id == id })
@@ -364,6 +367,7 @@ final class Coordinator {
             return
         }
         let input = makeInput()
+        input.session.temporary = true
         input.inputText = text
         let viewModel = PopupViewModel(input: input, intent: intent)
         viewModel.onExpand = { [weak self, weak input] in
@@ -391,6 +395,9 @@ final class Coordinator {
         guard let modelContainer else { return }
         let base = returning ? inputController.viewModel : beginTask()
         let vm = transferred ?? base ?? makeInput()
+        if !returning && transferred == nil {
+            vm.session.temporary = inputController.window == nil
+        }
         if let skill { vm.select(skill) }
         if !returning && transferred == nil && (skill == nil || skill?.id == "free"),
            let agent = providerStore.configuration(providerStore.defaultAgent) {

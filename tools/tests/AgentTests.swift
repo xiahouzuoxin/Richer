@@ -468,7 +468,12 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(SkillLibrary(defaults: extDefaults).list.last == imported)
             let demoLibrary = SkillLibrary(defaults: extDefaults)
             var endpoint = servers[0]
-            endpoint.trustReadOnly = true
+            precondition(MCPTool.declaresReadOnly(["readOnlyHint":true]))
+            precondition(!MCPTool.declaresReadOnly(["readOnlyHint":1]))
+            precondition(!MCPTool.declaresReadOnly(["readOnlyHint":true,"destructiveHint":true]))
+            precondition(!MCPTool.declaresReadOnly(nil))
+            endpoint.trustReadOnly = nil
+            print("PASS: automatic MCP approval rejects ambiguous, numeric and destructive hints")
             extDefaults.set(try JSONEncoder().encode([endpoint]), forKey: MCPServer.key)
             let robot = RoutingFixture()
             let task = TaskSession(clientFactory: { _, _ in robot })
@@ -784,9 +789,11 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             coordinator.openInputWindow()
             precondition(coordinator.inputController.viewModel === warm && warm.session.chat.turns.isEmpty)
             precondition(warm.inputText.isEmpty && warm.session.output.isEmpty && warm.session.skill.id == "free")
+            precondition(warm.session.temporary)
             let sharedPanel = coordinator.inputController.panel!
             warm.previousTask?()
             precondition(coordinator.inputController.viewModel?.session.chat.id == record.id)
+            precondition(coordinator.inputController.viewModel?.session.temporary == false)
             precondition(coordinator.inputController.viewModel?.session.chat.turns.count == 2)
             coordinator.inputController.viewModel?.nextTask?()
             precondition(coordinator.inputController.viewModel?.session.chat.turns.isEmpty == true)
@@ -831,6 +838,24 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             if let editor = standard.initialFirstResponder as? NSTextView {
                 precondition(editor.convert(editor.bounds,to:nil).midY < 200, "Bottom composer")
             } else { preconditionFailure("Missing editor") }
+            precondition(draftVM.session.temporary && standard.level == .normal)
+            let ime = standard.initialFirstResponder as! RicherInputTextView
+            standard.makeFirstResponder(ime)
+            let end = (ime.string as NSString).length
+            ime.setMarkedText("ni",selectedRange:NSRange(location:2,length:0),replacementRange:NSRange(location:end,length:0))
+            precondition(ime.hasMarkedText() && ime.inputContext != nil)
+            let caret = ime.firstRect(forCharacterRange:ime.markedRange(),actualRange:nil)
+            precondition(standard.frame.contains(caret.origin), "IME outside standard window")
+            ime.insertText("",replacementRange:ime.markedRange())
+            precondition(!ime.hasMarkedText() && ime.string == "edited draft")
+            let preferences = NSWindow(contentRect:NSRect(x:100,y:100,width:400,height:300),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+            preferences.isReleasedWhenClosed = false
+            preferences.orderBack(nil)
+            SettingsNavigator.shared.attach(preferences)
+            try await Task.sleep(for:.milliseconds(100))
+            precondition(preferences.isKeyWindow && preferences.level == .normal, "Settings should take key focus")
+            preferences.close()
+            print("PASS: normal IME geometry during composition and Settings takes focus")
             print("PASS: resizable sidebar and bottom composer")
             let shot = workspaceBody.bitmapImageRepForCachingDisplay(in: workspaceBody.bounds)!
             workspaceBody.cacheDisplay(in:workspaceBody.bounds,to:shot)
@@ -869,6 +894,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(slowSession.running && slowSession.materials.items.count == 1)
             precondition(coordinator.liveSessions.filter { $0.inProgress && $0.session.chat.id == activeID }.count == 1)
             pendingVM.newTask?()
+            precondition(coordinator.inputController.viewModel?.session.temporary == false)
+            print("PASS: floating defaults to temporary, standard saves, restored chats keep policy")
             precondition(coordinator.liveSessions.filter { $0.inProgress && $0.session.chat.id == activeID }.count == 1)
             precondition(coordinator.inputController.viewModel !== pendingVM)
             try await coordinator.selectSession(activeID,context:container.mainContext)

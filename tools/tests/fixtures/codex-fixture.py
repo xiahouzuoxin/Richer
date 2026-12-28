@@ -32,12 +32,12 @@ for line in sys.stdin:
         resume = method == "thread/resume"
         if resume:
             assert p["threadId"] == thread
-        assert p["approvalPolicy"] == "on-request" and p["approvalsReviewer"] == "user"
+        assert p["approvalPolicy"] == "on-request" and "approvalsReviewer" not in p
         assert p["sandbox"] in ("read-only","workspace-write")
         writable = p["sandbox"] == "workspace-write"
         ephemeral = p.get("ephemeral",False)
         send(id=msg["id"],result=dict(thread=dict(id=thread),sandbox=dict(type="workspaceWrite" if writable else "readOnly"),
-                                      approvalPolicy="on-request",approvalsReviewer="user"))
+                                      approvalPolicy="on-request",approvalsReviewer="user" if resume else "auto_review"))
     elif method == "review/start":
         assert ephemeral and not writable and p["delivery"] == "inline"
         assert p["target"] == {"type":"custom","instructions":"changes"}

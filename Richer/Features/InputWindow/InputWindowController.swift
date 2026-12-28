@@ -233,13 +233,17 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             retirement?.cancel()
             retirement = nil
             panel?.delegate = nil
+            // Release nonactivating panel key focus before switching the app
+            // to regular mode, including the text input session it owns.
             panel?.makeFirstResponder(nil)
+            panel?.orderOut(nil)
             panel?.contentView = nil
             panel?.close()
             panel = nil
             vm.standard = true
             let win = ChatWindow(contentRect: NSRect(x:0,y:0,width:1000,height:720),
                 styleMask:[.titled,.closable,.miniaturizable,.resizable], backing:.buffered, defer:false)
+            win.level = .normal
             win.owner = self
             win.title = "Richer"
             win.isOpaque = false
@@ -265,6 +269,12 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             win.delegate = self
         }
         present()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard let window, window === notification.object as? NSWindow,
+              let editor = window.firstResponder as? RicherInputTextView else { return }
+        editor.inputContext?.invalidateCharacterCoordinates()
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {

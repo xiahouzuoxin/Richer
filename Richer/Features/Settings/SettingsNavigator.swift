@@ -24,9 +24,31 @@ import SwiftUI
         }
         NSApp.activate(ignoringOtherApps:true)
         if let window, window.isVisible || window.isMiniaturized {
-            if window.isMiniaturized { window.deminiaturize(nil) }
-            window.makeKeyAndOrderFront(nil)
-        } else { open() }
+            bringForward(window)
+        } else {
+            open()
+            if let window { bringForward(window) }
+        }
+    }
+
+    func attach(_ settings: NSWindow) {
+        guard settings.styleMask.contains(.titled) else { return }
+        window = settings
+        settings.collectionBehavior = settings.collectionBehavior
+            .subtracting([.fullScreenPrimary, .canJoinAllSpaces, .fullScreenNone])
+            .union([.fullScreenAuxiliary, .moveToActiveSpace])
+        bringForward(settings)
+    }
+
+    private func bringForward(_ settings: NSWindow) {
+        // A closing menu/popover can restore the previous key window.
+        // Order the settings scene after that handoff, at normal document level.
+        DispatchQueue.main.async { [weak settings] in
+            guard let settings, settings === self.window, settings.isVisible || settings.isMiniaturized else { return }
+            if settings.isMiniaturized { settings.deminiaturize(nil) }
+            NSApp.activate(ignoringOtherApps: true)
+            settings.makeKeyAndOrderFront(nil)
+        }
     }
 
     func consume() -> Request? {

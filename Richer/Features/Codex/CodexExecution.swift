@@ -99,7 +99,9 @@ struct CodexExecution {
         }
         try check()
         try await server.initialize()
-        var params: CodexObject = ["cwd":directory.path, "approvalPolicy":"on-request", "approvalsReviewer":"user",
+        // Let the installed Codex choose its configured reviewer. Richer still
+        // constrains the sandbox and handles requests returned to the user.
+        var params: CodexObject = ["cwd":directory.path, "approvalPolicy":"on-request",
                                     "sandbox":write ? "workspace-write" : "read-only"]
         if !work.provider.defaultModel.isEmpty { params["model"] = work.provider.defaultModel }
         if let resume {
@@ -116,7 +118,8 @@ struct CodexExecution {
         guard let sandbox = state["sandbox"] as? CodexObject,
               sandbox["type"] as? String == (write ? "workspaceWrite" : "readOnly"),
               state["approvalPolicy"] as? String == "on-request",
-              state["approvalsReviewer"] as? String == "user" else {
+              let reviewer = state["approvalsReviewer"] as? String,
+              ["user", "auto_review", "guardian_subagent"].contains(reviewer) else {
             throw TaskIssue(String(localized:"Codex did not confirm the requested permissions."))
         }
         thread = id

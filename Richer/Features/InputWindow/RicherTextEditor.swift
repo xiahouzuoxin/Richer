@@ -164,6 +164,15 @@ final class RicherInputTextView: NSTextView {
         if panel.isKeyWindow { panel.focusEditor() }
     }
 
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        if window is ChatEditorWindow {
+            inputContext?.activate()
+            inputContext?.invalidateCharacterCoordinates()
+        }
+        return true
+    }
+
     var accept: ((NSPasteboard) -> Bool)?
     override func paste(_ sender: Any?) {
         if accept?(.general) != true { super.paste(sender) }
@@ -175,6 +184,7 @@ final class RicherInputTextView: NSTextView {
     override var needsPanelToBecomeKey: Bool { true }
 
     override func windowLevel() -> Int {
-        window?.level.rawValue ?? NSWindow.Level.normal.rawValue
+        if let panel = window as? InputPanel { return panel.level.rawValue }
+        return super.windowLevel()
     }
 }

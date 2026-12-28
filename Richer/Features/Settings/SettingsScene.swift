@@ -120,7 +120,7 @@ struct SettingsChrome: NSViewRepresentable {
     final class Anchor: NSView {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let window { SettingsChrome.configure(window); SettingsNavigator.shared.window = window }
+            if let window { SettingsChrome.configure(window); SettingsNavigator.shared.attach(window) }
         }
     }
 

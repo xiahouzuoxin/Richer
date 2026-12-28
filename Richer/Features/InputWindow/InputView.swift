@@ -648,7 +648,12 @@ struct InputView: View {
                         onPinChanged($0)
                     }))
                 }
-                Button(action: viewModel.newTemporary) { Label("Temporary chat", systemImage: "eye.slash") }
+                if !session.running && !viewModel.parallelBusy && session.chat.turns.isEmpty &&
+                    session.pending == nil && session.retry == nil && session.lastInput.isEmpty && viewModel.lanes.isEmpty {
+                    Toggle("Temporary chat", isOn: $session.temporary)
+                } else {
+                    Button(action: viewModel.newTemporary) { Label("New temporary chat", systemImage: "eye.slash") }
+                }
                 Button(action: onOpenHistory) { Label("History", systemImage: "clock.arrow.circlepath") }
                 Button("Captions", action: viewModel.onCaptions)
                 Button("Save as skill…", action: saveSkill)

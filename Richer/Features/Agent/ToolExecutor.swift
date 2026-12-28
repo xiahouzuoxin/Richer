@@ -32,7 +32,9 @@ struct ToolFailure: LocalizedError {
         let label = server.name + " · " + tool.name
         let monitor = client.tools.first { $0.name == "get_run" }
         let submit = tool.name == "ask_data_copilot" && monitor != nil
-        let trusted = runtime.folders.isEmpty && server.trustReadOnly == true && tool.readOnly && (!submit || monitor?.readOnly == true)
+        let trusted = runtime.folders.isEmpty && server.trustReadOnly != false &&
+            (server.trustReadOnly == true || session.materials.items.isEmpty) &&
+            tool.readOnly && (!submit || monitor?.readOnly == true)
         func approve(_ title: String, _ detail: String) async throws {
             let id = UUID()
             pendingGrant = id

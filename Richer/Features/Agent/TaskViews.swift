@@ -170,7 +170,7 @@ private struct ChatTranscript: View {
                         if let pending = session.chat.pending {
                             ChatExchange(turn: pending, answer: session.output, streaming: true, liveImages: session.pictures)
                         } else if session.chat.turns.isEmpty {
-                            Text(verbatim: session.output).font(.system(size: CGFloat(size))).lineSpacing(4)
+                            LinkedAnswer(text: session.output, streaming: session.running).lineSpacing(4)
                                 .textSelection(.enabled)
                         }
                         Color.clear.frame(height: 1).id(end)
@@ -180,6 +180,9 @@ private struct ChatTranscript: View {
                         GeometryReader { content in
                             Color.clear.preference(key: TranscriptBottom.self,
                                 value: content.frame(in: .named(viewport)).maxY)
+                                .onChange(of: content.size.height) { _, _ in
+                                    if nearEnd { scroll.scrollTo(end, anchor: .bottom) }
+                                }
                         }
                     }
                 }
@@ -191,9 +194,6 @@ private struct ChatTranscript: View {
                     guard id != nil else { return }
                     nearEnd = true
                     scroll.scrollTo(end, anchor: .bottom)
-                }
-                .onChange(of: session.output.utf8.count) { _, _ in
-                    if nearEnd { scroll.scrollTo(end, anchor: .bottom) }
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if !nearEnd {

@@ -581,32 +581,27 @@ final class TaskSession {
                         self.pictures = []
                         self.textParts = nil
                         var answer = ""
-                        var last: ContinuousClock.Instant?
-                        var embeddedImage = false
                         var calls: [FunctionCall] = []
                         do {
-                            for try await delta in client.stream(request) {
-                                if let call = delta.call {
-                                    guard calls.count < 16, call.arguments.utf8.count < 64000 else { throw TaskIssue("Tool call too large.") }
-                                    calls.append(call)
-                                    continue
-                                }
+                            let automatic = UserDefaults.standard.object(forKey: "richer.markdown") as? Bool ?? true
+                            var maxLag = Duration.zero
+                            var frames = 0
+                            for try await frame in ResponseFrame.stream(client.stream(request), automatic: automatic) {
                                 try Task.checkCancellation()
-                                if let image = delta.image, self.pictures.count < 4 {
-                                    answer += VisualAnswer.marker
-                                    self.pictures.append(image)
+                                maxLag = max(maxLag, frame.produced.duration(to: .now))
+                                frames += 1
+                                if answer.isEmpty && !frame.text.isEmpty && work.loop != nil { self.status = String(localized:"Writing answer…") }
+                                answer = frame.text
+                                if self.pictures.count != frame.pictures.count { self.pictures = frame.pictures }
+                                if frame.complete {
+                                    if CommandLine.arguments.contains("--measure-streams"), !answer.isEmpty {
+                                        NSLog("[Richer] Stream frames=\(frames) maxLag=\(maxLag)")
+                                    }
+                                    calls = frame.calls
+                                    break
                                 }
-                                if answer.isEmpty && !delta.text.isEmpty && work.loop != nil { self.status = String(localized:"Writing answer…") }
-                                answer += delta.text
-                                // A data URL has no more visible preview until final parsing.
-                                guard !embeddedImage else { continue }
-                                let interval: Duration = answer.utf8.count > 12_000 ? .milliseconds(125) : .milliseconds(50)
-                                if last == nil || last!.duration(to: .now) >= interval {
-                                    let value = cleaner.clean(answer, streaming: true)
-                                    embeddedImage = value.contains("data:image/")
-                                    self.output = embeddedImage || !self.pictures.isEmpty ? VisualAnswer.preview(value) : value
-                                    last = .now
-                                }
+                                let value = cleaner.clean(answer, streaming: true)
+                                self.output = value.contains("data:image/") || !frame.pictures.isEmpty ? VisualAnswer.preview(value) : value
                             }
                         } catch LLMError.http(let code, let body) where [400,422].contains(code) && body.localizedCaseInsensitiveContains("tool") {
                             guard let loop = work.loop, let runtime = plan.runtime, loop.isEmpty, work.step == 0,

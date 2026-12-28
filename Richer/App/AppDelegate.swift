@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.modelContainer = modelContainer
         coordinator.start()
         statusItem = StatusItemController(coordinator: coordinator, container: modelContainer)
+        if CommandLine.arguments.contains("--new-task") { coordinator.openInputWindow() }
         if CommandLine.arguments.contains("--review-permissions") {
             let window = NSWindow(contentViewController: NSHostingController(rootView: PrivacySettingsView().richerSurface()))
             window.title = "Richer · " + String(localized: "Privacy")

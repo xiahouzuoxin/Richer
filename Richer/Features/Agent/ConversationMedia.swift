@@ -166,10 +166,22 @@ struct LinkedAnswer: View {
     }
 
     var body: some View {
-        if streaming || !automatic {
+        if automatic, let block = PlotBlock.first(text) {
+            VStack(alignment: .leading, spacing: 8) {
+                if !block.before.isEmpty { AnswerView(source: block.before) }
+                if let data = block.payload {
+                    if block.vector { VectorAnswer(source: data) }
+                    else if let spec = InlineChart.decode(data) { NativePlot(spec: spec) }
+                    else { Label("Chart unavailable. View source for details.", systemImage: "exclamationmark.triangle") }
+                } else if streaming {
+                    Label("Drawing chart…", systemImage: "chart.xyaxis.line").foregroundStyle(.secondary)
+                } else {
+                    Label("Chart unavailable. View source for details.", systemImage: "exclamationmark.triangle")
+                }
+                if !block.after.isEmpty { AnswerView(source: block.after, streaming: streaming) }
+            }
+        } else if streaming || !automatic {
             AnswerView(source: text, streaming: streaming)
-        } else if text.contains("<svg") {
-            VectorAnswer(source: text)
         } else {
             let parts = Self.split(text)
             ForEach(parts.indices, id: \.self) { i in
@@ -236,6 +248,7 @@ private final class ImageDownload: NSObject, URLSessionTaskDelegate {
 struct VectorAnswer: View {
     let source: String
     var history = false
+    @State private var failed = false
     @State private var bitmap: CGImage?
     @State private var picture: Data?
     var body: some View {
@@ -252,15 +265,18 @@ struct VectorAnswer: View {
                 }
             } else if history {
                 Text(verbatim: source).font(.system(size: 15)).lineSpacing(2).lineLimit(3)
+            } else if failed {
+                Label("Chart unavailable. View source for details.", systemImage: "exclamationmark.triangle")
             } else {
-                AnswerView(source: source)
+                Label("Drawing chart…", systemImage: "chart.xyaxis.line").foregroundStyle(.secondary)
             }
         }.task(id: source) {
+            failed = false
             bitmap = nil
             picture = nil
             guard let item = VectorPreview.extract(source),
                   let image = await VectorPreview.render(item.svg, size: history ? 360 : 2048),
-                  !Task.isCancelled else { return }
+                  !Task.isCancelled else { failed = !Task.isCancelled; return }
             if history { bitmap = image }
             else { picture = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) }
         }

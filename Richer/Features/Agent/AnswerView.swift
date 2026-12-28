@@ -62,7 +62,9 @@ struct AnswerView: View {
 
     var body: some View {
         Group {
-            if streaming || !automatic {
+            if streaming && source.utf8.count > 512 {
+                StreamingText(text: source, size: size).frame(maxWidth: .infinity, alignment: .leading)
+            } else if streaming || !automatic {
                 Text(verbatim: source)
             } else {
                 AnswerBody(source: source, format: format)

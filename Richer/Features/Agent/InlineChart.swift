@@ -1,0 +1,68 @@
+import SwiftUI
+import Charts
+
+struct InlineChart: Decodable {
+    let title: String
+    let unit: String
+    let labels: [String]
+    let values: [Double]
+    let type: Kind
+    enum Kind: String, Decodable { case line, bar }
+
+    static func decode(_ text: String) -> Self? {
+        guard text.utf8.count <= 16384,
+              let spec = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
+              (1...64).contains(spec.labels.count), spec.labels.count == spec.values.count,
+              spec.values.allSatisfy({ $0.isFinite && abs($0) < 1e15 }),
+              Set(spec.labels).count == spec.labels.count,
+              spec.labels.allSatisfy({ !$0.isEmpty && $0.count <= 40 }),
+              spec.title.count <= 120, spec.unit.count <= 16 else { return nil }
+        return spec
+    }
+}
+
+struct NativePlot: View {
+    let spec: InlineChart
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: spec.title).font(.headline)
+            Chart(spec.labels.indices, id: \.self) { i in
+                let x = PlottableValue.value("Category", spec.labels[i])
+                let y = PlottableValue.value("Value", spec.values[i])
+                if spec.type == .bar {
+                    BarMark(x: x, y: y).cornerRadius(3)
+                } else {
+                    LineMark(x: x, y: y).symbol(.circle)
+                }
+            }
+            .chartYAxisLabel(spec.unit)
+            .chartYScale(domain: .automatic(includesZero: spec.type == .bar))
+            .frame(height: 192)
+        }
+        .padding(12).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+struct PlotBlock {
+    let before: String
+    let payload: String?
+    let after: String
+    let vector: Bool
+
+    static func first(_ text: String) -> Self? {
+        guard text.contains("<svg") || text.contains("```") else { return nil }
+        guard let start = text.range(of: #"```[ \t]*(?:chart|svg)\b|<svg\b"#, options: .regularExpression) else { return nil }
+        let vector = !text[start].hasSuffix("chart")
+        let before = String(text[..<start.lowerBound])
+        if vector {
+            let item = VectorPreview.extract(text)
+            return Self(before: item?.before ?? before, payload: item?.svg, after: item?.after ?? "", vector: true)
+        }
+        let rest = text[start.upperBound...]
+        guard let end = rest.range(of: "```") else {
+            return Self(before: before, payload: nil, after: "", vector: false)
+        }
+        return Self(before: before, payload: String(rest[..<end.lowerBound]),
+                    after: String(rest[end.upperBound...]), vector: false)
+    }
+}

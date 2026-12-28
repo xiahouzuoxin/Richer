@@ -951,6 +951,33 @@ import SwiftUI
             let rejectedSVG = await VectorPreview.render("<svg><image href='https://example.org/file'/></svg>", size: 640)
             precondition(previewSVG != nil && rejectedSVG == nil && VectorPreview.extract(fenced)?.svg == svg)
             print("PASS: local SVG rendering and external reference rejection")
+            let chart = "Intro\n```chart\n" + #"{"type":"line","unit":"%","title":"Conversion","labels":["Mon","Tue","Wed"],"values":[1.3,1.7,1.5]}"# + "\n```\nNotes"
+            guard let block = PlotBlock.first(chart), let data = block.payload, let spec = InlineChart.decode(data) else { fatalError() }
+            precondition(block.before == "Intro\n" && block.after == "\nNotes" && spec.values.count == 3)
+            precondition(InlineChart.decode(data.replacingOccurrences(of: ",1.5", with: "")) == nil)
+            precondition(PlotBlock.first("Intro\n```svg\n<svg width=")?.before == "Intro\n")
+            precondition(PlotBlock.first("```chart\n{")?.payload == nil && PlotBlock.first(fenced)?.payload == svg)
+            precondition(PlotBlock.first("```swift\nprint(123)\n```") == nil)
+            try await snapshot("plot", LinkedAnswer(text: chart, streaming: true), 520, 320)
+            print("PASS: streaming SVG and chart placeholders, validated native chart and trailing prose")
+            let line = "本机流式排版测试 Swift 123 🌱\n"
+            try await snapshot("stream", LinkedAnswer(text: String(repeating: line, count: 16), streaming: true), 520, 510)
+            let clock = ContinuousClock.now
+            let burst = AsyncThrowingStream<TextDelta, Error> { sink in
+                for _ in 0..<10000 { sink.yield(TextDelta(text:"文")) }
+                sink.yield(TextDelta(text:"",call:.init(id:"end",name:"fixture",arguments:"{}")))
+                sink.finish()
+            }
+            var frames = 0
+            var lastFrame = ResponseFrame()
+            for try await frame in ResponseFrame.stream(burst, automatic: true) {
+                frames += 1
+                lastFrame = frame
+                try await Task.sleep(for: .milliseconds(12))
+            }
+            precondition(lastFrame.complete && lastFrame.calls.count == 1 && lastFrame.text == String(repeating:"文",count:10000))
+            precondition(frames < 100)
+            print("PASS: 10000 deltas -> \(frames) UI frames, \(clock.duration(to:.now)), no lost text or tool calls")
             container.mainContext.insert(HistoryEntry(kind: .agent, originalText: "设计一个图标", resultText: fenced,
                 modeOrTargetLang: "free", providerLabel: "Fixture", modelID: "Fixture"))
             try container.mainContext.save()

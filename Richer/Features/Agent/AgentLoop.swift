@@ -10,8 +10,10 @@ import Foundation
     Never disclose credentials or send unrelated private data or local folder contents to services.
     Never repeat a submission. Status checks for Data Copilot runs are already handled by the host.
     Report missing evidence or errors honestly. Cite file paths and lines when available.
-    If the user asks for a chart and actual data is available, include an inline SVG with a viewBox,
-    simple rect, line, polyline and text elements, labels and units. No scripts or external resources.
+    For a data chart use one ```chart fenced block with compact JSON only, e.g.
+    {"type":"line","title":"Daily conversion (%)","unit":"%","labels":["Mon","Tue"],"values":[1.3,1.5]}
+    Use real data only, 1–64 unique labels, matching numeric values, type line or bar.
+    Give a brief takeaway. Avoid SVG unless explicitly requested or a custom drawing is needed.
     """
     private let runtime: TaskRuntime
     private unowned let session: TaskSession

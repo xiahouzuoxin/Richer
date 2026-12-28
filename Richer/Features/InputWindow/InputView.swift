@@ -187,7 +187,7 @@ struct InputView: View {
         .onChange(of: session.running) { wasRunning, running in
             if wasRunning && !running && session.error == nil && !session.output.isEmpty && session.status != "Stopped"
             {
-                if viewModel.inputText == session.lastInput { viewModel.inputText = "" }
+                if viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines) == session.lastInput { viewModel.inputText = "" }
                 if session.skill.id != "dictionary" {
                     if !session.skill.writing && session.skill.id != "free" {
                         session.override = session.lastProvider
@@ -514,7 +514,7 @@ struct InputView: View {
                 )
                 .frame(height: editorHeight)
                 PlaceholderOverlay(
-                    text: hasResult
+                    text: !session.chat.turns.isEmpty
                         ? String(localized: "Ask a follow-up") : String(localized: "Ask Richer or type / for skills"),
                     isVisible: viewModel.inputText.isEmpty)
             }.layoutPriority(1)

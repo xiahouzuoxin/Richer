@@ -217,6 +217,9 @@ final class InputViewModel {
         session.skill = .free
         session.override = nil
         session.notes = ""
+        session.options = .polish
+        sourceOverride = nil
+        targetOverride = nil
         session.review = false
         stopDictation()
         sttErrorMessage = nil

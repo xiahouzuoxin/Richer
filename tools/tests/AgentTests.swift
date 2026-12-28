@@ -134,7 +134,7 @@ import SwiftUI
         precondition(retry.step == 1 && retry.completed == ["answer 1"])
         agent.run(retry, store: store, context: container.mainContext)
         for _ in 0..<100 where agent.running { try await Task.sleep(for: .milliseconds(5)) }
-        precondition(agent.output == "answer 3" && agent.conversation.count == 2)
+        precondition(agent.output == "answer 3" && agent.chat.messages.count == 2)
         let count = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
         precondition(count == 0)
         agent.review = false
@@ -199,14 +199,19 @@ import SwiftUI
             skill.instruction = "Custom \(skill.id) {{materials}} {{input}}"
             skill.format = "JSON"
             lib.save(skill)
-            let test = TaskSession(materials: direct.materials)
+            let test = TaskSession(materials: direct.materials) { _, _ in EchoFixture() }
             test.skill = skill
-            test.conversation = [.init(role: .assistant, content: "Previous answer")]
-            test.lastProvider = config
+            vm.inputText = "Original request"
+            test.prepare(vm, context: container.mainContext)
+            for _ in 0..<100 where test.running { try await Task.sleep(for: .milliseconds(5)) }
+            precondition(test.output == "Previous answer" && test.chat.turns.count == 1)
+            vm.inputText = "Continue"
             let plan = try test.makePlan(vm)
             let request = plan.requests[0]
             let content = request.messages.map(\.content).joined(separator: "\n")
             precondition(request.images.count == 1 && !test.requiresReview(plan) && plan.privateSession)
+            precondition(request.messages.last?.content == "Continue" && !content.contains("<input>") && !content.contains("<materials>"))
+            precondition(content.components(separatedBy: "Selected text").count == 2)
             precondition(content.contains("Custom " + skill.id) && content.contains("Previous answer"))
             precondition(content.contains("plan.pdf") && content.contains("Selected text") && content.contains("Output format: JSON"))
             precondition(!content.contains("{{") && !content.contains("Earlier prompt") && !content.contains("Previous reply"))
@@ -217,6 +222,19 @@ import SwiftUI
             precondition(SkillLibrary(defaults: defaults).list.contains(skill))
         }
         print("PASS: migrated Writing preferences and editable prompts, PDF, image, selection, file-only, follow-up across three skills")
+        let cleaner = AnswerText(source: "Continue")
+        for part in ["<", "<in", "<input>", "<input>Continue</in", "<input>Continue</input>"] {
+            let clean = cleaner.clean(part, streaming: true)
+            precondition(!clean.contains("<") && !clean.contains(">"))
+        }
+        precondition(cleaner.clean(" <input>Continue</input> ") == "Continue")
+        precondition(cleaner.clean("<materials><text>Hello</text></materials>") == "Hello")
+        for literal in ["<div>HTML</div>", "Code: <input>example</input>", "```html\n<input>\n```", "<input>"] {
+            precondition(cleaner.clean(literal) == literal)
+        }
+        let literal = "<input>keep</input>"
+        precondition(AnswerText(source: literal).clean(literal) == literal)
+        print("PASS: split streaming envelopes are hidden, user HTML and code survive")
         let parsed = ChatGPTAuth.parseModels(["models": [["slug": "one", "visibility": "list"], ["slug": "hidden", "visibility": "hide"]]])
         precondition(parsed.map(\.id) == ["one"] && ChatGPTAuth.parseModels(["data": [["id": "two"]]]).first?.id == "two")
         for kind in ProviderKind.allCases {
@@ -342,6 +360,21 @@ import SwiftUI
             precondition(failed.error != nil && failed.retry != nil && !failed.running)
             failed.override = good.override
             precondition(vm.inputText == "Synthetic loopback test" && !failed.running)
+            let dialog = TaskSession()
+            fixture.defaultModel = "dialog"
+            dialog.override = fixture
+            for (index, question) in ["Start", "Continue", "Shorten it"].enumerated() {
+                vm.inputText = question
+                dialog.prepare(vm, context: container.mainContext)
+                precondition(dialog.chat.turns.count == index && dialog.chat.pending?.question == question)
+                for _ in 0..<300 where dialog.running { try await Task.sleep(for: .milliseconds(5)) }
+                precondition(dialog.chat.turns.count == index + 1 && dialog.error == nil)
+                precondition(dialog.output == "Part " + String(index + 1))
+            }
+            precondition(dialog.chat.messages.map(\.content) == ["Start", "Part 1", "Continue", "Part 2", "Shorten it", "Part 3"])
+            dialog.invalidate()
+            precondition(dialog.chat.turns.isEmpty && dialog.chat.pending == nil && dialog.output.isEmpty)
+            print("PASS: three real loopback turns, retained transcript, no transport tags, clean reset")
             store.update(config)
             print("PASS: loopback Ollama NDJSON, HTTP 503 isolation, delayed cancellation, no resend on model switch")
         }
@@ -420,6 +453,18 @@ import SwiftUI
             try await capture("")
             precondition(content.bounds.height > 300)
             try await capture("dark.", dark: true)
+            let chatVM = InputViewModel(providerStore: store, actionCardStore: ActionCardStore(),
+                library: vm.library, session: TaskSession { _, _ in EchoFixture() })
+            chatVM.session.override = preview
+            for text in ["帮我把这句话写得更自然：会议改到周五了。", "再简短一点"] {
+                chatVM.inputText = text
+                chatVM.session.prepare(chatVM, context: container.mainContext)
+                for _ in 0..<100 where chatVM.session.running { try await Task.sleep(for: .milliseconds(5)) }
+            }
+            chatVM.inputText = ""
+            try await snapshot("chat", InputView(viewModel: chatVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
+            chatVM.resetForFreshInput()
+            precondition(chatVM.session.chat.turns.isEmpty)
             try await snapshot("preview", MaterialPreview(item: files.items[1], materials: files), 520, 430)
             let approval = try session.makePlan(vm)
             try await snapshot("review", SendReview(plan: approval, session: session, send: {}), 540, 430)
@@ -510,6 +555,18 @@ private final class ScriptedClient: LLMClient, @unchecked Sendable {
                 continuation.yield(.init(text: "answer \(step)"))
                 continuation.finish()
             }
+        }
+    }
+}
+
+private struct EchoFixture: LLMClient {
+    func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
+        let question = request.messages.last?.content ?? ""
+        let answer = question == "再简短一点" ? "会议改至周五。" :
+            (question.contains("会议") ? "会议时间已调整到本周五。" : "Previous answer")
+        return AsyncThrowingStream { continuation in
+            for part in ["<in", "put>", answer, "</input>"] { continuation.yield(.init(text: part)) }
+            continuation.finish()
         }
     }
 }

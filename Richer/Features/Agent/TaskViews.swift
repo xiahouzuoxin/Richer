@@ -101,6 +101,111 @@ struct MaterialPreview: View {
     }
 }
 
+/// Scroll to a new turn once. During streaming, follow the end only while the
+/// reader is there, so scrolling back to a previous response stays possible.
+private struct ChatTranscript: View {
+    let session: TaskSession
+    @State private var nearEnd = true
+    @Namespace private var viewport
+    @Namespace private var end
+
+    var body: some View {
+        GeometryReader { bounds in
+            ScrollViewReader { scroll in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        ForEach(session.chat.turns) { turn in
+                            ChatExchange(turn: turn, answer: turn.answer)
+                        }
+                        if let pending = session.chat.pending {
+                            ChatExchange(turn: pending, answer: session.output)
+                        } else if session.chat.turns.isEmpty {
+                            Text(verbatim: session.output).font(.system(size: 16)).lineSpacing(4)
+                                .textSelection(.enabled)
+                        }
+                        Color.clear.frame(height: 1).id(end)
+                    }
+                    .padding(.horizontal, 2).padding(.vertical, 5)
+                    .background {
+                        GeometryReader { content in
+                            Color.clear.preference(key: TranscriptBottom.self,
+                                value: content.frame(in: .named(viewport)).maxY)
+                        }
+                    }
+                }
+                .coordinateSpace(name: viewport)
+                .onPreferenceChange(TranscriptBottom.self) { y in
+                    nearEnd = y <= bounds.size.height + 48
+                }
+                .onChange(of: session.chat.latestID, initial: true) { _, id in
+                    guard id != nil else { return }
+                    nearEnd = true
+                    scroll.scrollTo(end, anchor: .bottom)
+                }
+                .onChange(of: session.output.utf8.count) { _, _ in
+                    if nearEnd { scroll.scrollTo(end, anchor: .bottom) }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if !nearEnd {
+                        Button {
+                            scroll.scrollTo(end, anchor: .bottom)
+                        } label: {
+                            Image(systemName: "arrow.down").frame(width: 22, height: 22)
+                        }.buttonBorderShape(.circle).help("Jump to latest").padding(8)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct TranscriptBottom: PreferenceKey {
+    static let defaultValue = CGFloat.zero
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+private struct ChatExchange: View {
+    let turn: ChatSession.Turn
+    let answer: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 5) {
+                if !turn.attachments.isEmpty {
+                    Label(turn.attachments.joined(separator: " · "), systemImage: "paperclip")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if !turn.question.isEmpty {
+                    Text(verbatim: turn.question).font(.system(size: 15)).textSelection(.enabled)
+                }
+            }
+            .padding(.horizontal, 13).padding(.vertical, 9)
+            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+            .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
+            HStack(spacing: 6) {
+                Text(verbatim: turn.skill).fontWeight(.medium)
+                Text(verbatim: turn.model).lineLimit(1)
+                Spacer()
+                if !answer.isEmpty {
+                    Button {
+                        SpeechSynthesizer.shared.toggle(answer)
+                    } label: {
+                        Image(systemName: SpeechSynthesizer.shared.isPlaying(answer) ? "stop.fill" : "speaker.wave.2")
+                    }.help("Read aloud")
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(answer, forType: .string)
+                    } label: { Image(systemName: "doc.on.doc") }.help("Copy result")
+                }
+            }.buttonStyle(.borderless).font(.callout).foregroundStyle(.secondary)
+            if !answer.isEmpty {
+                Text(verbatim: answer).font(.system(size: 16)).lineSpacing(4).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
 struct TaskResultView: View {
     @Environment(\.modelContext) private var modelContext
     @Bindable var session: TaskSession
@@ -121,30 +226,21 @@ struct TaskResultView: View {
                 if let retry = session.retry {
                     Button("Retry step \(retry.step + 1)") { session.run(retry, store: store, context: modelContext) }
                 }
-                if !session.output.isEmpty {
-                    Button {
-                        SpeechSynthesizer.shared.toggle(session.output)
-                    } label: {
-                        Image(
-                            systemName: SpeechSynthesizer.shared.isPlaying(session.output)
-                                ? "stop.fill" : "speaker.wave.2")
+                if session.entry != nil && !session.output.isEmpty {
+                    Button { SpeechSynthesizer.shared.toggle(session.output) } label: {
+                        Image(systemName: SpeechSynthesizer.shared.isPlaying(session.output) ? "stop.fill" : "speaker.wave.2")
                     }.help("Read aloud")
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(session.output, forType: .string)
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                    }.help("Copy result")
+                    } label: { Image(systemName: "doc.on.doc") }.help("Copy result")
                 }
             }
             if let error = session.error { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
-            ScrollView {
-                if let entry = session.entry {
-                    DictionaryEntryView(entry: entry, onAddToWordbook: wordbookHandler)
-                } else {
-                    Text(session.output).font(.system(size: 16)).lineSpacing(4).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+            if let entry = session.entry {
+                ScrollView { DictionaryEntryView(entry: entry, onAddToWordbook: wordbookHandler) }
+            } else {
+                ChatTranscript(session: session)
             }
             if !session.output.isEmpty && !session.materials.items.isEmpty {
                 ScrollView(.horizontal) {

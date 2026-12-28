@@ -24,8 +24,16 @@ class Endpoint(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
         self.end_headers()
-        for part in ["第一段", "第二段"]:
-            payload = {"message": {"content": part}, "done": part == "第二段"}
+        parts = ["第一段", "第二段"]
+        if model == "dialog":
+            turn = requests.count("dialog")
+            expected = ["Start", "Part 1", "Continue", "Part 2", "Shorten it"][:turn*2-1]
+            rows = data["messages"][1:]
+            assert [m["content"] for m in rows] == expected, rows
+            assert [m["role"] for m in rows] == ["user", "assistant", "user", "assistant", "user"][:len(expected)]
+            parts = ["<in", "put>", f"Part {turn}", "</inp", "ut>"]
+        for part in parts:
+            payload = {"message": {"content": part}, "done": part == parts[-1]}
             try:
                 self.wfile.write((json.dumps(payload, ensure_ascii=False) + "\n").encode())
                 self.wfile.flush()
@@ -43,5 +51,5 @@ if __name__ == "__main__":
                            env=env, check=True, timeout=90)
         finally:
             server.shutdown()
-    assert sorted(requests) == ["slow", "success", "unavailable"], requests
-    print("PASS: loopback received exactly three explicit requests")
+    assert sorted(requests) == ["dialog"] * 3 + ["slow", "success", "unavailable"], requests
+    print("PASS: loopback received exactly six explicit requests")

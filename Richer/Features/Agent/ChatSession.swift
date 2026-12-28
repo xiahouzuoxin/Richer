@@ -1,0 +1,80 @@
+import Foundation
+
+/// One in-memory transcript per input window. In-flight text is never replayed
+/// as a completed answer. File contents are supplied by Materials once per request.
+struct ChatSession {
+    struct Turn: Identifiable {
+        let id: UUID
+        let question: String
+        let attachments: [String]
+        let skill: String
+        let skillID: String
+        let model: String
+        let target: String
+        let notes: String
+        var answer = ""
+    }
+
+    private(set) var turns: [Turn] = []
+    private(set) var pending: Turn?
+    private(set) var provider: ProviderConfig?
+    var latestID: UUID? { pending?.id ?? turns.last?.id }
+
+    var messages: [ChatMessage] {
+        turns.flatMap { turn -> [ChatMessage] in
+            var parts: [String] = []
+            if turn.skillID != "free" { parts.append("Task: " + turn.skill) }
+            if !turn.attachments.isEmpty { parts.append("Sources: " + turn.attachments.joined(separator: ", ")) }
+            if !turn.notes.isEmpty { parts.append("Reply notes: " + turn.notes) }
+            if !turn.question.isEmpty { parts.append(turn.question) }
+            return [.init(role: .user, content: parts.joined(separator: "\n")),
+                    .init(role: .assistant, content: turn.answer)]
+        }
+    }
+
+    mutating func begin(_ plan: TaskPlan, attachments: [String]) {
+        pending = Turn(id: plan.id, question: plan.input, attachments: attachments,
+                       skill: plan.skill.displayName, skillID: plan.skill.id, model: plan.provider.defaultModel,
+                       target: plan.target, notes: plan.skill.id == "reply" ? plan.notes : "")
+    }
+
+    mutating func commit(_ plan: TaskPlan, answer: String) {
+        guard var turn = pending, turn.id == plan.id else { return }
+        turn.answer = answer
+        turns.append(turn)
+        pending = nil
+        provider = plan.provider
+    }
+}
+
+/// Suppress only legacy Richer envelopes at the edges. Preserve literal markup
+/// in code, in the middle of prose, and in requests about the tags themselves.
+struct AnswerText {
+    private static let envelopes = ["input", "materials", "text", "message"].map { ("<\($0)>", "</\($0)>") }
+    private let protected: Set<String>
+
+    init(source: String) {
+        protected = Set(Self.envelopes.compactMap { source.contains($0.0) ? $0.0 : nil })
+    }
+
+    func clean(_ value: String, streaming: Bool = false) -> String {
+        guard value.first(where: { !$0.isWhitespace }) == "<" else { return value }
+        var body = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        for _ in 0..<4 {
+            if streaming && Self.envelopes.contains(where: { $0.0.hasPrefix(body) }) { return "" }
+            guard let (start, end) = Self.envelopes.first(where: { body.hasPrefix($0.0) }),
+                !protected.contains(start) else { break }
+            if body.hasSuffix(end) {
+                let inner = body.dropFirst(start.count).dropLast(end.count)
+                guard !inner.contains(end) else { break }
+                body = String(inner).trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if streaming {
+                body.removeFirst(start.count)
+                if let index = body.lastIndex(of: "<"), end.hasPrefix(body[index...]) {
+                    body.removeSubrange(index...)
+                }
+            } else { break }
+        }
+        return body
+    }
+}

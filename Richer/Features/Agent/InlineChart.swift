@@ -50,6 +50,11 @@ struct PlotBlock {
     let vector: Bool
 
     static func first(_ text: String) -> Self? {
+        let possible = text.utf8.withContiguousStorageIfAvailable { bytes in
+            guard let start = bytes.baseAddress else { return false }
+            return memchr(start, 60, bytes.count) != nil || memchr(start, 96, bytes.count) != nil
+        }
+        if possible == false { return nil }
         guard text.contains("<svg") || text.contains("```") else { return nil }
         guard let start = text.range(of: #"```[ \t]*(?:chart|svg)\b|<svg\b"#, options: .regularExpression) else { return nil }
         let vector = !text[start].hasSuffix("chart")

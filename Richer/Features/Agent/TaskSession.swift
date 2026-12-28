@@ -455,7 +455,7 @@ final class TaskSession {
             if followup && codex?.resume == nil && cli?.resume == nil {
                 let remaining = AgentContext.budget(provider.defaultModel) - AgentContext.estimate(input)
                     - AgentContext.estimate(sources) - AgentContext.estimate(instruction) - 6000 - images.count * 1024
-                messages += AgentContext.history(chat.messages, remaining: remaining)
+                messages += AgentContext.history(chat, remaining: remaining)
             }
             if !items.isEmpty {
                 messages.append(ChatMessage(role: .user, content: sharedText?.reference ?? ("Reference material:\n" + sources)))
@@ -620,24 +620,28 @@ final class TaskSession {
                         var calls: [FunctionCall] = []
                         do {
                             let automatic = UserDefaults.standard.object(forKey: "richer.markdown") as? Bool ?? true
+                            let measuring = CommandLine.arguments.contains("--measure-streams")
                             var maxLag = Duration.zero
                             var frames = 0
                             for try await frame in ResponseFrame.stream(client.stream(request), automatic: automatic) {
                                 try Task.checkCancellation()
-                                maxLag = max(maxLag, frame.produced.duration(to: .now))
-                                frames += 1
+                                if measuring {
+                                    maxLag = max(maxLag, frame.produced.duration(to: .now))
+                                    frames += 1
+                                }
                                 if answer.isEmpty && !frame.text.isEmpty && work.loop != nil { self.status = String(localized:"Writing answer…") }
                                 answer = frame.text
                                 if self.pictures.count != frame.pictures.count { self.pictures = frame.pictures }
                                 if frame.complete {
-                                    if CommandLine.arguments.contains("--measure-streams"), !answer.isEmpty {
+                                    if measuring, !answer.isEmpty {
                                         NSLog("[Richer] Stream frames=\(frames) maxLag=\(maxLag)")
                                     }
                                     calls = frame.calls
                                     break
                                 }
                                 let value = cleaner.clean(answer, streaming: true)
-                                self.output = value.contains("data:image/") || !frame.pictures.isEmpty ? VisualAnswer.preview(value) : value
+                                let preview = frame.embedded || !frame.pictures.isEmpty ? VisualAnswer.preview(value) : value
+                                if self.output.utf8.count != preview.utf8.count || self.output != preview { self.output = preview }
                             }
                         } catch LLMError.http(let code, let body) where [400,422].contains(code) && body.localizedCaseInsensitiveContains("tool") {
                             guard let loop = work.loop, let runtime = plan.runtime, loop.isEmpty, work.step == 0,

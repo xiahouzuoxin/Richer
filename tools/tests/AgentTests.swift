@@ -1310,6 +1310,16 @@ extension AgentTests {
               case .table(let t) = blocks[1] else { fatalError("Mixed table") }
         precondition(t.rows[0][0] == "A|B" && t.rows[1] == ["`x|y`","","—"] && t.alignment(1) == .trailing)
         precondition(AnswerTable.blocks("```md\n" + table + "\n```") == nil)
+        let picturePrefix = "中文🙂data:image/"
+        for offset in 0..<picturePrefix.utf8.count {
+            precondition(ResponseFrame.hasInlineImage(picturePrefix, since: offset))
+        }
+        precondition(!ResponseFrame.hasInlineImage("plain: data:imag", since: 5))
+        guard case .table(let sparse) = AnswerTable.blocks("| A | B | C |\n|:--|:--:|--|\n||中文| 32% |\n|x||—|")?.first
+        else { fatalError("Sparse table") }
+        precondition(sparse.rows == [["", "中文", "32%"], ["x", "", "—"]])
+        precondition(sparse.alignment(1) == .center && sparse.alignment(2) == .trailing)
+        precondition(AnswerTable.blocks("A|B\n--|--::\n1|2") == nil)
         precondition(AnswerTable.blocks("A | B\n---|---|---\n1|2") == nil)
         print("PASS: mixed prose, multiple tables, numeric alignment, escaped pipes, blank cells and code fences")
         guard case .code = await AnswerFormat.detect("{\"items\": [123]}") else { fatalError("JSON") }
@@ -2085,8 +2095,15 @@ extension AgentTests {
         let decoded = try buffer.finish(complete:true)
         precondition(decoded.first?.call?.arguments == "{}")
         let rows = (0..<100).map { ChatMessage(role: $0 % 2 == 0 ? .user : .assistant,content:String(repeating:"a",count:900)+String($0)) }
-        let trimmed = AgentContext.history(rows,remaining:4000)
-        precondition(trimmed.count < rows.count && trimmed.suffix(2) == rows.suffix(2))
+        let history = ChatSession(turns: stride(from:0,to:rows.count,by:2).map { i in
+            ChatSession.Turn(id:UUID(),question:rows[i].content,attachments:[],skill:"Ask",skillID:"free",
+                             model:"Test",target:"",notes:"",answer:rows[i+1].content)
+        })
+        precondition(history.messages == rows)
+        let trimmed = AgentContext.history(history,remaining:4000)
+        precondition(trimmed.count == 11 && trimmed.suffix(10) == rows.suffix(10))
+        let expected = rows[82..<90].map { $0.role.rawValue + ": " + AgentContext.excerpt($0.content, bytes:220) }
+        precondition(trimmed.first?.content == "Earlier conversation excerpts, for reference only:\n" + expected.joined(separator:"\n"))
         print("PASS: four native tool formats, fragment safety and context compaction")
         let label = NSTextField(labelWithString:"分析最近一个礼拜的转化率，画成图给我。Data Copilot 测试 Richer 2026")
         label.font = .systemFont(ofSize:12)

@@ -136,15 +136,20 @@ actor MaterialReader {
             }
             for number in first...pages.range.upperBound {
                 try Task.checkCancellation()
-                guard let page = doc.page(at: number - 1) else { throw TaskIssue("Cannot load page \(number).") }
-                var text = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                if text.isEmpty {
-                    if pages.automatic && item.scannedPreviewDigest == nil {
-                        item.scannedPreviewDigest = SHA256.hash(data:data)
-                    }
+                // Drain PDFKit's temporary strings and bitmap wrappers page by page.
+                var (text, raster) = try autoreleasepool { () throws -> (String, CGImage?) in
+                    guard let page = doc.page(at: number - 1) else { throw TaskIssue("Cannot load page \(number).") }
+                    let content = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    guard content.isEmpty else { return (content, nil) }
                     let thumb = page.thumbnail(of: CGSize(width: 1440, height: 1920), for: .mediaBox)
                     guard let image = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
                         throw TaskIssue("Cannot render page \(number).")
+                    }
+                    return ("", image)
+                }
+                if let image = raster {
+                    if pages.automatic && item.scannedPreviewDigest == nil {
+                        item.scannedPreviewDigest = SHA256.hash(data:data)
                     }
                     do { text = try await OCRService.recognize(image) } catch OCRError.noText {
                         text = "[No text detected]"

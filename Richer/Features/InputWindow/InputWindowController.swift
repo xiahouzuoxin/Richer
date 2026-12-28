@@ -351,6 +351,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             viewModel?.standard = false
             viewModel?.stopDictation()
             host = nil
+            scheduleMemoryRelief()
             restoreActivationPolicy()
         } else { close() }
     }
@@ -379,6 +380,10 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         panel?.close()
         panel?.contentView = nil
         panel = nil
+        scheduleMemoryRelief()
+    }
+
+    private func scheduleMemoryRelief() {
         // Let AppKit finish releasing backing stores before returning idle heap pages.
         relief?.cancel()
         relief = Task.detached(priority:.utility) {

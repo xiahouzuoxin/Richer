@@ -362,9 +362,12 @@ struct AnswerActions: View {
                     .frame(width:24,height:24).contentShape(Rectangle())
             }
             .help(copied ? "Copied" : "Copy result")
-            .task(id:copied) {
-                guard copied else { return }
-                do { try await Task.sleep(for:.milliseconds(1400)); copied = false } catch {}
+            .overlay {
+                if copied {
+                    Color.clear.allowsHitTesting(false).task {
+                        do { try await Task.sleep(for:.milliseconds(1400)); copied = false } catch {}
+                    }
+                }
             }
             let playing = SpeechSynthesizer.shared.isPlaying(answer)
             Button { SpeechSynthesizer.shared.toggle(answer) } label: {

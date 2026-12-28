@@ -7,6 +7,15 @@ struct ResponseFrame: Sendable {
     var pictures: [Data] = []
     var calls: [FunctionCall] = []
     var complete = false
+    private(set) var embedded = false
+
+    // Inspect only new bytes plus the overlap for a split data URL.
+    static func hasInlineImage(_ text: String, since offset: Int) -> Bool {
+        let marker = "data:image/"
+        let bytes = text.utf8.dropFirst(max(0, offset - marker.utf8.count + 1))
+        guard bytes.contains(58) else { return false }
+        return String(decoding: bytes, as: UTF8.self).contains(marker)
+    }
     var produced = ContinuousClock.now
 
     static func stream(_ source: AsyncThrowingStream<TextDelta, Error>, automatic: Bool)
@@ -20,7 +29,7 @@ struct ResponseFrame: Sendable {
                     var first: ContinuousClock.Instant?
                     var closing: String?
                     var tail = ""
-                    var embedded = false
+                    var inspected = 0
                     for try await delta in source {
                         try Task.checkCancellation()
                         if let call = delta.call {
@@ -36,7 +45,7 @@ struct ResponseFrame: Sendable {
                         }
                         if first == nil && !delta.text.isEmpty { first = .now }
                         frame.text += delta.text
-                        if embedded { continue }
+                        if frame.embedded { continue }
                         if let end = closing {
                             let fragment = tail + delta.text
                             tail = String(fragment.suffix(end.count - 1))
@@ -44,7 +53,8 @@ struct ResponseFrame: Sendable {
                             closing = nil
                         } else if ContinuousClock.now < next { continue }
                         guard !frame.text.isEmpty else { continue }
-                        embedded = frame.text.contains("data:image/")
+                        frame.embedded = hasInlineImage(frame.text, since: inspected)
+                        inspected = frame.text.utf8.count
                         if automatic, let block = PlotBlock.first(frame.text), block.payload == nil {
                             let end = block.vector ? "</svg>" : "```"
                             closing = end

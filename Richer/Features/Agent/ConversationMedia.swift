@@ -180,7 +180,7 @@ struct LinkedAnswer: View {
                 }
                 if !block.after.isEmpty { AnswerView(source: block.after, streaming: streaming) }
             }
-        } else if streaming || !automatic {
+        } else if streaming || !automatic || !text.utf8.contains(58) {
             AnswerView(source: text, streaming: streaming)
         } else {
             let parts = Self.split(text)

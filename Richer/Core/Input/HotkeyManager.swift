@@ -36,9 +36,17 @@ final class HotkeyManager {
         KeyboardShortcuts.onKeyDown(for: .standardWindow) { standard() }
     }
 
+    // Avoid decoding the shortcut from defaults on every editor key event.
+    private static var chatSearch = KeyboardShortcuts.getShortcut(for: .searchChats)
+
+    static func refreshChatSearch() {
+        KeyboardShortcuts.disable(.searchChats)
+        chatSearch = KeyboardShortcuts.getShortcut(for: .searchChats)
+    }
+
     static func matchesChatSearch(_ event: NSEvent) -> Bool {
         guard let shortcut = KeyboardShortcuts.Shortcut(event:event) else { return false }
-        return shortcut == KeyboardShortcuts.getShortcut(for: .searchChats)
+        return shortcut == chatSearch
     }
 
     static var searchRegisteredGlobally: Bool { KeyboardShortcuts.isEnabled(for: .searchChats) }

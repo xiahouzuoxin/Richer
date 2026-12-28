@@ -31,6 +31,15 @@ struct ChatSession {
         var tools: [ToolRecord]?
         var fileReferences: [String]?
         var imageNames: [String]?
+
+        var contextQuestion: String {
+            var parts: [String] = []
+            if skillID != "free" { parts.append("Task: " + skill) }
+            if !attachments.isEmpty { parts.append("Sources: " + attachments.joined(separator: ", ")) }
+            if !notes.isEmpty { parts.append("Reply notes: " + notes) }
+            if !question.isEmpty { parts.append(question) }
+            return parts.count == 1 ? parts[0] : parts.joined(separator: "\n")
+        }
     }
 
     struct ToolRecord: Codable {
@@ -60,22 +69,12 @@ struct ChatSession {
         return ChatSession(id: id, turns: history, provider: history.last?.lane == key ? destination : (history.last?.id == turns.last?.id ? provider : nil))
     }
 
-    var contextTurns: [Turn] {
-        guard let key = turns.last?.lane else { return turns }
-        return turns.filter { $0.lane == nil || $0.lane == key }
+    var contextTurns: some BidirectionalCollection<Turn> {
+        let key = turns.last?.lane
+        return turns.lazy.filter { key == nil || $0.lane == nil || $0.lane == key }
     }
 
-    var messages: [ChatMessage] {
-        contextTurns.flatMap { turn -> [ChatMessage] in
-            var parts: [String] = []
-            if turn.skillID != "free" { parts.append("Task: " + turn.skill) }
-            if !turn.attachments.isEmpty { parts.append("Sources: " + turn.attachments.joined(separator: ", ")) }
-            if !turn.notes.isEmpty { parts.append("Reply notes: " + turn.notes) }
-            if !turn.question.isEmpty { parts.append(turn.question) }
-            return [.init(role: .user, content: parts.joined(separator: "\n")),
-                    .init(role: .assistant, content: turn.answer)]
-        }
-    }
+    var messages: [ChatMessage] { AgentContext.history(self, remaining: .max) }
 
     mutating func appendInstruction(_ text:String) {
         pending?.question += "\n\n" + text

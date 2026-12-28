@@ -38,9 +38,23 @@ final class HistoryEntry {
         let fallback = first?.attachments.first ?? modeOrTargetLang
         displayTitle = String((question.isEmpty ? fallback : question).prefix(100)).components(separatedBy: .newlines).first
         agentKey = turns.last?.agentID ?? AgentEngine.allCases.first(where: { $0.title == providerLabel })?.rawValue ?? "richer"
-        let body = turns.isEmpty ? originalText + "\n" + resultText :
-            turns.map { [$0.question, $0.answer, $0.attachments.joined(separator: " "), $0.skill, $0.model].joined(separator: "\n") }.joined(separator: "\n")
-        searchText = [customTitle ?? "", providerLabel, body].joined(separator: "\n").lowercased()
+        var index = (customTitle ?? "") + "\n" + providerLabel
+        func append(_ value: String) {
+            index.append("\n")
+            index.append(value)
+        }
+        if turns.isEmpty {
+            append(originalText)
+            append(resultText)
+        }
+        for turn in turns {
+            append(turn.question)
+            append(turn.answer)
+            append(turn.attachments.joined(separator: " "))
+            append(turn.skill)
+            append(turn.model)
+        }
+        searchText = index.lowercased()
     }
 
     func conversation() throws -> [ChatSession.Turn] {

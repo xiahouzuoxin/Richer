@@ -373,7 +373,7 @@ struct ShortcutRecorder: View {
     var body: some View {
         KeyboardShortcuts.Recorder(label, name: name) { value in
             // Saving a shortcut registers it globally, including on conflict rollback.
-            defer { KeyboardShortcuts.disable(.searchChats) }
+            defer { HotkeyManager.refreshChatSearch() }
             let extra: [(KeyboardShortcuts.Name, String)] = [
                 (.floatingWindow, String(localized: "Open Floating Window")),
                 (.standardWindow, String(localized: "Open Standard Window")),

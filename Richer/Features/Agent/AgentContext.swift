@@ -20,21 +20,30 @@ enum AgentContext {
             "\n[… excerpt omitted …]\n" + String(decoding:value.utf8.suffix(half),as:UTF8.self)
     }
 
-    static func history(_ rows: [ChatMessage], remaining: Int) -> [ChatMessage] {
-        guard rows.count > 2 else { return rows }
-        var start = rows.count
+    static func history(_ chat: ChatSession, remaining: Int) -> [ChatMessage] {
+        // Walk the active lane backwards. Older turns beyond the four excerpts
+        // never need prompt strings or temporary arrays.
         var left = remaining
-        while start >= 2 {
-            let cost = estimate(rows[start-2].content) + estimate(rows[start-1].content)
-            if start != rows.count && left < cost + 800 { break }
+        var result: [ChatMessage] = []
+        var notes: [String] = []
+        for turn in chat.contextTurns.reversed() {
+            let question = turn.contextQuestion
+            let cost = estimate(question) + estimate(turn.answer)
+            if !notes.isEmpty || (!result.isEmpty && left < cost + 800) {
+                notes.append("user: " + excerpt(question, bytes: 220) +
+                             "\nassistant: " + excerpt(turn.answer, bytes: 220))
+                if notes.count == 4 { break }
+                continue
+            }
             left -= cost
-            start -= 2
+            result.append(.init(role: .assistant, content: turn.answer))
+            result.append(.init(role: .user, content: question))
         }
-        guard start > 0 else { return rows }
-        let notes = rows[max(0,start-8)..<start].map {
-            $0.role.rawValue + ": " + excerpt($0.content, bytes: 220)
-        }.joined(separator:"\n")
-        return [.init(role:.user, content:"Earlier conversation excerpts, for reference only:\n" + notes)] + rows[start...]
+        if !notes.isEmpty {
+            result.append(.init(role: .user, content: "Earlier conversation excerpts, for reference only:\n" +
+                                notes.reversed().joined(separator: "\n")))
+        }
+        return result.reversed()
     }
 
     static func fit(_ request: inout LLMRequest, protected: Int) throws {

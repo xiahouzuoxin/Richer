@@ -12,6 +12,30 @@ struct AnswerTable: Equatable {
     private static func cells(_ line: String) -> [String]? {
         let line = line.trimmingCharacters(in: .whitespaces)
         guard line.contains("|") else { return nil }
+        // ASCII separators cannot occur inside a multibyte UTF-8 scalar.
+        // Keep the character parser for escaped pipes and inline code spans.
+        if let fields = line.utf8.withContiguousStorageIfAvailable({ bytes -> [String]? in
+            guard let base = bytes.baseAddress, memchr(base, 92, bytes.count) == nil,
+                  memchr(base, 96, bytes.count) == nil else { return nil }
+            var fields: [String] = []
+            var start = bytes.first == 124 ? 1 : 0
+            while start < bytes.count {
+                let end = memchr(base + start, 124, bytes.count - start).map {
+                    base.distance(to: $0.assumingMemoryBound(to: UInt8.self))
+                } ?? bytes.count
+                var last = end
+                while start < last && bytes[start] == 32 { start += 1 }
+                while last > start && bytes[last - 1] == 32 { last -= 1 }
+                let value = String(decoding: bytes[start..<last], as: UTF8.self)
+                if start < last && (bytes[start] >= 128 || bytes[last - 1] >= 128 || bytes[start] == 9 || bytes[last - 1] == 9) {
+                    fields.append(value.trimmingCharacters(in: .whitespaces))
+                } else { fields.append(value) }
+                start = end + 1
+            }
+            return fields
+        }) ?? nil {
+            return fields.count >= 2 ? fields : nil
+        }
         var result: [String] = []
         var cell = ""
         var escaped = false
@@ -41,7 +65,7 @@ struct AnswerTable: Equatable {
     }
 
     static func blocks(_ source: String, streaming: Bool = false) -> [Block]? {
-        guard source.utf8.count <= 256_000, source.contains("|"), source.contains("--") else { return nil }
+        guard source.utf8.count <= 256_000, source.utf8.contains(124), source.contains("--") else { return nil }
         let lines = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         var parts: [Block] = []
         var start = 0
@@ -64,7 +88,7 @@ struct AnswerTable: Equatable {
                 continue
             }
             guard lines[i+1].contains("--"), let rules = cells(lines[i+1]),
-                  rules.count <= 32, rules.allSatisfy({ $0.range(of: "^:?-{2,}:?$", options: .regularExpression) != nil }),
+                  rules.count <= 32, rules.allSatisfy(isDivider),
                   let headers = cells(lines[i]), headers.count == rules.count else { i += 1; continue }
             addText(until: i)
             i += 2
@@ -86,16 +110,30 @@ struct AnswerTable: Equatable {
         return parts
     }
 
+    private static func isDivider(_ rule: String) -> Bool {
+        var bytes = rule.utf8[...]
+        if bytes.first == 58 { bytes = bytes.dropFirst() }
+        if bytes.last == 58 { bytes = bytes.dropLast() }
+        return bytes.count >= 2 && bytes.allSatisfy { $0 == 45 }
+    }
+
+    private static let nonNumeric = CharacterSet(charactersIn: "0123456789,. +-−%％$€¥£()↑↓千万元亿倍")
+        .union(.decimalDigits).inverted
+    private static let emphasis = CharacterSet(charactersIn: "*`")
+
     func alignment(_ column: Int) -> Alignment {
         let rule = rules[column]
         if rule.hasPrefix(":") { return rule.hasSuffix(":") ? .center : .leading }
         if rule.hasSuffix(":") { return .trailing }
-        let sample = rows.prefix(32).map { $0[column].trimmingCharacters(in: CharacterSet(charactersIn: "*`")) }
-            .filter { !["", "-", "–", "—", "N/A"].contains($0) }
-        let allowed = CharacterSet(charactersIn: "0123456789,. +-−%％$€¥£()↑↓千万元亿倍").union(.decimalDigits)
-        return !sample.isEmpty && sample.allSatisfy {
-            $0.rangeOfCharacter(from: .decimalDigits) != nil && $0.rangeOfCharacter(from: allowed.inverted) == nil
-        } ? .trailing : .leading
+        var found = false
+        for row in rows.prefix(32) {
+            let value = row[column].trimmingCharacters(in: Self.emphasis)
+            if ["", "-", "–", "—", "N/A"].contains(value) { continue }
+            guard value.rangeOfCharacter(from: .decimalDigits) != nil,
+                  value.rangeOfCharacter(from: Self.nonNumeric) == nil else { return .leading }
+            found = true
+        }
+        return found ? .trailing : .leading
     }
 }
 
@@ -108,6 +146,26 @@ struct TableCard: View, Equatable {
         lhs.size == rhs.size && lhs.table == rhs.table
     }
 
+    var body: some View {
+        let page = AnswerTable(headers: table.headers, rules: table.rules, rows: Array(table.rows.prefix(limit)))
+        VStack(spacing: 0) {
+            TablePage(table: page, size: size).equatable()
+            if table.rows.count > limit {
+                Divider()
+                Button("Show more rows") { limit += 40 }.buttonStyle(.link).padding(8)
+            }
+        }
+        .clipShape(.rect(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.12)))
+    }
+
+}
+
+// Streaming rows beyond the visible page must not invalidate TextKit layout.
+private struct TablePage: View, Equatable {
+    let table: AnswerTable
+    let size: Int
+
     private func cell(_ value: String) -> Text {
         guard !value.contains("!["), value.contains("*") || value.contains("`") || value.contains("]("),
               let styled = try? AttributedString(markdown: value, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
@@ -116,25 +174,17 @@ struct TableCard: View, Equatable {
     }
 
     var body: some View {
+        let visible = table.rows
         let alignments = table.headers.indices.map(table.alignment)
-        let visible = Array(table.rows.prefix(limit))
-        VStack(spacing: 0) {
-            if let sheet = TabularText(table:table, rows:visible, size:size, alignments:alignments) {
-                ScrollView(.horizontal) {
-                    SelectableSheet(sheet:sheet)
-                        .frame(width:sheet.width)
-                }.fixedSize(horizontal:false,vertical:true)
-                    .frame(maxWidth:sheet.width)
-            } else {
-                wrappingGrid(visible, alignments:alignments)
-            }
-            if table.rows.count > limit {
-                Divider()
-                Button("Show more rows") { limit += 40 }.buttonStyle(.link).padding(8)
-            }
+        if let sheet = TabularText(table:table, rows:visible, size:size, alignments:alignments) {
+            ScrollView(.horizontal) {
+                SelectableSheet(sheet:sheet)
+                    .frame(width:sheet.width)
+            }.fixedSize(horizontal:false,vertical:true)
+                .frame(maxWidth:sheet.width)
+        } else {
+            wrappingGrid(visible, alignments:alignments)
         }
-        .clipShape(.rect(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.12)))
     }
 
     private func wrappingGrid(_ visible:[[String]], alignments:[Alignment]) -> some View {

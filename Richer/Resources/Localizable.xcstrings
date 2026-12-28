@@ -106,7 +106,6 @@
     "Built in": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "内置"}}}},
     "Default agent": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "默认智能体"}}}},
     "Codex keeps separate thread history. Removing a conversation from Richer does not delete it from Codex. Attachment tasks use temporary threads.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Codex 单独保留会话记录。从 Richer 删除会话不会同步删除 Codex 中的记录。带附件的任务使用临时会话。"}}}},
-    "New tasks start read-only. To allow edits, attach a folder and open Codex settings in the input window.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "新任务默认只读。如需编辑，请添加文件夹，点按输入窗中的终端图标开启工作区编辑。"}}}},
     "Codex tools": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Codex 工具"}}}},
     "Use Codex for new tasks": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "新任务默认使用 Codex"}}}},
     "Not signed in": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未登录"}}}},
@@ -278,7 +277,6 @@
     "This will share earlier messages with a different connection." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "本次将把之前的对话发送到另一个连接。"}}}},
     "This summary needs multiple requests." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "这份摘要需要分批发送。"}}}},
     "Request preview" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "发送内容预览"}}}},
-    "Preview request…" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "预览发送内容…"}}}},
     "Cancel" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "取消"}}}},
     "Choose a model." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择模型。"}}}},
     "Cannot save to Keychain." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "无法保存到钥匙串。"}}}},
@@ -334,9 +332,7 @@
     "Privacy" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "隐私"}}}},
     "Translate extracted text" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "翻译提取出的文本"}}}},
     "Extract conclusions and next steps" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "提取结论和待办"}}}},
-    "Compare differences with sources" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "按主题列出差异与依据"}}}},
     "Ask Richer or type / for skills" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "询问 Richer 或输入 / 选择技能"}}}},
-    "Edit the built-in prompts in Writing." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在“写作”中编辑内置提示词。"}}}},
     "The final request combines all partial summaries." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "最后一次请求将合并各部分摘要。"}}}},
     "Allow Apple to process audio online when on-device recognition is unavailable" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "设备端识别不可用时，允许 Apple 在线处理音频"}}}},
     "Drop to attach" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "松开以添加附件"}}}},
@@ -352,8 +348,6 @@
     "Edit skills…" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Edit skills…"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "编辑技能…"}}}},
     "Save as skill…" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Save as skill…"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "存为技能…"}}}},
     "New task" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "New task"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "新任务"}}}},
-    "Close and return to previous task" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Close and return to previous task"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "关闭并返回上一任务"}}}},
-    "Review draft in a second step" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Review draft in a second step"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "生成后再核对一次"}}}},
     "Attach files" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Attach files"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "添加文件"}}}},
     "Attach" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Attach"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "添加附件"}}}},
     "Expand task" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Expand task"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "展开任务"}}}},
@@ -394,7 +388,6 @@
     "Shortcut" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Shortcut"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "快捷键"}}}},
     "Try…" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Try…"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "试运行…"}}}},
     "Already assigned to" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Already assigned to"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "已绑定到"}}}},
-    "Delete skill and disable its linked cards?" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Delete skill and disable its linked cards?"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "删除此技能并停用关联卡片？"}}}},
     "Choose a connection first." : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Choose a connection first."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "请先选择模型连接。"}}}},
     "Choose a vision model or use OCR only." : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Choose a vision model or use OCR only."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择视觉模型或仅使用识别文本。"}}}},
     "Enter a request or choose a skill." : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Enter a request or choose a skill."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "请输入要求或选择技能。"}}}},
@@ -451,38 +444,6 @@
       "stringUnit": {
         "state": "translated",
         "value": "已保存"
-      }
-    }
-  }
-},
-"Replies are concise, polite, and accurate by default. Customize the writing instructions below; reply notes can guide each individual answer.": {
-  "localizations": {
-    "en": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "Replies are concise, polite, and accurate by default. Customize the writing instructions below; reply notes can guide each individual answer."
-      }
-    },
-    "zh-Hans": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "回复默认简洁、礼貌、准确。可在下方自定义写作指令，并通过回复要点补充每次回复的要求。"
-      }
-    }
-  }
-},
-"These instructions apply to both selection popups and input cards. Reply drafts use the message's language unless your reply notes request another language.": {
-  "localizations": {
-    "en": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "These instructions apply to both selection popups and input cards. Reply drafts use the message's language unless your reply notes request another language."
-      }
-    },
-    "zh-Hans": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "这些指令同时用于选中内容弹窗和输入卡片。回复默认使用对方消息的语言，也可在回复要点中指定其他语言。"
       }
     }
   }
@@ -791,22 +752,6 @@
     }
   }
 },
-"Writing instruction": {
-  "localizations": {
-    "en": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "Writing instruction"
-      }
-    },
-    "zh-Hans": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "写作指令"
-      }
-    }
-  }
-},
 "Selected instructions are combined automatically. Input text and shared language, meaning, and output rules are added by Refine.": {
   "localizations": {
     "en": {
@@ -1106,22 +1051,6 @@
         }
       }
     },
-    "Add a provider in Settings → Providers, then create cards." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Add a provider in Settings → Providers, then create cards."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请先在设置 → 服务商中添加服务商,再创建卡片。"
-          }
-        }
-      }
-    },
     "Add a provider in the Providers tab first." : {
       "localizations" : {
         "en" : {
@@ -1376,23 +1305,6 @@
         }
       }
     },
-    "Cards" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cards"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "卡片"
-          }
-        }
-      }
-    },
     "Casual" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1406,22 +1318,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "轻松"
-          }
-        }
-      }
-    },
-    "Click + or Suggested to create cards." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Click + or Suggested to create cards."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "点击「+」或「建议」创建卡片。"
           }
         }
       }
@@ -1541,22 +1437,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法捕获所选区域，请重试。"
-          }
-        }
-      }
-    },
-    "Create cards in Settings → Cards to start refining and translating." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Create cards in Settings → Cards to start refining and translating."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在设置 → 卡片中创建卡片即可开始润色和翻译。"
           }
         }
       }
@@ -2492,23 +2372,6 @@
         }
       }
     },
-    "Provider missing — edit in Settings → Cards." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Provider missing — edit in Settings → Cards."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "服务商缺失 — 请在设置 → 卡片中编辑。"
-          }
-        }
-      }
-    },
     "Providers" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2590,23 +2453,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新运行"
-          }
-        }
-      }
-    },
-    "Re-run expanded cards" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Re-run expanded cards"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重新运行已展开的卡片"
           }
         }
       }
@@ -3013,22 +2859,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "备用目标语言"
-          }
-        }
-      }
-    },
-    "Select a card to edit." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select a card to edit."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选择一张卡片进行编辑。"
           }
         }
       }

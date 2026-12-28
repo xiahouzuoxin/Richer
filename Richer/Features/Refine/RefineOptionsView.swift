@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Shared by the popup, input cards and card settings.
+/// Shared by the selection popup and the chat composer.
 struct RefineOptionsView: View {
     @Binding var options: RefineOptions
     var compact = false

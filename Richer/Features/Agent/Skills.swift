@@ -105,6 +105,9 @@ final class SkillLibrary {
             ?? []
         list = stored.filter { !Skill.retired.contains($0) }.map(\.normalizedInputs) + Skill.defaults.filter { item in !stored.contains { $0.id == item.id } }
         if !defaults.bool(forKey: "richer.writingSkillsMigrated") {
+            let previousRefine = defaults.data(forKey: "richer.refineInstructions.v2").flatMap {
+                try? JSONDecoder().decode([RefinePromptComponent: String].self, from: $0)
+            } ?? [:]
             let old = [
                 "translate": "Translate the input.", "refine": "Polish the input.",
                 "reply": "Draft a reply.",
@@ -116,8 +119,7 @@ final class SkillLibrary {
                     list[i].secondaryTarget = defaults.string(forKey: "richer.translate.secondary")
                 }
                 if id == "refine" {
-                    let previous = RefinePromptStore(defaults: defaults).instructions
-                    for (part, text) in previous where part != .polish {
+                    for (part, text) in previousRefine where part != .polish {
                         var adjustments = list[i].adjustments ?? [:]
                         adjustments[part.rawValue] = text
                         list[i].adjustments = adjustments
@@ -131,7 +133,7 @@ final class SkillLibrary {
                     prompt = previous + "\n" + ReplyPrompts.guardrails
                 }
                 if id == "refine",
-                    let previous = RefinePromptStore(defaults: defaults).instructions[.polish],
+                    let previous = previousRefine[.polish],
                     !previous.isEmpty
                 {
                     prompt =

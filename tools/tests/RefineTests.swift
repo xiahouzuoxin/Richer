@@ -1,29 +1,7 @@
 import Foundation
 import SwiftData
 
-// Minimal unrelated provider definitions keep these regression tests offline.
-enum ProviderKind: String { case llm, dictionary
-    var isLLMKind: Bool { self == .llm }
-    var isDictionaryKind: Bool { self == .dictionary }
-}
-struct ProviderConfig {
-    let label: String
-    let defaultModel: String
-    let id = UUID()
-    let kind = ProviderKind.llm
-    let keychainKeyId: String? = nil
-    let baseURL = ""
-}
-struct ChatSession {
-    struct Turn: Codable {
-        let id: UUID
-        let question: String
-        let attachments: [String]
-        let skill, skillID, model, target, notes, answer: String
-    }
-    let turns: [Turn]
-    let id: UUID
-}
+@testable import Richer
 
 @main struct RefineTests {
     @MainActor static func main() throws {
@@ -32,40 +10,53 @@ struct ChatSession {
         let suite = "richer.refine.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let store = RefinePromptStore(defaults: defaults)
-
+        let library = SkillLibrary(defaults: defaults)
+        let provider = ProviderConfig(id: UUID(), kind: .ollama, label: "Offline", baseURL: "http://localhost:11434",
+                                      defaultModel: "test", keychainKeyId: nil)
+        let store = ProviderStore(defaults: defaults)
+        store.add(provider)
+        let vm = InputViewModel(providerStore: store, library: library, toolDefaults: defaults)
+        vm.session.override = provider
+        vm.select(library.list.first { $0.id == "refine" }!)
+        vm.inputText = "Original input 42"
         for tone in RefineTone.allCases {
             for length in RefineLength.allCases {
                 let options = RefineOptions(tone: tone, length: length)
-                let prompt = store.template(for: options)
-                let messages = prompt.messages(for: "Original input 42")
-                precondition(messages.count == 2 && messages[1].content.contains("Original input 42"))
-                precondition(prompt.system.contains("same language") && prompt.system.contains("Do not invent"))
-                precondition(prompt.system.contains("Correct grammar, spelling, and punctuation errors"))
-                if tone == .professional { precondition(prompt.system.contains(DefaultPrompts.refineInstruction(for: .professional))) }
-                if tone == .casual { precondition(prompt.system.contains(DefaultPrompts.refineInstruction(for: .casual))) }
-                if length == .concise { precondition(prompt.system.contains(DefaultPrompts.refineInstruction(for: .concise))) }
-                if length == .expand { precondition(prompt.system.contains(DefaultPrompts.refineInstruction(for: .expand))) }
+                vm.session.options = options
+                let rows = try vm.session.makePlan(vm).requests[0].messages
+                precondition(rows.count == 2 && rows[1].content == vm.inputText)
+                precondition(rows[0].content.contains("Preserve the original language"))
+                precondition(rows[0].content.contains("Correct grammar, spelling, and punctuation errors"))
+                for part in options.components {
+                    precondition(rows[0].content.contains(DefaultPrompts.refineInstruction(for: part)))
+                }
                 let roundTrip = try decoder.decode(RefineOptions.self, from: encoder.encode(options))
                 precondition(roundTrip == options)
             }
         }
-        precondition(store.template(for: RefineOptions(storedMode: "grammar")).system == store.template(for: .polish).system)
-        store.setInstruction("Custom concise instruction", for: .concise)
-        let reloaded = RefinePromptStore(defaults: defaults)
-        precondition(reloaded.template(for: RefineOptions(length: .concise)).system.contains("Custom concise instruction"))
-        reloaded.setInstruction(nil, for: .concise)
-        precondition(reloaded.instruction(for: .concise) == DefaultPrompts.refineInstruction(for: .concise))
+        var reply = library.list.first { $0.id == "reply" }!
+        reply.instruction = "Be concise."
+        library.save(reply)
+        let savedReply = SkillLibrary(defaults: defaults).list.first { $0.id == "reply" }!
+        vm.select(savedReply)
+        vm.inputText = "Can you join tomorrow? {{text}}"
+        vm.session.notes = "Politely decline."
+        let rows = try vm.session.makePlan(vm).requests[0].messages
+        precondition(rows.map(\.content) == [reply.instruction, "Reply notes: Politely decline.", vm.inputText])
+        vm.session.notes = ""
+        let plain = try vm.session.makePlan(vm).requests[0].messages
+        precondition(plain.map(\.content) == [reply.instruction, vm.inputText])
+        print("PASS: saved Reply skill, optional notes and literal message stay separate")
 
         let container = try ModelContainer(for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
         let options = RefineOptions(tone: .professional, length: .concise)
         HistoryWriter.record(in: context, kind: .refine, original: "Original", result: "Result",
-                             modeOrTargetLang: "polish", provider: ProviderConfig(label: "Offline", defaultModel: "test"), refineOptions: options)
+                             modeOrTargetLang: "polish", provider: provider, refineOptions: options)
         let saved = try context.fetch(FetchDescriptor<HistoryEntry>())
         precondition(saved.count == 1 && saved[0].refineOptions == options)
         HistoryWriter.record(in: context, kind: .reply, original: "Are you free?", result: "What time?",
-                             modeOrTargetLang: "reply", provider: ProviderConfig(label: "Offline", defaultModel: "test"),
+                             modeOrTargetLang: "reply", provider: provider,
                              replyContext: "Ask what time")
         let replies = try context.fetch(FetchDescriptor<HistoryEntry>()).filter { $0.kind == .reply }
         precondition(replies.count == 1 && replies[0].replyContext == "Ask what time")

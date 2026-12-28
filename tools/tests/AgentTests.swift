@@ -270,9 +270,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         print("PASS: first remote PDF, image and selection, follow-up, same-account model do not prompt, cross-account history does")
         defaults.set("Previous reply", forKey: "richer.replyInstruction.v1")
         defaults.set("fr", forKey: "richer.translate.primary")
-        let previous = RefinePromptStore(defaults: defaults)
-        previous.setInstruction("Earlier prompt", for: .polish)
-        previous.setInstruction("Earlier tone", for: .casual)
+        let previous: [RefinePromptComponent: String] = [.polish: "Earlier prompt", .casual: "Earlier tone"]
+        defaults.set(try JSONEncoder().encode(previous), forKey: "richer.refineInstructions.v2")
         var editedTemplate = Skill.retired[0]
         editedTemplate.instruction = "My template"
         defaults.set(try JSONEncoder().encode([editedTemplate, Skill.retired[1]]), forKey: "richer.skills.v1")

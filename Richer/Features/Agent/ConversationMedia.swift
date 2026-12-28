@@ -57,6 +57,7 @@ struct ConversationPicture: View {
     var input = false
     @State private var expanded = false
     @State private var preview: CGImage?
+    @State private var aspect: CGFloat?
 
     var body: some View {
         Button { expanded = true } label: {
@@ -64,6 +65,11 @@ struct ConversationPicture: View {
                 Image(decorative: preview, scale: 2).resizable().scaledToFit()
                     .frame(maxWidth: input ? 220 : 480, maxHeight: input ? 120 : 250)
                     .clipShape(.rect(cornerRadius: 10))
+            } else if let aspect {
+                // Retain the layout, not an offscreen decoded bitmap.
+                Color.clear.aspectRatio(aspect, contentMode: .fit)
+                    .frame(maxWidth: input ? 220 : 480, maxHeight: input ? 120 : 250)
+                    .overlay { Image(systemName: "photo") }
             } else {
                 Image(systemName: "photo").frame(width: 90, height: 60)
             }
@@ -71,8 +77,11 @@ struct ConversationPicture: View {
         .buttonStyle(.plain).help("View image").accessibilityLabel("View image")
         .task(id: data) {
             let result = await Self.thumbnail(data, size: input ? 440 : 960)
-            if !Task.isCancelled { preview = result }
+            guard !Task.isCancelled else { return }
+            aspect = result.map { CGFloat($0.width) / CGFloat($0.height) }
+            preview = result
         }
+        .onDisappear { preview = nil }
         .contextMenu {
             Button("View image") { expanded = true }
             PictureActions(data: data)
@@ -167,7 +176,7 @@ struct LinkedAnswer: View {
 
     var body: some View {
         if automatic, let block = PlotBlock.first(text) {
-            VStack(alignment: .leading, spacing: 8) {
+            LazyVStack(alignment: .leading, spacing: 8) {
                 if !block.before.isEmpty { AnswerView(source: block.before) }
                 if let data = block.payload {
                     if block.vector { VectorAnswer(source: data) }

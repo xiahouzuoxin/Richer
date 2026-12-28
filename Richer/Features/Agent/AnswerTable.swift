@@ -237,7 +237,9 @@ struct TabularText {
     let width: CGFloat
 
     init?(table:AnswerTable, rows:[[String]], size:Int, alignments:[Alignment]) {
-        guard rows.count * table.headers.count >= 80 else { return nil }
+        // A single answer can contain several modest tables. Bound the number
+        // of SwiftUI cells per table even when no individual table is large.
+        guard rows.count * table.headers.count >= 16 else { return nil }
         let lines = [table.headers] + rows
         let bodyFont = NSFont.monospacedDigitSystemFont(ofSize:CGFloat(size), weight:.regular)
         let headerFont = NSFont.monospacedDigitSystemFont(ofSize:CGFloat(size), weight:.semibold)

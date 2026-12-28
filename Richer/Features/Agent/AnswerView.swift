@@ -42,7 +42,7 @@ struct AnswerView: View {
 
     var body: some View {
         if automatic, let blocks = AnswerTable.blocks(source, streaming: streaming) {
-            VStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 ForEach(blocks.indices, id: \.self) { i in
                     switch blocks[i] {
                     case .prose(let text):

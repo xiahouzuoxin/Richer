@@ -683,6 +683,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(total.location != NSNotFound && !sheet.body.string.contains("**"))
             let font = sheet.body.attribute(.font,at:total.location,effectiveRange:nil) as! NSFont
             precondition(font.fontDescriptor.symbolicTraits.contains(.bold))
+            let smaller = Array(metrics.rows.prefix(2))
+            precondition(TabularText(table:metrics,rows:smaller,size:16,alignments:metrics.headers.indices.map(metrics.alignment)) != nil)
             var mixed = metrics.rows
             mixed[0][0] = "Test **bold**"
             precondition(TabularText(table:metrics,rows:mixed,size:16,alignments:metrics.headers.indices.map(metrics.alignment)) == nil)

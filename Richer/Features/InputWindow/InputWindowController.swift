@@ -327,7 +327,9 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     private func releaseWindow() {
         afterFullScreen = nil
         window?.delegate = nil
+        window?.initialFirstResponder = nil
         window?.makeFirstResponder(nil)
+        window?.orderOut(nil)
         workspace?.delegate = nil
         UserDefaults.standard.set(sidebarWidth, forKey:Self.widthKey)
         host?.removeFromSuperview()

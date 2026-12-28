@@ -32,6 +32,10 @@ final class InputViewModel {
     var hide: () -> Void = {}
     var inputText: String = ""
     var pinned: Bool = false
+    var standard = false
+    var switchWindow: () -> Void = {}
+    var toggleSidebar: () -> Void = {}
+    var newTemporary: () -> Void = {}
     var sourceOverride: String? = nil  // nil = auto-detect
     var targetOverride: String? = nil  // nil = auto-select (use primary/secondary fallback)
     var sttLocale: String = InputViewModel.defaultSTTLocale()
@@ -234,6 +238,7 @@ final class InputViewModel {
 
     func resetForFreshInput() {
         session.invalidate()
+        session.temporary = false
         session.materials.clear()
         session.routing = TaskRouting()
         session.codexOptions = CodexOptions()

@@ -1,35 +1,28 @@
-import AppKit
 import SwiftData
 import SwiftUI
 
 struct HistoryView: View {
-    @Environment(\.modelContext) private var modelContext
+    @Environment(\.modelContext) private var context
     @Environment(Coordinator.self) private var coordinator
-    @State private var query = ""
     @AppStorage(HistoryWriter.retentionKey) private var days = 0
+    @AppStorage(HistoryWriter.enabledKey) private var save = true
+    @AppStorage(HistoryWriter.toolsKey) private var tools = true
+    @AppStorage(HistoryWriter.referencesKey) private var paths = false
     @State private var proposed = 0
     @State private var confirm = false
+    @State private var clear = false
     @State private var failure: String?
-    private let periods = [0, 1, 7, 30, 90, 365]
-    @Query(sort: \HistoryEntry.timestamp, order: .reverse) private var allEntries: [HistoryEntry]
-
-    private var filtered: [HistoryEntry] {
-        guard !query.isEmpty else { return allEntries }
-        return allEntries.filter {
-            $0.originalText.localizedCaseInsensitiveContains(query)
-                || $0.resultText.localizedCaseInsensitiveContains(query)
-                || ((try? $0.conversation())?.contains {
-                    $0.question.localizedCaseInsensitiveContains(query) || $0.answer.localizedCaseInsensitiveContains(query)
-                } == true)
-        }
-    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search history…", text: $query)
-                    .textFieldStyle(.plain)
+        Form {
+            Section {
+                Toggle("Save chat history", isOn:$save)
+                Toggle("Save chats using MCP", isOn:$tools).disabled(!save)
+                Toggle("Remember local file paths", isOn:$paths).disabled(!save)
+            } footer: {
+                Text("Richer keeps visible answers, file names and tool activity locally. Answers may quote private data. Original attachments and raw tool responses are excluded. Local agents may keep their own history.")
+            }
+            Section {
                 Picker("Keep history", selection: Binding(get: { days }, set: { value in
                     if value > 0 && (days == 0 || value < days) {
                         proposed = value
@@ -37,155 +30,242 @@ struct HistoryView: View {
                     } else { days = value }
                 })) {
                     Text("Forever").tag(0)
-                    ForEach(periods.dropFirst(), id: \.self) { value in
-                        if value == 1 { Text("1 day").tag(value) }
-                        else { Text("\(value) days").tag(value) }
-                    }
-                }.fixedSize()
-            }
-            .padding(9)
-            .background(.quaternary, in: .rect(cornerRadius: 9)).padding(14)
-            Divider()
-
-            List {
-                ForEach(filtered) { entry in
-                    Button {
-                        do { try coordinator.resume(entry) } catch { failure = error.localizedDescription }
-                    } label: {
-                        HistoryRow(entry: entry).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("Continue session")
-                        .contextMenu {
-                            Button("Re-run") { coordinator.rerun(entry: entry) }
-                            Button("Copy result") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(entry.resultText, forType: .string)
-                            }
-                            Divider()
-                            Button("Delete", role: .destructive) {
-                                modelContext.delete(entry)
-                                try? modelContext.save()
-                            }
-                        }
+                    Text("1 day").tag(1)
+                    ForEach([7,30,90,365], id:\.self) { Text("\($0) days").tag($0) }
                 }
-            }
-            .listStyle(.inset)
-            .overlay {
-                if filtered.isEmpty {
-                    if query.isEmpty {
-                        ContentUnavailableView("No history yet", systemImage: "clock.arrow.circlepath")
-                    } else {
-                        ContentUnavailableView.search(text: query)
-                    }
-                }
+                Button("Search chats") { coordinator.openHistoryWindow() }
+                Button("Clear history…", role:.destructive) { clear = true }
             }
         }
-        .frame(minWidth: 560, minHeight: 420)
-        .onAppear { try? HistoryWriter.prune(modelContext) }
+        .formStyle(.grouped)
         .onChange(of:days) { _,_ in NotificationCenter.default.post(name:HistoryWriter.retentionChanged,object:nil) }
-        .confirmationDialog("Delete expired sessions?", isPresented: $confirm) {
-            Button("Apply and delete", role: .destructive) {
+        .confirmationDialog("Delete expired sessions?", isPresented:$confirm) {
+            Button("Apply and delete", role:.destructive) {
+                do { try HistoryWriter.prune(context, days: proposed); days = proposed }
+                catch { failure = error.localizedDescription }
+            }
+        } message: { Text("Sessions older than the selected period will be deleted permanently. The period starts after the last answer.") }
+        .confirmationDialog("Delete all saved chats?", isPresented:$clear) {
+            Button("Delete",role:.destructive) {
                 do {
-                    try HistoryWriter.prune(modelContext, days: proposed)
-                    days = proposed
+                    try context.delete(model:HistoryEntry.self)
+                    try context.save()
+                    NotificationCenter.default.post(name:HistoryWriter.changed,object:nil)
                 } catch { failure = error.localizedDescription }
             }
-        } message: {
-            Text("Sessions older than the selected period will be deleted permanently. The period starts after the last answer.")
         }
-        .alert("History", isPresented: Binding(get: { failure != nil }, set: { _ in failure = nil })) {
+        .alert("History", isPresented:Binding(get:{ failure != nil },set:{ _ in failure = nil })) {
             Button("OK") { failure = nil }
         } message: { Text(failure ?? "") }
     }
 }
 
-private struct HistoryRow: View {
-    let entry: HistoryEntry
+struct SessionSummary: Identifiable, Sendable {
+    let id: UUID
+    let title: String
+    let date: Date
+    let agent: String
+    let pinned: Bool
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                Image(systemName: kindSymbol)
-                    .foregroundStyle(.tint)
-                Text(kindLabel)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                if let count = entry.turnCount, count > 1 {
-                    Text("\(count) turns").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(entry.timestamp.formatted(date: .abbreviated, time: .shortened))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-            }
-            Text(entry.originalText)
-                .lineLimit(2)
-                .foregroundStyle(.secondary)
-            if entry.kind == .reply, let notes = entry.replyContext, !notes.isEmpty {
-                Text(notes).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            if entry.resultText.contains("<svg") {
-                VectorAnswer(source: entry.resultText, history: true)
-            } else {
-                Text(verbatim: entry.resultText).font(.system(size: 15)).lineSpacing(2).lineLimit(3)
-            }
+    // Read only the sidebar projection. Full transcripts are fetched on selection.
+    static func page(_ db: ModelContainer, query: String, limit: Int) async throws -> [Self] {
+        let context = ModelContext(db)
+        context.autosaveEnabled = false
+        let term = query.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        var request = FetchDescriptor<HistoryEntry>(sortBy: [
+            SortDescriptor(\.pinnedAt,order:.reverse), SortDescriptor(\.timestamp,order:.reverse)
+        ])
+        if !term.isEmpty {
+            request.predicate = #Predicate { $0.searchText.contains(term) }
         }
-        .padding(.vertical, 9).padding(.horizontal, 6)
-    }
-
-    private var kindSymbol: String {
-        switch entry.kind {
-        case .refine: "wand.and.stars"
-        case .translate: "globe"
-        case .reply: "arrowshape.turn.up.left"
-        case .agent: "sparkles"
-        case .dictionary: "book"
+        request.propertiesToFetch = [\.id,\.displayTitle,\.customTitle,\.timestamp,\.agentKey,\.pinnedAt]
+        request.fetchLimit = limit
+        return try context.fetch(request).map { row in
+            let name = row.customTitle ?? row.displayTitle ?? String(row.originalText.prefix(100))
+            return Self(id:row.id,title:name.isEmpty ? "Richer" : name,date:row.timestamp,
+                        agent:row.agentKey ?? "richer",pinned:row.pinnedAt != nil)
         }
     }
 
-    private var kindLabel: String {
-        switch entry.kind {
-        case .refine: String(localized: "Refine • \(entry.refineOptions.label)")
-        case .reply: String(localized: "Reply")
-        case .translate: String(localized: "Translate → \(entry.modeOrTargetLang)")
-        case .agent: entry.modeOrTargetLang == "free" ? "Ask Richer" : "Richer · \(entry.modeOrTargetLang)"
-        case .dictionary: String(localized: "Dictionary • \(entry.modeOrTargetLang)")
+    static func migrate(_ db: ModelContainer) async throws -> Bool {
+        let context = ModelContext(db)
+        context.autosaveEnabled = false
+        var request = FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.searchText == "" })
+        request.fetchLimit = 30
+        var changed = false
+        while true {
+            try Task.checkCancellation()
+            let rows = try context.fetch(request)
+            if rows.isEmpty { return changed }
+            for row in rows {
+                try Task.checkCancellation()
+                row.updateSummary((try? row.conversation()) ?? [])
+            }
+            try context.save()
+            changed = true
+            await Task.yield()
         }
     }
 }
 
-@MainActor
-final class HistoryWindowController: NSObject, NSWindowDelegate {
-    static let shared = HistoryWindowController()
-    private var window: NSWindow?
+struct SessionSidebar: View {
+    let state: SidebarState
+    @Environment(Coordinator.self) private var coordinator
+    @Environment(\.modelContext) private var context
+    @Environment(\.openSettings) private var settings
+    @AppStorage("richer.groupByAgent") private var agents = true
+    @State private var rows = [SessionSummary]()
+    @State private var query = ""
+    @State private var limit = 30
+    @State private var revision = 0
+    @State private var title = ""
+    @State private var rename: UUID?
+    @State private var failure: String?
+    @FocusState private var focused: Bool
+    private struct Load: Equatable { let query: String; let limit, revision: Int }
+    private var visible: [SessionSummary] { Array(rows.prefix(limit)) }
 
-    func hide() { window?.close() }
-
-    func windowWillClose(_ notification: Notification) { window = nil }
-
-    func show(coordinator: Coordinator, modelContainer: ModelContainer) {
-        NSLog("[Richer] HistoryWindowController.show entered")
-        NSApp.activate(ignoringOtherApps: true)
-
-        if let w = window {
-            w.makeKeyAndOrderFront(nil)
-            return
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button { coordinator.openInputWindow() } label: { Label("New task",systemImage:"square.and.pencil") }
+                Spacer()
+                Menu {
+                    Picker("Group by",selection:$agents) {
+                        Text("Agent").tag(true)
+                        Text("Date").tag(false)
+                    }
+                } label: { Image(systemName:"line.3.horizontal.decrease.circle") }
+                .menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden).help("Group by")
+            }.buttonStyle(.borderless).padding(14)
+            HStack(spacing:5) {
+                Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search chats",text:$query).textFieldStyle(.plain).focused($focused)
+                    .onSubmit { if let row = rows.first { select(row.id) } }
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain)
+                }
+            }.padding(7).background(.quaternary,in:.rect(cornerRadius:8)).padding(.horizontal,10)
+            List {
+                let live = coordinator.liveSessions.filter { vm in
+                    vm.session.running || vm.parallelBusy || !vm.inputText.isEmpty || vm.session.temporary || vm.session.chat.turns.isEmpty || vm.session.pending != nil || vm.session.retry != nil || vm.session.materials.items.contains { !vm.session.sourceIDs.contains($0.id) }
+                }
+                if query.isEmpty && !live.isEmpty {
+                    Section("In progress") {
+                        ForEach(live,id:\.session.chat.id) { vm in
+                            Button { select(vm.session.chat.id) } label: {
+                                Label(liveTitle(vm),
+                                      systemImage:vm.session.running || vm.parallelBusy ? "ellipsis.circle" : "pencil")
+                                    .lineLimit(1).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+                let active = query.isEmpty ? Set(live.map { $0.session.chat.id }) : []
+                let groups = Dictionary(grouping:visible.filter { !active.contains($0.id) },by:group)
+                ForEach(orderedGroups(groups),id:\.self) { key in
+                    Section(isExpanded:expanded(key)) {
+                        ForEach(groups[key] ?? []) { row in item(row) }
+                    } header: { Text(verbatim:key) }
+                }
+                if rows.count > limit {
+                    Button("Load more chats") { limit += 30 }.buttonStyle(.link)
+                } else if rows.isEmpty && live.isEmpty {
+                    Text(query.isEmpty ? "No history yet" : "No matching chats").foregroundStyle(.secondary)
+                }
+            }.listStyle(.sidebar).scrollContentBackground(.hidden)
+            Divider()
+            Button { SettingsNavigator.shared.show(nil,using:settings) } label: {
+                Label("Settings…",systemImage:"gearshape").frame(maxWidth:.infinity,alignment:.leading)
+            }.buttonStyle(.plain).padding(14)
         }
-
-        let view = HistoryView().richerSurface()
-            .environment(coordinator)
-            .modelContainer(modelContainer)
-
-        let hosting = NSHostingController(rootView: view)
-        let w = NSWindow(contentViewController: hosting)
-        w.title = "Richer History"
-        w.styleMask = [.titled, .closable, .resizable, .miniaturizable]
-        SettingsChrome.configure(w)
-        w.setContentSize(NSSize(width: 700, height: 500))
-        w.center()
-        w.isReleasedWhenClosed = false
-        w.delegate = self
-        window = w
-        w.makeKeyAndOrderFront(nil)
+        .background { RicherSurface().overlay(Color.primary.opacity(0.035)) }
+        .overlay(alignment:.trailing) { Rectangle().fill(.separator).frame(width:1) }
+        .onChange(of:state.searchRequest, initial:true) { _,value in
+            if value > 0 { query = ""; focused = true }
+        }
+        .onChange(of:query) { _,_ in limit = 30; rows = [] }
+        .onReceive(NotificationCenter.default.publisher(for:HistoryWriter.changed)) { _ in revision += 1 }
+        .task(priority:.utility) {
+            do { if try await SessionSummary.migrate(context.container) { revision += 1 } }
+            catch is CancellationError {} catch { failure = error.localizedDescription }
+        }
+        .task(id:Load(query:query,limit:limit,revision:revision)) {
+            do {
+                if !query.isEmpty { try await Task.sleep(for:.milliseconds(180)) }
+                let result = try await SessionSummary.page(context.container,query:query,limit:limit+1)
+                try Task.checkCancellation()
+                rows = result
+            } catch is CancellationError {} catch { failure = error.localizedDescription }
+        }
+        .alert("Rename chat",isPresented:Binding(get:{ rename != nil },set:{ if !$0 { rename = nil } })) {
+            TextField("Title",text:$title)
+            Button("Save") {
+                if let rename { edit(rename) { row in
+                    let text = title.trimmingCharacters(in:.whitespacesAndNewlines)
+                    row.customTitle = text.isEmpty ? nil : String(text.prefix(150))
+                    row.updateSummary(try row.conversation())
+                } }
+            }
+            Button("Cancel",role:.cancel) {}
+        }
+        .alert("History",isPresented:Binding(get:{ failure != nil },set:{ _ in failure = nil })) {
+            Button("OK") { failure = nil }
+        } message: { Text(failure ?? "") }
     }
+
+    @State private var collapsed = Set<String>()
+    private func expanded(_ name: String) -> Binding<Bool> {
+        Binding(get:{ !collapsed.contains(name) },set:{ if $0 { collapsed.remove(name) } else { collapsed.insert(name) } })
+    }
+
+    private func liveTitle(_ vm: InputViewModel) -> String {
+        let name = vm.inputText.isEmpty ? vm.session.lastInput : vm.inputText
+        if !name.isEmpty { return String(name.prefix(60)) }
+        return vm.session.materials.items.first?.name ?? String(localized:"Draft")
+    }
+
+    private func group(_ row: SessionSummary) -> String {
+        if row.pinned { return String(localized:"Pinned") }
+        if agents { return AgentEngine(rawValue:row.agent)?.title ?? "Richer" }
+        if Calendar.current.isDateInToday(row.date) { return String(localized:"Today") }
+        if Calendar.current.isDateInYesterday(row.date) { return String(localized:"Yesterday") }
+        return row.date.formatted(.dateTime.year().month(.wide))
+    }
+    private func orderedGroups(_ groups: [String:[SessionSummary]]) -> [String] {
+        groups.keys.sorted { (groups[$0]?.first?.pinnedAtOrDate ?? .distantPast) > (groups[$1]?.first?.pinnedAtOrDate ?? .distantPast) }
+    }
+    private func select(_ id: UUID) {
+        do { try coordinator.selectSession(id,context:context); focused = false }
+        catch { failure = error.localizedDescription }
+    }
+    private func edit(_ id: UUID, change:(HistoryEntry)throws -> Void) {
+        do {
+            guard let row = try context.fetch(FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == id })).first else { return }
+            try change(row)
+            try context.save()
+            revision += 1
+        } catch { failure = error.localizedDescription }
+    }
+    private func item(_ row: SessionSummary) -> some View {
+        Button { select(row.id) } label: {
+            Text(verbatim:row.title).lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
+                .padding(.vertical,5).padding(.horizontal,6)
+                .background(state.selected == row.id ? Color.accentColor.opacity(0.18) : .clear,in:.rect(cornerRadius:7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).foregroundStyle(.primary).help(row.title)
+        .contextMenu {
+            Button("Rename chat") { title = row.title; rename = row.id }
+            Button(row.pinned ? "Unpin" : "Pin") { edit(row.id) { $0.pinnedAt = row.pinned ? nil : Date() } }
+            Button("Re-run") { edit(row.id) { coordinator.rerun(entry:$0) } }
+            Button("Copy result") { edit(row.id) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString($0.resultText,forType:.string) } }
+            Divider()
+            Button("Delete",role:.destructive) { edit(row.id) { context.delete($0) } }
+        }
+    }
+}
+
+private extension SessionSummary {
+    var pinnedAtOrDate: Date { pinned ? .distantFuture : date }
 }

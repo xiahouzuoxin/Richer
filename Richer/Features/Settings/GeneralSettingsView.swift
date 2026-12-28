@@ -55,7 +55,7 @@ struct GeneralSettingsView: View {
             Section("General") {
                 Toggle("Show Dock icon", isOn: $showDockIcon)
                     .onChange(of: showDockIcon) { _, newValue in
-                        NSApp.setActivationPolicy(newValue ? .regular : .accessory)
+                        if !NSApp.windows.contains(where: { $0 is ChatWindow }) { NSApp.setActivationPolicy(newValue ? .regular : .accessory) }
                     }
                 Text("When off, Richer lives only in the menu bar.")
                     .font(.caption)

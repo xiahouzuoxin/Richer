@@ -26,6 +26,22 @@ final class HistoryEntry {
     var transcript: Data?
     var destinationID: Data?
     var turnCount: Int?
+    var displayTitle: String?
+    var customTitle: String?
+    var pinnedAt: Date?
+    var agentKey: String?
+    var searchText: String = ""
+
+    func updateSummary(_ turns: [ChatSession.Turn]) {
+        let first = turns.first
+        let question = first?.question ?? originalText
+        let fallback = first?.attachments.first ?? modeOrTargetLang
+        displayTitle = String((question.isEmpty ? fallback : question).prefix(100)).components(separatedBy: .newlines).first
+        agentKey = turns.last?.agentID ?? AgentEngine.allCases.first(where: { $0.title == providerLabel })?.rawValue ?? "richer"
+        let body = turns.isEmpty ? originalText + "\n" + resultText :
+            turns.map { [$0.question, $0.answer, $0.attachments.joined(separator: " "), $0.skill, $0.model].joined(separator: "\n") }.joined(separator: "\n")
+        searchText = [customTitle ?? "", providerLabel, body].joined(separator: "\n").lowercased()
+    }
 
     func conversation() throws -> [ChatSession.Turn] {
         if let transcript { return try JSONDecoder().decode([ChatSession.Turn].self, from: transcript) }

@@ -72,10 +72,15 @@ final class TaskSession {
     var grant: ToolGrant?
     var steps: [String] = []
     var progressDetail = ""
+    var temporary = false
+    var toolRecords: [ChatSession.ToolRecord] = []
     private(set) var privateTools = false
     private var consent: CheckedContinuation<Void, Error>?
 
-    func markToolUse() { privateTools = true }
+    func markToolUse() {
+        privateTools = true
+        if UserDefaults.standard.object(forKey: HistoryWriter.toolsKey) as? Bool == false { temporary = true }
+    }
 
     func cancelGrant(_ id:UUID) {
         guard grant?.id == id else { return }
@@ -125,6 +130,7 @@ final class TaskSession {
         parent = source
         laneKey = key
         chat = source.chat.fork(key, provider: provider)
+        temporary = source.temporary
         privateTools = source.privateTools
         sourceIDs = source.sourceIDs
         displayedIDs = source.displayedIDs
@@ -213,6 +219,7 @@ final class TaskSession {
         contextSelection = nil
         chat = ChatSession()
         privateTools = false
+        toolRecords = []
         steps = []
         progressDetail = ""
         sourceIDs = []
@@ -251,6 +258,9 @@ final class TaskSession {
         notes = last.notes
         options = entry.refineOptions
         status = entry.providerLabel
+        if turns.contains(where:{ !$0.attachments.isEmpty }) {
+            status += " · " + String(localized:"Reattach files to use their original contents.")
+        }
     }
 
     func stop() {
@@ -342,7 +352,7 @@ final class TaskSession {
             throw TaskIssue(String(localized: "Choose a connection first."))
         }
         let native = provider.kind.engine != nil
-        let ephemeral = !materials.items.isEmpty || privateTools || (native && laneKey != nil)
+        let ephemeral = temporary || !materials.items.isEmpty || privateTools || (native && laneKey != nil)
         let codex = provider.kind == .codex ? try CodexExecution(session:self,ephemeral:ephemeral) : nil
         let cli: CLIExecution?
         if let engine = provider.kind.engine, engine != .codex {
@@ -510,11 +520,13 @@ final class TaskSession {
         error = nil
         retry = nil
         steps = []
+        toolRecords = []
+        if UserDefaults.standard.object(forKey: HistoryWriter.enabledKey) as? Bool == false { temporary = true }
         progressDetail = ""
         if let codex = plan.codex, codex.options != codexOptions { error = String(localized: "Input or permissions changed. Run again."); return }
         if plan.runtime != nil && materials.items.contains(where: { $0.folder != nil }) { privateTools = true }
+        let fresh = materials.items.filter { !displayedIDs.contains($0.id) }
         if plan.skill.id != "dictionary" {
-            let fresh = materials.items.filter { !displayedIDs.contains($0.id) }
             let inputs = fresh.compactMap { item in
                 item.jpeg.map { ChatSession.InputPicture(data: $0, ocrOnly: !item.includeImage) }
             }
@@ -636,15 +648,17 @@ final class TaskSession {
                     }
                 }
                 self.displayedIDs = self.sourceIDs
-                self.chat.commit(work, answer: self.output, pictures: self.pictures, textParts: self.textParts, thread: thread, lane: laneKey)
+                self.chat.commit(work, answer: self.output, pictures: self.pictures, textParts: self.textParts, thread: thread, lane: laneKey, tools: toolRecords, files: fresh)
                 if let parent, let answer = chat.turns.last {
-                    if privateTools || work.privateSession { parent.markToolUse() }
+                    if privateTools { parent.privateTools = true }
+                    if temporary { parent.temporary = true }
                     parent.merge(answer, provider: plan.provider)
                 }
-                if !work.privateSession && !privateTools && parent?.privateTools != true {
+                if !temporary && parent?.temporary != true &&
+                    UserDefaults.standard.object(forKey: HistoryWriter.enabledKey) as? Bool != false {
                     let kind = HistoryKind(rawValue: work.skill.id) ?? .agent
                     HistoryWriter.record(
-                        in: context, kind: kind, original: plan.original, result: self.output,
+                        in: context, kind: kind, original: plan.input, result: self.output,
                         modeOrTargetLang: kind == .agent ? work.skill.id : work.target,
                         provider: plan.provider, refineOptions: plan.options, replyContext: plan.notes,
                         chat: self.chat.turns.isEmpty ? nil : (parent?.chat ?? self.chat))

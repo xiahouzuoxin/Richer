@@ -247,24 +247,16 @@ private final class ImageDownload: NSObject, URLSessionTaskDelegate {
 
 struct VectorAnswer: View {
     let source: String
-    var history = false
     @State private var failed = false
-    @State private var bitmap: CGImage?
     @State private var picture: Data?
     var body: some View {
         Group {
-            if let bitmap, history {
-                Image(decorative: bitmap, scale: 2).resizable().scaledToFit()
-                    .frame(maxWidth: 180, maxHeight: 84, alignment: .leading)
-                    .background(.white, in: .rect(cornerRadius: 6))
-            } else if let picture, let item = VectorPreview.extract(source) {
+            if let picture, let item = VectorPreview.extract(source) {
                 VStack(alignment: .leading, spacing: 8) {
                     if !item.before.isEmpty { AnswerView(source: item.before) }
                     ConversationPicture(data: picture).background(.white, in: .rect(cornerRadius: 10))
                     if !item.after.isEmpty { AnswerView(source: item.after) }
                 }
-            } else if history {
-                Text(verbatim: source).font(.system(size: 15)).lineSpacing(2).lineLimit(3)
             } else if failed {
                 Label("Chart unavailable. View source for details.", systemImage: "exclamationmark.triangle")
             } else {
@@ -272,13 +264,11 @@ struct VectorAnswer: View {
             }
         }.task(id: source) {
             failed = false
-            bitmap = nil
             picture = nil
             guard let item = VectorPreview.extract(source),
-                  let image = await VectorPreview.render(item.svg, size: history ? 360 : 2048),
+                  let image = await VectorPreview.render(item.svg, size: 2048),
                   !Task.isCancelled else { failed = !Task.isCancelled; return }
-            if history { bitmap = image }
-            else { picture = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) }
+            picture = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
         }
     }
 }

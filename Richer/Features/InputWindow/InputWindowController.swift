@@ -1,9 +1,39 @@
 import SwiftData
 import SwiftUI
+import Observation
+
+@MainActor @Observable final class SidebarState {
+    var searchRequest = 0
+    var selected: UUID?
+}
+
+final class ChatWindow: NSWindow, ChatEditorWindow {
+    weak var owner: InputWindowController?
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if attachedSheet == nil {
+            if flags == .command && key == "n" { owner?.viewModel?.newTask?(); return true }
+            if flags == .command && key == "w" { performClose(nil); return true }
+            if flags == .command && key == "m" { miniaturize(nil); return true }
+            if flags == [.command,.shift] && key == "s" { owner?.toggleSidebar(); return true }
+            if flags == [.command,.control] && key == "f" { toggleFullScreen(nil); return true }
+        }
+        return super.performKeyEquivalent(with:event)
+    }
+}
 
 @MainActor
 final class InputWindowController: NSObject, NSWindowDelegate {
     private(set) var panel: InputPanel?
+    private(set) var window: ChatWindow?
+    weak var coordinator: Coordinator?
+    private var sidebar: NSView?
+    private var workspace: NSStackView?
+    let browser = SidebarState()
+    private var wantsPanel = false
+    private var floatingSize = NSSize(width: 660, height: 170)
+    private var host: NSView?
     private(set) var viewModel: InputViewModel?
     private var relief: Task<Void,Never>?
     private var retirement: Task<Void, Never>?
@@ -16,9 +46,20 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         // A regular app (including one with the Dock icon enabled) cannot host
         // this overlay's text-input UI reliably in another app's full-screen Space.
         // Temporarily act as a utility; restore the Dock preference on dismissal.
-        if NSApp.activationPolicy() != .accessory { NSApp.setActivationPolicy(.accessory) }
-
         prepare(viewModel: viewModel, modelContainer: modelContainer, onOpenHistory: onOpenHistory)
+        present()
+    }
+
+    private func present() {
+        if let window {
+            if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            if let editor = window.initialFirstResponder { window.makeFirstResponder(editor) }
+            return
+        }
+        if NSApp.activationPolicy() != .accessory { NSApp.setActivationPolicy(.accessory) }
         guard let panel else { return }
         if panel.isVisible && panel.isKeyWindow {
             panel.focusEditor()
@@ -38,7 +79,14 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         retirement = nil
         relief?.cancel()
         relief = nil
-        if panel != nil && self.viewModel === viewModel { return }
+        if host != nil && self.viewModel === viewModel {
+            browser.selected = viewModel.session.chat.id
+            return
+        }
+        viewModel.standard = window != nil
+        viewModel.switchWindow = { [weak self] in self?.toggleMode() }
+        viewModel.toggleSidebar = { [weak self] in self?.toggleSidebar() }
+        browser.selected = viewModel.session.chat.id
         self.viewModel?.resize = { _ in }
         self.viewModel?.hide = {}
         viewModel.pinned = isPinned
@@ -49,7 +97,9 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         }
         viewModel.hide = { [weak self] in self?.minimize() }
         viewModel.resize = { [weak self] height in
-            guard let panel = self?.panel else { return }
+            guard let self else { return }
+            self.floatingSize.height = height
+            guard let panel = self.panel else { return }
             var frame = panel.frame
             let screen = panel.screen?.visibleFrame ?? .zero
             let top = frame.maxY
@@ -60,7 +110,7 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         let view = InputView(
             viewModel: viewModel,
             onClose: { [weak self] in
-                Task { @MainActor in self?.close() }
+                Task { @MainActor in self?.dismiss() }
             },
             onPinChanged: onPinChanged,
             onOpenHistory: onOpenHistory
@@ -68,31 +118,137 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         .modelContainer(modelContainer)
 
         let hosting = NSHostingView(rootView: view)
-        let panel = self.panel ?? InputPanel(contentRect: NSRect(x: 0, y: 0, width: 660, height: 170))
-        panel.initialFirstResponder = nil
-        panel.makeFirstResponder(nil)
-        hosting.frame = NSRect(origin: .zero, size: panel.frame.size)
-        panel.delegate = self
-        panel.titleVisibility = .hidden
-        panel.title = "Richer"
         hosting.sizingOptions = []
-        panel.minSize = NSSize(width: 560, height: 170)
-        panel.contentView = hosting
-        self.panel = panel
         self.viewModel = viewModel
+        if let workspace, let window {
+            window.makeFirstResponder(nil)
+            window.initialFirstResponder = nil
+            if let host { host.removeFromSuperview() }
+            host = hosting
+            workspace.addArrangedSubview(hosting)
+        } else {
+            host = hosting
+            attachPanel()
+        }
         hosting.layoutSubtreeIfNeeded()
     }
 
+    private func attachPanel() {
+        guard let host else { return }
+        let panel = panel ?? InputPanel(contentRect: NSRect(origin:.zero, size:floatingSize))
+        panel.initialFirstResponder = nil
+        panel.makeFirstResponder(nil)
+        panel.delegate = self
+        panel.title = "Richer"
+        panel.minSize = NSSize(width: 560, height: 170)
+        host.frame = NSRect(origin:.zero, size:panel.frame.size)
+        host.translatesAutoresizingMaskIntoConstraints = true
+        host.autoresizingMask = [.width,.height]
+        panel.contentView = host
+        self.panel = panel
+    }
+
+    func openBrowser() {
+        if window == nil { toggleMode() } else { present() }
+        sidebar?.isHidden = false
+        browser.searchRequest += 1
+    }
+
+    func toggleSidebar() {
+        guard let sidebar else { return }
+        sidebar.isHidden.toggle()
+        if sidebar.isHidden, let editor = window?.initialFirstResponder { window?.makeFirstResponder(editor) }
+    }
+
+    func toggleMode(presentPanel: Bool = true) {
+        guard let vm = viewModel, let host, let coordinator,
+              let container = coordinator.modelContainer,
+              panel?.attachedSheet == nil, window?.attachedSheet == nil else { return }
+        if let window {
+            if window.styleMask.contains(.fullScreen) {
+                if !wantsPanel { wantsPanel = true; window.toggleFullScreen(nil) }
+                return
+            }
+            releaseWindow()
+            vm.standard = false
+            attachPanel()
+            if !presentPanel { restoreActivationPolicy(); return }
+        } else {
+            if let panel { floatingSize = panel.frame.size }
+            removeOutsideMonitor()
+            retirement?.cancel()
+            retirement = nil
+            panel?.delegate = nil
+            panel?.makeFirstResponder(nil)
+            panel?.contentView = nil
+            panel?.close()
+            panel = nil
+            vm.standard = true
+            let win = ChatWindow(contentRect: NSRect(x:0,y:0,width:1000,height:720),
+                styleMask:[.titled,.closable,.miniaturizable,.resizable], backing:.buffered, defer:false)
+            win.owner = self
+            win.title = "Richer"
+            win.isOpaque = false
+            win.backgroundColor = .clear
+            win.isReleasedWhenClosed = false
+            win.collectionBehavior = [.fullScreenPrimary]
+            win.contentMinSize = NSSize(width:810,height:440)
+            win.center()
+            win.setFrameAutosaveName("RicherWorkspace")
+            let list = NSHostingView(rootView: SessionSidebar(state:browser).environment(coordinator).modelContainer(container))
+            list.sizingOptions = []
+            list.widthAnchor.constraint(equalToConstant:228).isActive = true
+            let split = NSStackView(views:[list, host])
+            split.orientation = .horizontal
+            split.alignment = .height
+            split.spacing = 0
+            split.distribution = .fill
+            host.setContentHuggingPriority(.defaultLow, for:.horizontal)
+            win.contentView = split
+            workspace = split
+            sidebar = list
+            window = win
+            win.delegate = self
+        }
+        present()
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        if wantsPanel { wantsPanel = false; toggleMode() }
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { wantsPanel = false }
+
+    private func releaseWindow() {
+        wantsPanel = false
+        window?.delegate = nil
+        window?.makeFirstResponder(nil)
+        host?.removeFromSuperview()
+        window?.close()
+        window?.contentView = nil
+        window = nil
+        workspace = nil
+        sidebar = nil
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        close()
+        DispatchQueue.main.async { [weak self] in self?.dismiss() }
         return false
     }
 
-    /// Full close: tear the panel down and let next show() create a fresh one.
+    private func dismiss() {
+        if window != nil {
+            releaseWindow()
+            viewModel?.standard = false
+            viewModel?.stopDictation()
+            host = nil
+            restoreActivationPolicy()
+        } else { close() }
+    }
+
     func close() {
         retirement?.cancel()
         retirement = nil
-        guard panel != nil || viewModel != nil else { return }
         removeOutsideMonitor()
         onCloseTasks()
         isPinned = false
@@ -100,12 +256,14 @@ final class InputWindowController: NSObject, NSWindowDelegate {
         viewModel?.session.stop()
         viewModel?.session.materials.clear()
         viewModel?.stopDictation()
+        if window != nil { releaseWindow() }
         releasePanel()
         viewModel = nil
         restoreActivationPolicy()
     }
 
     private func releasePanel() {
+        host = nil
         panel?.delegate = nil
         panel?.initialFirstResponder = nil
         panel?.makeFirstResponder(nil)
@@ -122,6 +280,7 @@ final class InputWindowController: NSObject, NSWindowDelegate {
 
     /// Keep short hides instant, then release the presentation, never the draft.
     func minimize() {
+        if let window { window.orderOut(nil); return }
         guard let panel else { return }
         removeOutsideMonitor()
         viewModel?.stopDictation()

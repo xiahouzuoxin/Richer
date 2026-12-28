@@ -57,6 +57,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // Closing the standard window must leave the menu bar and global shortcuts alive.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     func applicationWillTerminate(_ notification: Notification) {
         coordinator.stop()
     }

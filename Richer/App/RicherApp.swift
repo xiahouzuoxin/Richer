@@ -27,6 +27,8 @@ struct MenuBarContent: View {
                 action: { coordinator.openAsk() }
             )
 
+            menuRow(title: "Search chats", shortcut: KeyboardShortcuts.getShortcut(for: .searchChats),
+                    action: { coordinator.openHistoryWindow() })
             Divider()
             ForEach(coordinator.skills.list.filter { $0.enabled }) { skill in
                 menuRow(

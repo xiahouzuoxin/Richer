@@ -31,6 +31,9 @@ struct HotkeysSettingsView: View {
             }
             Section("Input window") {
                 ShortcutRecorder(name: .inputWindow, label: "Open input window", library: coordinator.skills)
+                ShortcutRecorder(name: .searchChats, label: "Search chats", library: coordinator.skills)
+                Text("Global ⌘P replaces Print in other apps. Change or clear it here to restore Print.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

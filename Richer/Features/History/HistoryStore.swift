@@ -5,6 +5,10 @@ import SwiftData
 @MainActor
 enum HistoryWriter {
     nonisolated static let retentionChanged = Notification.Name("richer.historyRetentionChanged")
+    nonisolated static let changed = Notification.Name("richer.sessionsChanged")
+    nonisolated static let enabledKey = "richer.saveSessions"
+    nonisolated static let toolsKey = "richer.saveTools"
+    nonisolated static let referencesKey = "richer.saveReferences"
     nonisolated static let retentionKey = "richer.historyRetentionDays"
 
     static func prune(_ context: ModelContext, days: Int = UserDefaults.standard.integer(forKey: retentionKey),
@@ -13,6 +17,7 @@ enum HistoryWriter {
         let expired = #Predicate<HistoryEntry> { $0.timestamp <= cutoff }
         try context.delete(model: HistoryEntry.self, where: expired)
         try context.save()
+        NotificationCenter.default.post(name: changed, object: nil)
     }
 
     // Bind history to the connection without persisting URLs or credential references.
@@ -31,7 +36,15 @@ enum HistoryWriter {
         refineOptions: RefineOptions? = nil,
         replyContext: String? = nil, chat: ChatSession? = nil
     ) {
-        let turns = chat?.turns ?? []
+        let turns = (chat?.turns ?? []).map { turn in
+            var saved = turn
+            saved.inputs = nil
+            if let names = turn.imageNames {
+                saved.attachments += names
+                saved.imageNames = nil
+            }
+            return saved
+        }
         let id = chat?.id ?? UUID()
         let entry: HistoryEntry
         if turns.count > 1 {
@@ -60,7 +73,8 @@ enum HistoryWriter {
         if let refineOptions {
             entry.refineOptionsData = try? JSONEncoder().encode(refineOptions)
         }
+        entry.updateSummary(turns)
         entry.replyContext = replyContext
-        do { try context.save() } catch { NSLog("Richer history save failed: %@", error.localizedDescription) }
+        do { try context.save(); NotificationCenter.default.post(name: changed, object: nil) } catch { NSLog("Richer history save failed: %@", error.localizedDescription) }
     }
 }

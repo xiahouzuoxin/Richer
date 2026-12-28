@@ -155,6 +155,10 @@ final class RicherInputTextView: NSTextView {
         super.viewDidMoveToWindow()
         // SwiftUI may create the editor before its hosting view has a window.
         // Register focus on attachment, not on an arbitrary main-queue tick.
+        if let window, window is ChatEditorWindow {
+            window.initialFirstResponder = self
+            return
+        }
         guard let panel = window as? InputPanel else { return }
         panel.initialFirstResponder = self
         if panel.isKeyWindow { panel.focusEditor() }

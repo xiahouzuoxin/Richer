@@ -44,6 +44,12 @@ struct ToolFailure: LocalizedError {
             try await approve(label, submit ? args + "\n" + String(localized:"Includes status checks for this run (get_run).") : args)
         }
         session.markToolUse()
+        let record = session.toolRecords.count
+        session.toolRecords.append(.init(name: label, status: "failed"))
+        func finished(_ output: String) -> String {
+            if session.toolRecords.indices.contains(record) { session.toolRecords[record].status = "completed" }
+            return output
+        }
         session.status = label
         session.steps.append(label)
         let reply = try await client.begin(tool.name, arguments: args)
@@ -60,11 +66,12 @@ struct ToolFailure: LocalizedError {
             guard submit || tool.name == "get_run",
                   let parsed = Self.runState(value),
                   let run = (submit ? parsed["run_id"] : arguments["run_id"]) as? String,
-                  !run.isEmpty else { return value }
+                  !run.isEmpty else { return finished(value) }
             state = parsed
             id = run
             standard = false
         }
+        session.toolRecords[record].runID = id
         let pollArgs = try MCPClient.json(["run_id": id])
         var deadline = ContinuousClock.now.advanced(by: .seconds(300))
         var delay = 1
@@ -82,13 +89,13 @@ struct ToolFailure: LocalizedError {
                 if standard {
                     let response = try await client.task(id, result:true)
                     try runtime.verify()
-                    return try MCPClient.content(response)
+                    return finished(try MCPClient.content(response))
                 }
                 // Service activity can include shell transcripts. Only expose the result.
                 state.removeValue(forKey: "progress")
                 let result = try MCPClient.json(state)
                 completedRuns[prefix + id] = result
-                return result
+                return finished(result)
             case "failed", "cancelled", "canceled", "error", "expired":
                 throw ToolFailure("Remote run \(id) ended: \(status). " + String((state["error"] as? String ?? "").prefix(500)))
             case "queued", "working", "pending", "running", "in_progress", "submitted", "accepted", "":

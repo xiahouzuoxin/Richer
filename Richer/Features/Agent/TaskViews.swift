@@ -257,6 +257,33 @@ private struct ChatExchange: View {
                     } label: { Image(systemName: "doc.on.doc") }.help("Copy result")
                 }
             }.buttonStyle(.borderless).font(.callout).foregroundStyle(.secondary)
+            if let records = turn.tools, !records.isEmpty {
+                DisclosureGroup("Tool activity (\(records.count))") {
+                    ForEach(records.indices,id:\.self) { index in
+                        let record = records[index]
+                        HStack {
+                            Image(systemName:record.status == "completed" ? "checkmark.circle" : "exclamationmark.circle")
+                            Text(verbatim:record.name)
+                            if let id = record.runID {
+                                Text(verbatim:id).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(id,forType:.string)
+                                } label: { Image(systemName:"doc.on.doc") }.buttonStyle(.plain).help("Copy task ID")
+                            }
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
+            }
+            if let files = turn.fileReferences, !files.isEmpty {
+                Menu("Reveal in Finder") {
+                    ForEach(files,id:\.self) { path in
+                        Button(URL(fileURLWithPath:path).lastPathComponent) {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)])
+                        }
+                    }
+                }.fixedSize().font(.caption)
+            }
             AnswerContent(answer: answer, images: turn.pictures ?? liveImages,
                           parts: turn.textParts, streaming: streaming).lineSpacing(4)
         }

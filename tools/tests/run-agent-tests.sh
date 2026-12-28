@@ -13,7 +13,8 @@ if [ -n "${RICHER_SNAPSHOT:-}" ]; then
   cp -R "$products/Richer.app/Contents/Resources" "$temp/Test.app/Contents/"
   cp "$lib/RicherOCR" "$temp/Test.app/Contents/MacOS/"
   mv "$temp/agent-tests" "$temp/Test.app/Contents/MacOS/agent-tests"
-  "$temp/Test.app/Contents/MacOS/agent-tests" -AppleLanguages '(zh-Hans)'
+  RICHER_COMPLETION="$temp/complete" "$temp/Test.app/Contents/MacOS/agent-tests" -AppleLanguages '(zh-Hans)'
+  test -f "$temp/complete" || { echo "AppKit tests exited before completion"; exit 1; }
 else
   cp "$lib/RicherOCR" "$temp/"
   "$temp/agent-tests"

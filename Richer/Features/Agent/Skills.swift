@@ -373,7 +373,7 @@ struct ShortcutRecorder: View {
     var body: some View {
         KeyboardShortcuts.Recorder(label, name: name) { value in
             let extra: [(KeyboardShortcuts.Name, String)] = [
-                (.inputWindow, "Richer"), (.captionBar, "Captions"), (.screenshotOCR, "OCR"),
+                (.inputWindow, "Richer"), (.searchChats, String(localized: "Search chats")), (.captionBar, "Captions"), (.screenshotOCR, "OCR"),
             ]
             let names = extra + library.list.map { ($0.shortcut, $0.displayName) }
             if let value,

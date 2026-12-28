@@ -14,7 +14,7 @@ struct ChatSession {
     struct Turn: Identifiable, Codable {
         let id: UUID
         let question: String
-        let attachments: [String]
+        var attachments: [String]
         let skill: String
         let skillID: String
         let model: String
@@ -28,6 +28,15 @@ struct ChatSession {
         var codexThread: String?
         var agentID: String?
         var agentSession: String?
+        var tools: [ToolRecord]?
+        var fileReferences: [String]?
+        var imageNames: [String]?
+    }
+
+    struct ToolRecord: Codable {
+        let name: String
+        var runID: String?
+        var status: String
     }
 
     struct InputPicture: Codable {
@@ -75,8 +84,18 @@ struct ChatSession {
                        inputs: inputs.isEmpty ? nil : inputs)
     }
 
-    mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil, thread: String? = nil, lane: String? = nil) {
+    mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil, thread: String? = nil, lane: String? = nil, tools: [ToolRecord] = [], files: [Material] = []) {
         guard var turn = pending, turn.id == plan.id else { return }
+        if !tools.isEmpty { turn.tools = tools }
+        let names = files.filter { $0.jpeg != nil }.map(\.name)
+        if !names.isEmpty { turn.imageNames = names }
+        if UserDefaults.standard.bool(forKey: HistoryWriter.referencesKey) {
+            let paths = files.compactMap { item -> String? in
+                guard case .file(let url) = item.source else { return nil }
+                return url.path
+            }
+            if !paths.isEmpty { turn.fileReferences = paths }
+        }
         turn.lane = lane ?? turns.last?.lane
         turn.textParts = textParts
         if let engine = plan.cli?.engine {

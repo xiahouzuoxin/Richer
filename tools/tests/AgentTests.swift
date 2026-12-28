@@ -5,9 +5,25 @@ import SwiftUI
 
 @testable import Richer
 
+private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
 @main struct AgentTests {
-    @MainActor static func main() async throws {
-        _ = NSApplication.shared
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in
+            do { try await run(); exit(0) }
+            catch { fatalError("Agent regression: \(error)") }
+        }
+        app.run()
+    }
+
+    @MainActor static func run() async throws {
+        let delegate = MenuBarTestDelegate()
+        NSApplication.shared.delegate = delegate
+        defer { withExtendedLifetime(delegate) {} }
         var buffer = String(repeating: "你", count: 800)
         buffer = CaptionViewModel.appending("你好", to: buffer)
         precondition(buffer.count == 800 && buffer.hasSuffix(" 你好"))
@@ -178,7 +194,9 @@ import SwiftUI
         for _ in 0..<100 where item.running { try await Task.sleep(for: .milliseconds(5)) }
         precondition(item.output == "answer 3" && item.chat.messages.count == 2)
         let count = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
-        precondition(count == 0)
+        precondition(count == 1)
+        let attachmentRow = try container.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first!
+        precondition(attachmentRow.originalText == "compare" && !String(decoding:attachmentRow.transcript!,as:UTF8.self).contains("June 19"))
         item.review = false
         let followup = try item.makePlan(vm)
         precondition(followup.requests[0].messages.contains { $0.content == "answer 3" })
@@ -187,7 +205,7 @@ import SwiftUI
         item.stop()
         try await Task.sleep(for: .milliseconds(200))
         precondition(item.output.isEmpty && !item.running)
-        print("PASS: staged streaming, failed-step retry, follow-up, private history, late response cancellation")
+        print("PASS: staged streaming, failed-step retry, follow-up, attachment history, late response cancellation")
         let direct = TaskSession { _, _ in ScriptedClient() }
         direct.override = config
         vm.inputText = "First question"
@@ -231,7 +249,19 @@ import SwiftUI
         store.remove(alternate.id)
         store.setActive(config.id)
         let privateCount = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
-        precondition(privateCount == 0)
+        precondition(privateCount == 2)
+        let attachmentRecords = try container.mainContext.fetch(FetchDescriptor<HistoryEntry>())
+        let restoredFiles = try attachmentRecords.first { $0.id == direct.chat.id }!.conversation()
+        precondition(restoredFiles.count == 2 && restoredFiles[0].inputs == nil && restoredFiles[0].attachments.contains("sample.png"))
+        precondition(restoredFiles[0].fileReferences == nil && restoredFiles[0].question == "First question")
+        let transient = TaskSession { _,_ in EchoFixture() }
+        transient.override = config
+        transient.temporary = true
+        transient.prepare(vm,context:container.mainContext)
+        for _ in 0..<200 where transient.running { try await Task.sleep(for:.milliseconds(5)) }
+        let afterTemporary = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
+        precondition(afterTemporary == privateCount && !transient.output.isEmpty)
+        print("PASS: saved attachment labels without image bytes, original payload or paths, temporary session omitted")
         print("PASS: first remote PDF, image and selection, follow-up, same-account model do not prompt, cross-account history does")
         defaults.set("Previous reply", forKey: "richer.replyInstruction.v1")
         defaults.set("fr", forKey: "richer.translate.primary")
@@ -456,8 +486,8 @@ import SwiftUI
             precondition(!task.running && task.error == nil && task.output == "Verified", task.error ?? task.status)
             precondition(task.chat.turns.last?.skillID == imported.id && task.steps.count == 1)
             let after = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
-            precondition(after == historySize)
-            print("PASS: auto skill selection, model override, trusted MCP call, final answer, private history and direct fixed translation")
+            precondition(after == historySize + 1)
+            print("PASS: auto skill selection, model override, trusted MCP call, final answer, MCP history and direct fixed translation")
             task.override = .codex("test-model")
             let nativePlan = try task.makePlan(testVM)
             guard let bridge = try await AgentBridge.start(nativePlan,session:task) else { fatalError("Missing MCP bridge") }
@@ -544,7 +574,8 @@ import SwiftUI
             }
             precondition(dialog.chat.messages.map(\.content) == ["Start", "Part 1", "Continue", "Part 2", "Shorten it", "Part 3"])
             let reopened = ModelContext(container)
-            let rows = try reopened.fetch(FetchDescriptor<HistoryEntry>())
+            let dialogID = dialog.chat.id
+            let rows = try reopened.fetch(FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == dialogID }))
             guard let row = rows.first, rows.count == 1, row.turnCount == 3, row.id == dialog.chat.id else {
                 fatalError("Expected a single session for all three requests")
             }
@@ -556,7 +587,7 @@ import SwiftUI
             precondition(!restored.requiresReview(next) && next.requests[0].messages.count == 8)
             restored.prepare(vm, context: reopened)
             for _ in 0..<100 where restored.running { try await Task.sleep(for: .milliseconds(5)) }
-            let continued = try reopened.fetch(FetchDescriptor<HistoryEntry>())
+            let continued = try reopened.fetch(FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == dialogID }))
             precondition(continued.count == 1 && continued.first?.turnCount == 4)
             print("PASS: three turns in one stored session, resume in fresh context and append fourth turn")
             dialog.invalidate()
@@ -776,6 +807,60 @@ import SwiftUI
             let fresh = InputViewModel(providerStore:fixture,library:SkillLibrary())
             try await snapshot("newTask", InputView(viewModel:fresh,onClose:{},onPinChanged:{ _ in },onOpenHistory:{}),660,209)
             try await snapshot("taskNav", InputView(viewModel: draftVM, onClose: {}, onPinChanged: { _ in }, onOpenHistory: {}), 660, 170)
+            let preserved = draftVM.session.chat.id
+            let editorHost = sharedPanel.contentView!
+            draftVM.switchWindow()
+            try await Task.sleep(for:.milliseconds(350))
+            let standard = coordinator.inputController.window!
+            precondition(standard.styleMask.contains(.resizable) && standard.styleMask.contains(.miniaturizable))
+            precondition(editorHost.window === standard && coordinator.inputController.panel == nil && draftVM.standard)
+            let workspaceBody = standard.contentView!
+            workspaceBody.layoutSubtreeIfNeeded()
+            precondition(editorHost.bounds.width > 540 && editorHost.bounds.height > 300)
+            let shot = workspaceBody.bitmapImageRepForCachingDisplay(in: workspaceBody.bounds)!
+            workspaceBody.cacheDisplay(in:workspaceBody.bounds,to:shot)
+            try shot.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:path).deletingLastPathComponent().appendingPathComponent("panel.workspace.png"))
+            coordinator.openHistoryWindow()
+            try await Task.sleep(for:.milliseconds(180))
+            precondition(coordinator.inputController.window === standard)
+            precondition((standard.firstResponder as? NSTextView)?.isFieldEditor == true, "Search focus")
+            draftVM.toggleSidebar()
+            try await Task.sleep(for:.milliseconds(100))
+            precondition(editorHost.bounds.width > 900, "Collapsed sidebar")
+            draftVM.toggleSidebar()
+            draftVM.switchWindow()
+            precondition(coordinator.inputController.panel?.contentView === editorHost && coordinator.inputController.window == nil)
+            precondition(draftVM.inputText == "edited draft" && draftVM.session.chat.id == preserved)
+            print("PASS: same host and draft across floating, standard, search and back")
+            let slowSession = TaskSession { _,_ in SlowWindowFixture() }
+            let pendingVM = InputViewModel(providerStore:store, library:vm.library,session:slowSession)
+            slowSession.override = config
+            pendingVM.inputText = "测试任务"
+            slowSession.materials.add([Material(name:"Demo.txt",source:.selection("PRIVATE_FIXTURE"))])
+            for _ in 0..<100 where slowSession.materials.issue != nil { try await Task.sleep(for:.milliseconds(10)) }
+            coordinator.openInputWindow(transferred:pendingVM)
+            let activeID = slowSession.chat.id
+            slowSession.prepare(pendingVM,context:container.mainContext,clearDraft:true)
+            precondition(slowSession.running,slowSession.error ?? "no running session")
+            pendingVM.switchWindow()
+            precondition(slowSession.running && slowSession.materials.items.count == 1)
+            pendingVM.newTask?()
+            precondition(coordinator.inputController.viewModel !== pendingVM)
+            try coordinator.selectSession(activeID,context:container.mainContext)
+            precondition(coordinator.inputController.viewModel === pendingVM)
+            for _ in 0..<300 where slowSession.running { try await Task.sleep(for:.milliseconds(10)) }
+            precondition(slowSession.output == "First second" && slowSession.chat.turns.count == 1)
+            let savedPages = try await SessionSummary.page(container,query:"PRIVATE_FIXTURE",limit:31)
+            precondition(savedPages.isEmpty)
+            let finishedPages = try await SessionSummary.page(container,query:"First second",limit:31)
+            precondition(finishedPages.count == 1 && finishedPages.first?.id == activeID)
+            coordinator.inputController.window?.performClose(nil)
+            try await Task.sleep(for:.milliseconds(160))
+            precondition(coordinator.inputController.window == nil)
+            coordinator.openHistoryWindow()
+            try await Task.sleep(for:.milliseconds(200))
+            precondition(coordinator.inputController.window != nil && pendingVM.session.chat.id == activeID)
+            print("PASS: streaming session survives window and task switches, retains attachment and persists once, close and reopen")
             coordinator.stop()
             print("PASS: single panel, previous and next saved session, multiple editable drafts, new and forward boundary")
             print("PASS: resume without sending, fresh default on reopen, no stale messages, separate draft")
@@ -1016,6 +1101,9 @@ import SwiftUI
             print("PASS: auxiliary native views render without requesting permissions")
         }
         print("PASS: native InputView layout")
+        if let path = ProcessInfo.processInfo.environment["RICHER_COMPLETION"] {
+            try Data().write(to:URL(fileURLWithPath:path))
+        }
     }
 }
 private final class ScriptedClient: LLMClient, @unchecked Sendable {
@@ -1041,6 +1129,20 @@ private final class ScriptedClient: LLMClient, @unchecked Sendable {
                 continuation.yield(.init(text: "answer \(step)"))
                 continuation.finish()
             }
+        }
+    }
+}
+
+private struct SlowWindowFixture: LLMClient {
+    func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
+        AsyncThrowingStream { sink in
+            let worker = Task {
+                sink.yield(TextDelta(text:"First"))
+                try? await Task.sleep(for:.milliseconds(480))
+                sink.yield(TextDelta(text:" second"))
+                sink.finish()
+            }
+            sink.onTermination = { _ in worker.cancel() }
         }
     }
 }
@@ -1303,12 +1405,12 @@ extension AgentTests {
         for _ in 0..<200 where task.running { try await Task.sleep(for:.milliseconds(10)) }
         precondition(task.output == "42" && task.steps.count == 3,task.error ?? task.status)
         let records = try db.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
-        precondition(records == 0)
+        precondition(records == 1)
         task.materials.remove(item.id)
         precondition(plan.runtime?.current() == false)
         vm.resetForFreshInput()
         precondition(task.materials.items.isEmpty)
-        print("PASS: on-demand list, literal search, requested line only, no history, removal invalidates plans, fresh task isolation")
+        print("PASS: on-demand list, literal search, requested line only, saved conversation, removal invalidates plans, fresh task isolation")
     }
 }
 
@@ -1453,7 +1555,7 @@ extension AgentTests {
         task.allow(permission.id)
         try await wait(task)
         precondition(task.output == "Result" && task.steps.contains("Demo · read"))
-        let saved = try db.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first!
+        let saved = try db.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first { $0.id == task.chat.id }!
         let next = make()
         next.session.restore(saved,turns:try saved.conversation(),vm:next)
         next.inputText = "fixture-two"
@@ -1487,8 +1589,8 @@ extension AgentTests {
         next.session.allow(change.id)
         try await wait(next.session)
         let count = try db.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
-        precondition(count == 1 && next.session.chat.turns.last?.codexThread == nil)
-        print("PASS: Codex Stop, stale approval rejection, read-only default, folder-scoped writes, diff and ephemeral history")
+        precondition(count == 3 && next.session.chat.turns.last?.codexThread == nil)
+        print("PASS: Codex Stop, stale approval rejection, read-only default, folder-scoped writes, diff and local history without CLI thread")
     }
 }
 
@@ -1742,8 +1844,14 @@ extension AgentTests {
         for _ in 0..<1000 where task.running { try await Task.sleep(for:.milliseconds(10)) }
         precondition(task.output == "verified" && task.steps.count == 2 && task.privateTools, task.error ?? task.status)
         let count = try db.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
-        precondition(count == 0 && task.progressDetail.isEmpty)
-        print("PASS: native loop checks async results and keeps MCP data out of history")
+        precondition(count == 1 && task.progressDetail.isEmpty)
+        let record = try ModelContext(db).fetch(FetchDescriptor<HistoryEntry>()).first!
+        let restored = try record.conversation()
+        precondition(restored.first?.tools?.first?.runID == "fixture" && restored.first?.answer == "verified")
+        precondition(!String(decoding:record.transcript!,as:UTF8.self).contains("daily data"))
+        let hits = try await SessionSummary.page(db,query:"VERIFIED",limit:30)
+        precondition(hits.count == 1 && hits[0].id == record.id)
+        print("PASS: native loop saves searchable answer and remote ID without raw MCP responses")
         var req = LLMRequest(model:"demo",messages:[.init(role:.user,content:"Q")])
         req.tools = [.init(name:"lookup",hint:"lookup",schema:#"{"type":"object"}"#)]
         req.exchanges = [.init(call:.init(id:"call",name:"lookup",arguments:"{}"),output:"answer")]

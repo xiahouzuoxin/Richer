@@ -554,10 +554,16 @@ struct InputView: View {
     private var topToolbar: some View {
         @Bindable var session = session
         return HStack(spacing: 8) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
+            if viewModel.standard {
+                iconButton(systemName: "sidebar.left", help: "Toggle sidebar", action: viewModel.toggleSidebar)
+            } else {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
+            }
             Text(hasResult && !parallel ? session.lastSkill?.displayName ?? "Richer" : "Richer")
                 .font(.system(size: 16, weight: .semibold)).lineLimit(1)
-            if !viewModel.lanes.isEmpty {
+            if session.temporary {
+                Label("Temporary chat", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary)
+            } else if !viewModel.lanes.isEmpty {
                 Text(verbatim: skillTitle + " · ×\(viewModel.runCount)").foregroundStyle(.secondary).lineLimit(1)
             } else if hasResult {
                 Text(session.lastProvider?.label ?? "").foregroundStyle(.secondary).lineLimit(1)
@@ -602,11 +608,17 @@ struct InputView: View {
                     viewModel.nextTask?()
                 }
             }.disabled(pendingDrops > 0 || viewModel.isRecording)
-            iconButton(systemName: viewModel.pinned ? "pin.fill" : "pin", help: "Keep window on top", active: viewModel.pinned) {
-                viewModel.pinned.toggle()
-                onPinChanged(viewModel.pinned)
-            }
+            iconButton(systemName: viewModel.standard ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                       help: viewModel.standard ? "Switch to floating window" : "Open standard window",
+                       enabled: pendingDrops == 0, action: viewModel.switchWindow)
             Menu {
+                if !viewModel.standard {
+                    Toggle("Keep window on top", isOn: Binding(get: { viewModel.pinned }, set: {
+                        viewModel.pinned = $0
+                        onPinChanged($0)
+                    }))
+                }
+                Button(action: viewModel.newTemporary) { Label("Temporary chat", systemImage: "eye.slash") }
                 Button(action: onOpenHistory) { Label("History", systemImage: "clock.arrow.circlepath") }
                 Button("Captions", action: viewModel.onCaptions)
                 Button("Save as skill…", action: saveSkill)
@@ -739,7 +751,7 @@ struct InputView: View {
                         viewModel.cancelAll()
                     } else if session.running {
                         session.stop()
-                    } else {
+                    } else if !viewModel.standard {
                         viewModel.hide()
                     }
                 },

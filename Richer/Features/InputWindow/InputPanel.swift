@@ -1,6 +1,8 @@
 import AppKit
 import os
 
+@MainActor protocol ChatEditorWindow: AnyObject {}
+
 final class InputPanel: NSPanel {
     // A nonactivating panel can take keyboard focus over another app, including
     // its full-screen Space. Keep it below the IME's candidate-window levels.

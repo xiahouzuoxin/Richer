@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
-    case codex
+    case codex, claudeCode, openCode
     case claude
     case openai
     case chatgpt
@@ -17,6 +17,8 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     var displayName: String {
         switch self {
         case .codex: "Codex"
+        case .claudeCode: "Claude Code"
+        case .openCode: "OpenCode"
         case .claude: "Claude (Anthropic)"
         case .openai: "OpenAI"
         case .chatgpt: String(localized: "ChatGPT (subscription)")
@@ -31,7 +33,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var requiresAPIKey: Bool {
         switch self {
-        case .ollama, .eudic, .chatgpt, .codex: false
+        case .ollama, .eudic, .chatgpt, .codex, .claudeCode, .openCode: false
         default: true
         }
     }
@@ -50,7 +52,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .claude: ["claude-opus-4-7", "claude-sonnet-4-6", "claude-haiku-4-5-20251001"]
         case .openai: ["gpt-4o-mini", "gpt-4o"]
-        case .chatgpt, .codex: []
+        case .chatgpt, .codex, .claudeCode, .openCode: []
         case .deepseek: ["deepseek-chat", "deepseek-reasoner"]
         case .qwen: ["qwen-turbo", "qwen-plus", "qwen-max"]
         case .zhipu: ["glm-4-flash", "glm-4-plus", "glm-4-air"]   // glm-4-flash is free
@@ -94,7 +96,7 @@ struct ProviderConfig: Codable, Identifiable, Equatable, Sendable {
         case .deepseek: "https://api.deepseek.com/v1"
         case .qwen: "https://dashscope.aliyuncs.com/compatible-mode/v1"
         case .zhipu: "https://open.bigmodel.cn/api/paas/v4"
-        case .openaiCompatible, .codex: ""
+        case .openaiCompatible, .codex, .claudeCode, .openCode: ""
         case .ollama: "http://127.0.0.1:11434"
         case .eudic: "https://api.frdic.com/api/open/v1"
         }
@@ -125,6 +127,17 @@ final class ProviderStore {
             ?? (defaults.bool(forKey:"richer.useCodex") ? .codex : .richer)
         self.codexDefaultModel = defaults.string(forKey:"richer.codexModel") ?? ""
         load()
+    }
+
+    func configuration(_ engine:AgentEngine) -> ProviderConfig? {
+        if engine == .codex { return .codex(codexDefaultModel) }
+        return engine.configuration(model:defaults.string(forKey:"richer.model." + engine.rawValue) ?? "")
+    }
+
+    func useAgent(_ engine:AgentEngine, model:String) {
+        if engine == .codex { codexDefaultModel = model }
+        else { defaults.set(model,forKey:"richer.model." + engine.rawValue) }
+        defaultAgent = engine
     }
 
     var inputCodexModel: String? {
@@ -184,7 +197,7 @@ final class ProviderStore {
 
     func makeClient(for provider: ProviderConfig) throws -> LLMClient {
         switch provider.kind {
-        case .codex: throw LLMError.noActiveProvider
+        case .codex, .claudeCode, .openCode: throw LLMError.noActiveProvider
         case .chatgpt:
             guard let account = provider.keychainKeyId else { throw ChatGPTAuthError.message("Sign in with ChatGPT in Settings → Providers first.") }
             return ChatGPTProvider(account: account)

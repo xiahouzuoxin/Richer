@@ -1,0 +1,97 @@
+import Foundation
+
+typealias AgentObject = [String: Any]
+
+/// One sequential consumer per subprocess. JSONL framing and pipe I/O run off the UI actor.
+class AgentPipe {
+    private let name: String
+    private let process = Process()
+    private let input = Pipe(), output = Pipe()
+    private var buffer = Data()
+    private var closed = false
+
+    static var environment: [String:String] {
+        var env = ProcessInfo.processInfo.environment.filter {
+            ["HOME","USER","LOGNAME","LANG","LC_CTYPE","TMPDIR","CODEX_HOME","SSH_AUTH_SOCK"].contains($0.key)
+        }
+        env["PATH"] = "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        return env
+    }
+
+    init(binary:URL, arguments:[String], directory:URL, name:String) throws {
+        self.name = name
+        process.executableURL = binary
+        process.arguments = arguments
+        process.currentDirectoryURL = directory
+        var env = Self.environment
+        let keys = name == "Claude Code" ? ["CLAUDE_CONFIG_DIR"] : name == "OpenCode" ?
+            ["OPENCODE_CONFIG_DIR","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_STATE_HOME"] : []
+        let inherited = ProcessInfo.processInfo.environment
+        for key in keys { env[key] = inherited[key] }
+        env["PATH"] = binary.deletingLastPathComponent().path + ":" + (env["PATH"] ?? "")
+        process.environment = env
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        let writer = input.fileHandleForWriting.fileDescriptor
+        guard fcntl(writer, F_SETNOSIGPIPE, 1) == 0, fcntl(writer, F_SETFL, O_NONBLOCK) == 0,
+              fcntl(output.fileHandleForReading.fileDescriptor, F_SETFL, O_NONBLOCK) == 0 else { throw TaskIssue("Agent pipes unavailable.") }
+        try process.run()
+    }
+
+    deinit { close() }
+    func close() {
+        guard !closed else { return }
+        closed = true
+        try? input.fileHandleForWriting.close()
+        let child = process
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
+            if child.isRunning { child.terminate() }
+        }
+    }
+
+    func send(_ object: AgentObject) async throws {
+        let message = try JSONSerialization.data(withJSONObject: object) + Data([10])
+        var offset = 0
+        let deadline = ContinuousClock.now.advanced(by: .seconds(12))
+        while offset < message.count {
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+            let n = message.withUnsafeBytes {
+                Darwin.write(input.fileHandleForWriting.fileDescriptor, $0.baseAddress!.advanced(by: offset), message.count - offset)
+            }
+            if n > 0 { offset += n }
+            else if errno == EAGAIN || errno == EINTR { try await Task.sleep(for: .milliseconds(10)) }
+            else { throw TaskIssue("Agent stdin closed.") }
+        }
+    }
+
+    func receive(until deadline: ContinuousClock.Instant = .now.advanced(by:.seconds(300))) async throws -> AgentObject {
+        var chunk = [UInt8](repeating: 0, count: 32768)
+        var scanned = 0
+        var wait = 10
+        while ContinuousClock.now < deadline {
+            try Task.checkCancellation()
+            if let newline = buffer.dropFirst(scanned).firstIndex(of: 10) {
+                let line = buffer[..<newline]
+                buffer = buffer[buffer.index(after: newline)...]
+                scanned = 0
+                if line.isEmpty { continue }
+                guard let obj = try JSONSerialization.jsonObject(with: line) as? AgentObject else { throw TaskIssue("Invalid agent response.") }
+                return obj
+            }
+            scanned = buffer.count
+            guard scanned <= 16 * 1024 * 1024 else { throw TaskIssue("Agent event too large.") }
+            let n = Darwin.read(output.fileHandleForReading.fileDescriptor, &chunk, chunk.count)
+            if n > 0 {
+                buffer.append(contentsOf: chunk.prefix(n))
+                wait = 10
+            } else if n < 0 && (errno == EAGAIN || errno == EINTR) {
+                try await Task.sleep(for: .milliseconds(wait))
+                wait = min(150, wait * 2)
+            }
+            else { throw TaskIssue(name + " · " + String(localized:"Check the CLI installation and login.")) }
+        }
+        throw URLError(.timedOut)
+    }
+}

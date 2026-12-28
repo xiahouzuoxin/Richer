@@ -1,9 +1,44 @@
 import SwiftUI
 
 enum AgentEngine: String, CaseIterable, Identifiable {
-    case richer, codex
+    case richer, codex, claudeCode, openCode
     var id: String { rawValue }
-    var title: String { self == .richer ? "Richer" : "Codex" }
+    var local: LocalAgent? {
+        switch self {
+        case .richer: nil
+        case .codex: .codex
+        case .claudeCode: .claude
+        case .openCode: .opencode
+        }
+    }
+    var title: String { local?.rawValue ?? "Richer" }
+    func configuration(model:String) -> ProviderConfig? {
+        let kind: ProviderKind
+        let id: UUID
+        switch self {
+        case .richer: return nil
+        case .codex: return .codex(model)
+        case .claudeCode:
+            kind = .claudeCode
+            id = UUID(uuidString:"9B510F62-37A3-47F2-83BD-05398123F104")!
+        case .openCode:
+            kind = .openCode
+            id = UUID(uuidString:"AD79B098-1F0E-48DB-9187-4043B83E42F4")!
+        }
+        return ProviderConfig(id:id,kind:kind,label:title,baseURL:rawValue + "://local",
+                              defaultModel:model,keychainKeyId:nil)
+    }
+}
+
+extension ProviderKind {
+    var engine: AgentEngine? {
+        switch self {
+        case .codex: .codex
+        case .claudeCode: .claudeCode
+        case .openCode: .openCode
+        default: nil
+        }
+    }
 }
 
 /// Recognition is passive. A file name is not permission to execute a new runtime.
@@ -88,8 +123,8 @@ struct AgentsSettingsView: View {
         Form {
             Section {
                 ForEach(AgentEngine.allCases) { engine in
-                    let url = detected[.codex]
-                    let available = engine == .richer || (url != nil && CodexServer.executable != nil)
+                    let url = engine.local.flatMap { detected[$0] }
+                    let available = engine == .richer || (url != nil && url?.pathExtension != "app")
                     Button { store.defaultAgent = engine } label: {
                         HStack(spacing:12) {
                             if engine == .richer {
@@ -116,7 +151,7 @@ struct AgentsSettingsView: View {
             } header: { Text("Default agent") } footer: {
                 Text("Applies to new tasks. Switch agents or models in the input window.")
             }
-            let others = LocalAgent.allCases.filter { $0 != .codex && detected[$0] != nil }
+            let others = LocalAgent.allCases.filter { !AgentEngine.allCases.compactMap(\.local).contains($0) && detected[$0] != nil }
             if !others.isEmpty {
                 Section {
                     ForEach(others) { agent in

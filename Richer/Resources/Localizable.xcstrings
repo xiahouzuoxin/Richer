@@ -1,6 +1,10 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "The CLI uses its own permissions and may keep a separate history. Attach only trusted workspaces.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "命令行工具使用自身的权限设置，可能单独保存历史。请仅添加受信任的工作目录。"}}}},
+    " · / commands · @ files": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": " · / 命令 · @ 文件"}}}},
+    "Choose one workspace.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择一个工作目录。"}}}},
+    "Check the CLI installation and login.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请检查命令行工具的安装和登录状态。"}}}},
     "ZCode": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "智谱 ZCode"}}}},
     "Qwen Code": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "千问代码"}}}},
     "These agents are installed but cannot run tasks in Richer yet.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已在本机找到这些智能体，暂未接入 Richer。"}}}},

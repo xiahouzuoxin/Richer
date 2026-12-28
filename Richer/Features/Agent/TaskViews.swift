@@ -22,6 +22,7 @@ private struct AttachmentThumbnail: View {
 struct MaterialsBar: View {
     @Bindable var materials: Materials
     var codex: CodexOptions? = nil
+    var agent: AgentEngine? = nil
     @State private var preview: Material?
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -57,7 +58,7 @@ struct MaterialsBar: View {
             }
         }.fixedSize(horizontal: false, vertical: true)
             .sheet(item: $preview) { item in
-                MaterialPreview(item: item, materials: materials, codex:codex)
+                MaterialPreview(item: item, materials: materials, codex:codex,agent:agent)
             }
         if let problem = materials.items.first(where: { $0.error != nil || ($0.ready && !$0.usable) }) {
             Text(problem.name + " · " + (problem.error ?? String(localized: "No OCR text. Click to include image.")))
@@ -76,6 +77,7 @@ struct MaterialPreview: View {
     let item: Material
     let materials: Materials
     var codex: CodexOptions? = nil
+    var agent: AgentEngine? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var start = 1
     @State private var end = 1
@@ -114,6 +116,10 @@ struct MaterialPreview: View {
                 Label(codex.writableFolder == item.id ? "Workspace edits enabled" : "Read-only · This task", systemImage:"terminal")
                 Text("Codex uses this folder as its working directory. Richer’s file filters do not apply. Codex can read other paths and call configured tools.")
                 Spacer()
+            } else if item.folder != nil, let agent, agent != .richer {
+                Label(agent.title, systemImage:"terminal")
+                Text("The CLI uses its own permissions and may keep a separate history. Attach only trusted workspaces.")
+                    .foregroundStyle(.secondary)
             } else if item.folder != nil {
                 Label("Read-only · This task", systemImage: "lock").foregroundStyle(.secondary)
                 Text("When you run a task, the model can list files, search text and request excerpts. Names and excerpts go to the selected provider. Remove the folder to end access.")
@@ -306,7 +312,7 @@ struct TaskResultView: View {
                 }.fixedSize(horizontal: false, vertical: true)
             }
         }.padding(.top, 6).padding(.horizontal, 4).overlay(alignment: .top) { Divider() }
-            .sheet(item: $preview) { MaterialPreview(item: $0, materials: session.materials, codex:session.lastProvider?.kind == .codex ? session.codexOptions : nil) }
+            .sheet(item: $preview) { MaterialPreview(item: $0, materials: session.materials, codex:session.lastProvider?.kind == .codex ? session.codexOptions : nil,agent:session.lastProvider?.kind.engine) }
     }
 }
 

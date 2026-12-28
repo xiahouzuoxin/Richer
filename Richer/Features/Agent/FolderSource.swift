@@ -113,11 +113,12 @@ final class FolderSource: @unchecked Sendable {
         let parts = path.isEmpty || path == "." ? [] : path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         let readFile = q.action == "read"
         let search = q.action == "search"
+        let namesOnly = q.action == "names"
         let needle = q.query ?? ""
         let needleBytes = Data(needle.utf8)
         let first = q.start ?? 1
         let limit = min(120, q.count ?? 80)
-        guard (readFile || search || q.action == "list"), parts.count <= 24,
+        guard (readFile || search || namesOnly || q.action == "list"), parts.count <= 24,
               parts.allSatisfy(Self.permitted), !readFile || !parts.isEmpty,
               !search || (!needle.isEmpty && needle.utf8.count <= 200),
               (1...2_000_000).contains(first), limit > 0 else { return "Invalid folder request." }
@@ -195,7 +196,14 @@ final class FolderSource: @unchecked Sendable {
                       info.st_flags & UInt32(SF_DATALESS) == 0 else { continue }
                 let dir = info.st_mode & S_IFMT == S_IFDIR
                 guard dir || (info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1) else { continue }
-                if !search {
+                if namesOnly {
+                    let path = prefix + name
+                    if path.localizedCaseInsensitiveContains(needle) { emit(path + (dir ? "/" : "")) }
+                    if dir, depth < 12, let nested = child(name, at:directory, directory:true) {
+                        defer { close(nested) }
+                        try walk(nested,path + "/",depth + 1,rules)
+                    }
+                } else if !search {
                     if first - 1 > skipped { skipped += 1; continue }
                     emit(name + (dir ? "/" : ""))
                 } else if !dir || depth < 12 {

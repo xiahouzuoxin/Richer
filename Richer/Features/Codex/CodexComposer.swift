@@ -44,11 +44,11 @@ struct CodexSuggestion: Identifiable {
         Self(title:"/" + name,detail:String(localized:String.LocalizationValue(hint)),symbol:"command",action:.command(name))
     }
 
-    static func files(in folder: Material, query: String) async throws -> [Self] {
+    static func files(in folder: Material, query: String, local:Bool = false) async throws -> [Self] {
         guard let url = folder.directory, let source = folder.folder, source.matches(url) else { return [] }
         let paths: [String]
-        if query.isEmpty {
-            let names = try await source.run(.init(folder:1,action:"list",count:36))
+        if query.isEmpty || local {
+            let names = try await source.run(.init(folder:1,action:query.isEmpty ? "list" : "names",query:query,count:36))
             paths = names.split(separator:"\n").map(String.init).filter { !$0.hasPrefix("[Partial.") && !$0.hasPrefix("No matches or") }
         } else {
             let server = try CodexServer()
@@ -92,8 +92,9 @@ struct CodexSuggestion: Identifiable {
         index = 0
     }
 
-    func update(_ text: String, selection: NSRange, folder: Material?) {
+    func update(_ text: String, selection: NSRange, folder: Material?, engine:AgentEngine = .codex) {
         guard let next = CodexToken.parse(text,selection:selection) else { dismiss(); return }
+        if engine != .codex && next.marker == "$" { dismiss(); return }
         guard next != token || snapshot != text || rootID != folder?.id else { return }
         dismiss()
         rootID = folder?.id
@@ -106,6 +107,11 @@ struct CodexSuggestion: Identifiable {
         }
         if next.marker == "/" {
             rows = CodexSuggestion.commands.filter { query.isEmpty || $0.title.dropFirst().hasPrefix(query.lowercased()) }
+            if engine != .codex {
+                rows = rows.filter { ["/mention","/new","/clear","/history","/copy"].contains($0.title) }
+                if rows.isEmpty { dismiss() }
+                return
+            }
             if query.isEmpty || rows.first?.title == "/" + query { return }
         }
         let url = folder?.directory ?? CodexServer.workspace
@@ -121,7 +127,7 @@ struct CodexSuggestion: Identifiable {
             do {
                 try await Task.sleep(for:.milliseconds(190))
                 if next.marker == "@", let folder {
-                    let results = try await CodexSuggestion.files(in:folder,query:query)
+                    let results = try await CodexSuggestion.files(in:folder,query:query,local:engine != .codex)
                     try Task.checkCancellation()
                     self?.rows = results
                 } else {

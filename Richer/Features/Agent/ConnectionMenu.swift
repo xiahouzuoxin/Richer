@@ -143,6 +143,42 @@ struct ConnectionMenu: View {
         }.padding(8).background(Color.accentColor.opacity(active ? 0.1 : 0), in: .rect(cornerRadius: 8))
     }
 
+    private static let agentPaths = LocalAgent.searchPaths()
+
+    private func agentRow(_ config:ProviderConfig) -> some View {
+        let active = selected?.kind == config.kind
+        let current = active ? selected ?? config : config
+        return VStack(alignment:.leading) {
+            Button {
+                if !active { choose(config) }
+                else if config.kind == .codex { choosing = false; codexDetails = true }
+                else {
+                    modelID = current.defaultModel
+                    customID = customID == config.id ? nil : config.id
+                }
+            } label: {
+                HStack(spacing:8) {
+                    Image(systemName:active ? "checkmark" : "terminal").foregroundStyle(.tint).frame(width:18)
+                    Text(verbatim:config.label).fontWeight(.medium)
+                    Spacer()
+                    if active {
+                        Text(verbatim:current.defaultModel.isEmpty ? String(localized:"CLI default") : current.defaultModel)
+                            .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+                    }
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if active && customID == config.id {
+                HStack {
+                    TextField("Model ID",text:$modelID).textFieldStyle(.roundedBorder).onSubmit { useModel(current) }
+                    Button("Use") { useModel(current) }
+                    Button("CLI default") { var choice = current; choice.defaultModel = ""; choose(choice) }
+                }
+            }
+        }.padding(.horizontal,8).padding(.vertical,6)
+            .background(Color.accentColor.opacity(active ? 0.1 : 0),in:.rect(cornerRadius:8))
+    }
+
     var pickerContent: some View {
         let visible = accounts.filter { config in
             matches(config) || (!dictionary && models(for: config).contains { $0.localizedCaseInsensitiveContains(query) })
@@ -151,30 +187,20 @@ struct ConnectionMenu: View {
             if needsSearch || !query.isEmpty {
                 TextField("Search models or accounts", text: $query).textFieldStyle(.roundedBorder)
             }
-            if codexSession != nil, !dictionary, CodexServer.executable != nil,
-               query.isEmpty || "Codex".localizedCaseInsensitiveContains(query) {
-                let active = selected?.kind == .codex
-                HStack {
-                    Button {
-                        if active { choosing = false; codexDetails = true }
-                        else { choose(.codex(store.codexDefaultModel)) }
-                    } label: {
-                        HStack(spacing:8) {
-                            Image(systemName:active ? "checkmark" : "terminal").foregroundStyle(.tint).frame(width:18)
-                            Text("Codex").fontWeight(.medium)
-                            Spacer()
-                            if active, let selected {
-                                Text(verbatim: selected.defaultModel.isEmpty ? String(localized:"CLI default") : selected.defaultModel)
-                                    .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                                Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
-                            } else { Text("Local CLI").foregroundStyle(.secondary) }
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                }.padding(8).background(Color.accentColor.opacity(active ? 0.1 : 0), in: .rect(cornerRadius:8))
+            if codexSession != nil, !dictionary {
+                VStack(spacing:2) {
+                    ForEach(AgentEngine.allCases.filter { $0 != .richer }) { engine in
+                        if (query.isEmpty || engine.title.localizedCaseInsensitiveContains(query)),
+                           let configuration = store.configuration(engine),
+                           engine.local?.find(in:Self.agentPaths,apps:[]) != nil {
+                            agentRow(configuration)
+                        }
+                    }
+                }
                 Divider()
             }
             if codexSession != nil && !dictionary && query.isEmpty {
-                if visible.isEmpty, let codexSession, selected?.kind == .codex {
+                if visible.isEmpty, let codexSession, selected?.kind.engine != nil {
                     Button("Richer") {
                         codexSession.override = nil
                         codexSession.codexOptions = CodexOptions()
@@ -185,7 +211,7 @@ struct ConnectionMenu: View {
                 }
             }
             if visible.isEmpty {
-                if !query.isEmpty { Text("No matching connections").foregroundStyle(.secondary) }
+                if !query.isEmpty && !AgentEngine.allCases.contains(where:{ $0.title.localizedCaseInsensitiveContains(query) && $0.local?.find(in:Self.agentPaths,apps:[]) != nil }) { Text("No matching connections").foregroundStyle(.secondary) }
             } else {
                 if visible.count <= 3 {
                     VStack(spacing: 4) { ForEach(visible) { config in row(config) } }
@@ -219,11 +245,11 @@ struct ConnectionMenu: View {
                     Label("Connect Ollama…", systemImage: "desktopcomputer")
                 }
             }
-            if let selected, !dictionary, selected.kind != .codex || canSetCodexDefault {
+            if let selected, !dictionary, selected.kind.engine == nil || canSetCodexDefault {
                 Divider()
                 Button("Use as default") {
-                    if selected.kind == .codex {
-                        store.inputCodexModel = selected.defaultModel
+                    if let engine = selected.kind.engine {
+                        store.useAgent(engine,model:selected.defaultModel)
                         choosing = false
                         return
                     }

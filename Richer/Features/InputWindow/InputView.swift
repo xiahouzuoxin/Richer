@@ -20,8 +20,11 @@ struct InputView: View {
     @State private var composer = CodexComposer()
     @State private var terminal: CodexTerminalRequest?
     private var workspace: Material? { session.materials.items.first { $0.directory != nil } }
-    private var completing: Bool { nativeCodex && composer.token != nil }
-    private var nativeCodex: Bool { !parallel && session.skill.id != "dictionary" && session.override?.kind == .codex }
+    private var completing: Bool { nativeAgent && composer.token != nil }
+    private var engine: AgentEngine? {
+        !parallel && session.skill.id != "dictionary" ? session.override?.kind.engine : nil
+    }
+    private var nativeAgent: Bool { engine != nil }
     @State private var dropping = false
     @State private var batch: ComparisonBatch?
     @State private var pendingDrops = 0
@@ -33,7 +36,7 @@ struct InputView: View {
     private var parallel: Bool { session.skill.id == Skill.parallel.id }
     private var choices: [Skill] {
         let query = viewModel.inputText.hasPrefix("/") ? String(viewModel.inputText.dropFirst()) : ""
-        return ((nativeCodex ? [Skill.free] : [Skill.free, .automatic]) + viewModel.library.list.filter(\.enabled) + [.parallel])
+        return ((nativeAgent ? [Skill.free] : [Skill.free, .automatic]) + viewModel.library.list.filter(\.enabled) + [.parallel])
             .filter {
                 query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
                     || $0.displayName.localizedCaseInsensitiveContains(query)
@@ -43,7 +46,7 @@ struct InputView: View {
     private var hasFiles: Bool { !session.materials.items.isEmpty }
     private var hasResult: Bool { session.running || !session.output.isEmpty || !session.status.isEmpty }
     private var suggestions: [Skill] {
-        guard !nativeCodex, !session.routing.automatic, hasFiles, !showPalette, !hasResult, session.skill.id == "free", session.error == nil else { return [] }
+        guard !nativeAgent, !session.routing.automatic, hasFiles, !showPalette, !hasResult, session.skill.id == "free", session.error == nil else { return [] }
         let ids = ["translate", "refine", "reply"]
         return ids.compactMap { id in viewModel.library.list.first { $0.id == id && $0.enabled } }
     }
@@ -70,7 +73,7 @@ struct InputView: View {
         VStack(alignment: .leading, spacing: 12) {
             topToolbar
             if hasFiles || session.materials.notice != nil {
-                MaterialsBar(materials: session.materials, codex:nativeCodex ? session.codexOptions : nil)
+                MaterialsBar(materials: session.materials, codex:engine == .codex ? session.codexOptions : nil, agent:engine)
             }
             if !parallel && !completing && (hasResult || session.retry != nil) {
                 TaskResultView(session: session, store: viewModel.providerStore)
@@ -115,8 +118,9 @@ struct InputView: View {
         }
         .sheet(item:$terminal) { CodexTerminal(request:$0) }
         .onDisappear { composer.dismiss() }
-        .onChange(of:nativeCodex, initial:true) { _, enabled in
-            showPalette = !enabled && viewModel.inputText.hasPrefix("/")
+        .onChange(of:engine, initial:true) { _, current in
+            composer.dismiss()
+            showPalette = current == nil && viewModel.inputText.hasPrefix("/")
             refreshCompletion()
         }
         .onChange(of:workspace?.id) { _, _ in refreshCompletion() }
@@ -162,11 +166,11 @@ struct InputView: View {
         .onChange(of: viewModel.inputText) { _, value in
             if parallel { viewModel.resetAllResults() }
             highlighted = 0
-            if nativeCodex { refreshCompletion() }
-            showPalette = !nativeCodex && value.hasPrefix("/") && !value.contains("\n")
+            if nativeAgent { refreshCompletion() }
+            showPalette = !nativeAgent && value.hasPrefix("/") && !value.contains("\n")
         }
         .onChange(of: session.materials.revision) { _, _ in
-            if session.grant != nil || (session.running && nativeCodex) { session.stop() }
+            if session.grant != nil || (session.running && nativeAgent) { session.stop() }
             if let id = session.codexOptions.writableFolder, !session.materials.items.contains(where: { $0.id == id }) {
                 session.codexOptions.writableFolder = nil
             }
@@ -243,16 +247,23 @@ struct InputView: View {
         session.error = nil
     }
 
+    private var placeholder:String {
+        if engine == .codex { return String(localized:"Ask Codex · / commands · @ files · $ skills") }
+        if let engine { return engine.title + String(localized:" · / commands · @ files") }
+        return session.chat.turns.isEmpty ? String(localized:"Ask Richer or type / for skills") : String(localized:"Ask a follow-up")
+    }
+
     private func refreshCompletion() {
-        guard nativeCodex, !session.running else { composer.dismiss(); return }
+        guard nativeAgent, !session.running else { composer.dismiss(); return }
         let text = viewModel.inputText
         let editor = composer.editor
         guard editor?.hasMarkedText() != true else { return }
         let range = editor?.string == text ? editor?.selectedRange() : nil
-        composer.update(text,selection:range ?? NSRange(location:text.utf16.count,length:0),folder:workspace)
+        composer.update(text,selection:range ?? NSRange(location:text.utf16.count,length:0),folder:workspace,engine:engine ?? .codex)
     }
 
     private func openCLI(_ command: String) {
+        guard engine == .codex else { return }
         composer.dismiss()
         do { terminal = try CodexTerminalRequest(session:session,command:command) }
         catch { session.error = error.localizedDescription }
@@ -265,7 +276,7 @@ struct InputView: View {
         panel.canChooseFiles = false
         let task = session.chat.id
         panel.beginSheetModal(for:window) { result in
-            if result == .OK && task == session.chat.id && nativeCodex {
+            if result == .OK && task == session.chat.id && nativeAgent {
                 session.materials.add(Material.files(panel.urls))
             }
         }
@@ -273,6 +284,10 @@ struct InputView: View {
 
     private func command(_ name: String, draft: String) {
         composer.dismiss()
+        if engine != .codex && draft != "/" + name {
+            session.prepare(viewModel,context:modelContext)
+            return
+        }
         if draft != "/" + name && name != "review" {
             openCLI(draft)
             return
@@ -332,10 +347,10 @@ struct InputView: View {
         VStack(alignment:.leading,spacing:6) {
             Divider()
             HStack {
-                Text(verbatim:"Codex").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                Text(verbatim:engine?.title ?? "").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                 Spacer()
                 if composer.loading { ProgressView().controlSize(.small) }
-                Button("Codex CLI") { openCLI(viewModel.inputText) }.buttonStyle(.link)
+                if engine == .codex { Button("Codex CLI") { openCLI(viewModel.inputText) }.buttonStyle(.link) }
             }
             if !composer.loading && composer.rows.isEmpty {
                 Text(composer.problem.isEmpty ? String(localized:"No matches") : composer.problem)
@@ -371,10 +386,10 @@ struct InputView: View {
             viewModel.toggleDictation()
             return
         }
-        if nativeCodex {
+        if nativeAgent {
             if complete() { return }
             let draft = viewModel.inputText
-            if draft.hasPrefix("/"), let word = draft.split(whereSeparator:\.isWhitespace).first,
+            if engine == .codex, draft.hasPrefix("/"), let word = draft.split(whereSeparator:\.isWhitespace).first,
                !word.dropFirst().contains("/") {
                 command(String(word.dropFirst()),draft:draft)
                 return
@@ -431,9 +446,9 @@ struct InputView: View {
     private var skillMenu: some View {
         Menu {
             Button { pick(.free) } label: { Label(Skill.free.displayName, systemImage: Skill.free.symbol) }
-            if nativeCodex {
+            if engine == .codex {
                 Button { showCodex = true } label: { Label("Codex skills…", systemImage:"terminal") }
-            } else {
+            } else if !nativeAgent {
                 Button { pick(.automatic) } label: { Label(Skill.automatic.displayName, systemImage: Skill.automatic.symbol) }
             }
             Section("Skills") {
@@ -450,7 +465,7 @@ struct InputView: View {
                 SettingsNavigator.shared.show(.init(pane:.skills,skill:initial),using:openSettings)
             }
         } label: {
-            AccentMenuLabel(title: nativeCodex ? session.codexOptions.skill?.name ?? session.skill.displayName : session.routing.automatic ? Skill.automatic.displayName : session.skill.displayName, limit: 138)
+            AccentMenuLabel(title: nativeAgent ? session.codexOptions.skill?.name ?? session.skill.displayName : session.routing.automatic ? Skill.automatic.displayName : session.skill.displayName, limit: 138)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).padding(.horizontal, 10).frame(height: 30)
         .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 8)).disabled(session.running)
@@ -463,7 +478,7 @@ struct InputView: View {
                 dictionary: session.skill.id == "dictionary", codexSession: session, canSetCodexDefault: true
             ) { choice in
                 if choice.kind != session.override?.kind { session.codexOptions = CodexOptions() }
-                if choice.kind == .codex { session.routing = TaskRouting() }
+                if choice.kind.engine != nil { session.routing = TaskRouting() }
                 session.override = choice
             }
             .disabled(session.running)
@@ -473,7 +488,7 @@ struct InputView: View {
 
     private func saveSkill() {
         let initial = Skill(
-            name: "", instruction: (session.lastSkill ?? session.skill).instruction, providerID: nativeCodex ? nil : session.override?.id)
+            name: "", instruction: (session.lastSkill ?? session.skill).instruction, providerID: nativeAgent ? nil : session.override?.id)
         SettingsNavigator.shared.show(.init(pane:.skills,skill:initial),using:openSettings)
     }
 
@@ -489,7 +504,7 @@ struct InputView: View {
                 Text("New task").foregroundStyle(.secondary)
             }
             Spacer()
-            if !nativeCodex && !session.routing.servers.isEmpty {
+            if !nativeAgent && !session.routing.servers.isEmpty {
                 iconButton(systemName: "wrench.and.screwdriver.fill", help: "MCP Tools", active: true, enabled: !session.running) { showMCP = true }
             }
             if hasResult && !session.running && !session.chat.turns.isEmpty {
@@ -533,9 +548,9 @@ struct InputView: View {
             }
             Menu {
                 Button(action: onOpenHistory) { Label("History", systemImage: "clock.arrow.circlepath") }
-                if nativeCodex {
+                if engine == .codex {
                     Button("Codex CLI") { openCLI("") }.disabled(session.running)
-                } else {
+                } else if !nativeAgent {
                     Button("MCP Tools") { showMCP = true }.disabled(session.running || parallel || session.skill.id == "dictionary")
                 }
                 Button("Captions", action: viewModel.onCaptions)
@@ -670,8 +685,8 @@ struct InputView: View {
                             viewModel.hide()
                         }
                     },
-                    onDown: nativeCodex && !completing ? nil : {
-                        if nativeCodex {
+                    onDown: nativeAgent && !completing ? nil : {
+                        if nativeAgent {
                             composer.index = (composer.index + 1) % max(1,composer.rows.count)
                             return
                         }
@@ -679,7 +694,7 @@ struct InputView: View {
                         showPalette = true
                     },
                     onCompletion: complete,
-                    onCaret: nativeCodex ? { editor in
+                    onCaret: nativeAgent ? { editor in
                         composer.editor = editor
                         refreshCompletion()
                     } : nil,
@@ -696,8 +711,7 @@ struct InputView: View {
                 )
                 .frame(height: editorHeight)
                 PlaceholderOverlay(
-                    text: nativeCodex ? String(localized:"Ask Codex · / commands · @ files · $ skills") : !session.chat.turns.isEmpty
-                        ? String(localized: "Ask a follow-up") : String(localized: "Ask Richer or type / for skills"),
+                    text: placeholder,
                     isVisible: viewModel.inputText.isEmpty, fontSize: CGFloat(size))
             }.layoutPriority(1)
             HStack(spacing: 12) {

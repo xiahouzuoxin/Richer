@@ -22,9 +22,15 @@ The input window opens directly with model, skill, microphone and attachment con
 - Long summaries use separate text batches followed by a merge. Failed steps can resume without regenerating completed steps.
 - Run or Return sends the current attachments directly to the selected connection, including cloud providers. Long batched summaries and sharing existing conversation history with a different connection still ask for confirmation. Attachment sessions skip SwiftData history. Plain-text sessions stay in local history. Dictation and captions default to on-device recognition. Optional network fallback for unsupported languages requires an explicit opt-in under General.
 
-### Codex on this Mac
+### Local agents on this Mac
 
-Choose **Richer** (built in) or **Codex** (local CLI) under **Settings → Agents**. This sets the default for new general tasks. Changing the active provider in Settings leaves this choice intact. To use Codex, install the CLI and run `codex login` once. Switch agents for one task in the input window’s connection menu.
+Choose **Richer** (built in), **Codex**, **Claude Code** or **OpenCode** under **Settings → Agents**. This sets the default for new general tasks. Changing the active provider in Settings leaves this choice intact. To use Codex, install the CLI and run `codex login` once. Switch agents for one task in the input window’s connection menu.
+
+Claude Code uses stream-json over stdio. OpenCode uses ACP. Both launch only on Run, use local CLI configuration and release the subprocess after the turn. Select the active agent again to enter a model ID or use the CLI default. Richer streams text, displays tool activity and forwards supported approval requests for a single decision. CLI policies and configured tools still apply. Only use trusted workspaces. These CLIs can run project hooks, edit files, access other paths or call external services under their own permissions.
+
+Ordinary follow-ups resume the same agent session. Attachment tasks do not enter Richer history. Richer requests no session persistence from Claude Code for these tasks. OpenCode may retain its own history, including attachments. Deleting a Richer conversation does not erase CLI history. The input window supports workspace filename completion with @ and common commands such as /new and /history. CLI-specific interactive commands are not all available.
+
+#### Codex controls
 
 - Type `/` for commands, `$` for installed Codex skills, or `@` to search the attached workspace. Use the arrow keys, Tab or Return, and Escape to dismiss. File selection inserts a relative reference. Codex can read the file on demand.
 - `/model`, `/skills`, `/permissions`, `/mcp` and `/status` open the task’s Codex controls. `/review` reviews workspace changes. Add text after `/review` for custom instructions.
@@ -32,14 +38,14 @@ Choose **Richer** (built in) or **Codex** (local CLI) under **Settings → Agent
 
 Richer launches `codex app-server` over private stdio pipes on demand, with no listening port. It uses the CLI’s existing login and tool configuration. Model inference may run remotely. No OAuth tokens are imported into Richer. Click the selected Codex row in the input window’s model menu to adjust the current task. No additional Codex account setup in Richer is needed.
 
-**Settings → Agents** checks for Codex, Claude Code, OpenCode, DeepSeek, Qwen Code and ZCode using executable names in standard installation directories, the app’s PATH, Node version directories and known macOS application bundles. Discovery does not execute these programs or inspect credentials. A match indicates installation only. Richer and Codex are currently the supported default agents.
+**Settings → Agents** checks for Codex, Claude Code, OpenCode, DeepSeek, Qwen Code and ZCode using executable names in standard installation directories, the app’s PATH, Node version directories and known macOS application bundles. Discovery does not execute these programs or inspect credentials. A match indicates installation only. Installed CLIs with native integrations appear alongside Richer. Detection does not verify login.
 
 Skill, prompt, comparison, provider and MCP server configuration links open the standard Settings window. Task-only options stay in the input window.
 
 - Attach one trusted local folder to set the CLI working directory. The default sandbox limits writes. It does not confine reads to that folder, filter secrets or restrict external MCP side effects. Codex may load repository instructions and configured integrations. Richer’s direct folder limits below do not apply to this engine.
 - Enable **Allow workspace edits** for that attachment to use the CLI workspace-write sandbox. Within its sandbox Codex may make changes without additional prompts. For commands or patches requiring approval, inspect the details before allowing once. Stop interrupts the turn, without rolling back completed work. Additional permission grants, complex MCP forms and unsupported interaction requests are declined.
 - Ordinary Richer history stores a Codex thread reference, so reopening it resumes the native thread. Codex manages its own history separately. Removing a Richer record does not delete the Codex thread. Attachment and comparison turns are ephemeral in Codex. Attachment follow-ups supply context from memory. Each completed turn releases its subprocess.
-- Codex is also available per comparison row. The CLI handles native skills and MCP itself. Richer does not launch Claude Code or implement desktop automation.
+- Codex is also available per comparison row. The CLI handles native skills and MCP itself. The app does not implement desktop automation.
 
 ### Folders and repositories
 

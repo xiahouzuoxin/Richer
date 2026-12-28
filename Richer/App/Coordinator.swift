@@ -378,8 +378,8 @@ final class Coordinator {
         let vm = transferred ?? base ?? makeInput()
         if let skill { vm.select(skill) }
         if !returning && transferred == nil && (skill == nil || skill?.id == "free"),
-           let model = providerStore.inputCodexModel {
-            vm.session.override = .codex(model)
+           let agent = providerStore.configuration(providerStore.defaultAgent) {
+            vm.session.override = agent
         }
         if let text = prefilledText { vm.inputText += (vm.inputText.isEmpty ? "" : "\n") + text }
         vm.onScreenshot = { [weak self] in self?.captureAttachment() }

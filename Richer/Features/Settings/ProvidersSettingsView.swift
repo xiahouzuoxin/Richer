@@ -247,7 +247,7 @@ struct ProviderForm: View {
             Form {
                 Section("Provider") {
                     Picker("Kind", selection: newKind) {
-                        ForEach(ProviderKind.allCases.filter { $0 != .codex }) { kind in
+                        ForEach(ProviderKind.allCases.filter { $0.engine == nil }) { kind in
                             Text(kind.displayName).tag(kind)
                         }
                     }

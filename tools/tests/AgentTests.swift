@@ -199,6 +199,7 @@ import SwiftUI
         try await testFiles(folder: folder, pdf: pdf, png: png)
         try await testRepository(folder, store, config)
         try await codexTests(store, folder:folder)
+        try await agentCLITests(store)
         let photo = Material(name: "sample.png", source: .image(png))
         direct.materials.add([photo])
         for _ in 0..<500 where direct.materials.items.last?.ready != true {
@@ -306,7 +307,7 @@ import SwiftUI
         print("PASS: split streaming envelopes are hidden, user HTML and code survive")
         let parsed = ChatGPTAuth.parseModels(["models": [["slug": "one", "visibility": "list"], ["slug": "hidden", "visibility": "hide"]]])
         precondition(parsed.map(\.id) == ["one"] && ChatGPTAuth.parseModels(["data": [["id": "two"]]]).first?.id == "two")
-        for kind in ProviderKind.allCases where kind != .codex {
+        for kind in ProviderKind.allCases where kind.engine == nil {
             let old = ProviderConfig(id: UUID(), kind: kind, label: "Fixture", baseURL: "https://example.invalid",
                 defaultModel: "original", keychainKeyId: UUID().uuidString)
             store.add(old)
@@ -894,7 +895,7 @@ import SwiftUI
             pickerAccount.defaultModel = "gpt-6.2-astra"
             pickerAccount.availableModels = ["other-model"]
             single.add(pickerAccount)
-            try await snapshot("cliMenu",ConnectionMenu(store:single, selected:cliTask.override, codexSession:cliTask, canSetCodexDefault:true, select:{ _ in }).pickerContent,310,295)
+            try await snapshot("cliMenu",ConnectionMenu(store:single, selected:cliTask.override, codexSession:cliTask, canSetCodexDefault:true, select:{ _ in }).pickerContent,310,390)
             single.codexDefaultModel = "codex-test"
             precondition(ProviderStore(defaults:onePrefs).codexDefaultModel == "codex-test" && single.defaultAgent == .richer)
             single.inputCodexModel = ""
@@ -1226,6 +1227,60 @@ extension AgentTests {
 }
 
 extension AgentTests {
+    @MainActor static func agentCLITests(_ store:ProviderStore) async throws {
+        let fixture = URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("tools/tests/fixtures/agent-cli.py")
+        for engine in [AgentEngine.claudeCode,.openCode] {
+            let db = try ModelContainer(for:HistoryEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+            let model = "fixture/test"
+            func make() -> InputViewModel {
+                let vm = InputViewModel(providerStore:store,comparisonStore:ComparisonStore(),library:SkillLibrary())
+                vm.session.cliExecutable = fixture
+                vm.session.override = engine.configuration(model:model)
+                return vm
+            }
+            func wait(_ session:TaskSession) async throws {
+                for _ in 0..<500 where session.running && session.grant == nil { try await Task.sleep(for:.milliseconds(10)) }
+                precondition(!session.running || session.grant != nil)
+            }
+            let vm = make()
+            vm.inputText = "test-first"
+            vm.session.prepare(vm,context:db.mainContext)
+            try await wait(vm.session)
+            guard let grant = vm.session.grant, grant.detail.contains("sample") else { fatalError(vm.session.error ?? "missing grant") }
+            precondition(vm.session.output == "Ans")
+            vm.session.allow(grant.id)
+            try await wait(vm.session)
+            precondition(vm.session.output == "Answer" && vm.session.error == nil)
+            let entry = try db.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first!
+            let restored = make()
+            restored.session.restore(entry,turns:try entry.conversation(),vm:restored)
+            restored.inputText = "test-next"
+            let plan = try restored.session.makePlan(restored)
+            precondition(plan.cli?.resume != nil && plan.cli?.engine == engine && plan.codex == nil && plan.runtime == nil)
+            restored.session.run(plan,store:store,context:db.mainContext)
+            try await wait(restored.session)
+            precondition(restored.session.output == "Answer" && restored.session.chat.turns.count == 2)
+            restored.session.override = (engine == .openCode ? AgentEngine.claudeCode : .openCode).configuration(model:model)
+            let changed = try restored.session.makePlan(restored)
+            precondition(changed.cli?.resume == nil && restored.session.requiresReview(changed))
+            let stopped = make()
+            stopped.inputText = "test-stop"
+            stopped.session.prepare(stopped,context:db.mainContext)
+            try await wait(stopped.session)
+            let stale = stopped.session.grant!.id
+            stopped.session.stop()
+            stopped.session.allow(stale)
+            precondition(!stopped.session.running && stopped.session.grant == nil)
+            let denied = make()
+            denied.inputText = "test-error"
+            denied.session.prepare(denied,context:db.mainContext)
+            try await wait(denied.session)
+            precondition(denied.session.error == "Login needed" && denied.session.chat.turns.isEmpty)
+            print("PASS: \(engine.title) native streaming, one-time permission, history restore, switch isolation, cancellation and login errors")
+        }
+    }
+
     @MainActor static func codexTests(_ store: ProviderStore, folder: URL) async throws {
         let db = try ModelContainer(for:HistoryEntry.self, configurations:ModelConfiguration(isStoredInMemoryOnly:true))
         let fixture = URL(fileURLWithPath:FileManager.default.currentDirectoryPath)

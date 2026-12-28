@@ -138,7 +138,8 @@ struct TaskRuntime {
                 session.lastSkill = work.skill
             }
         }
-        guard !servers.isEmpty || !folders.isEmpty else { return work }
+        // Automatic routing may have just resolved to a built-in writing skill.
+        if folders.isEmpty && (servers.isEmpty || work.skill.usesStandardWritingPrompt) { return work }
         var tools: [Tool] = []
         var catalog: [String] = []
         var discovered = Set<Int>()
@@ -176,16 +177,25 @@ struct TaskRuntime {
             try verify()
             session.status = String(localized: "Planning…") + " \(completed + 1)"
             let available = servers.indices.filter { !discovered.contains($0) }.map { "\($0) \(servers[$0].name.prefix(128))" }
-            let rules = """
+            var rules = """
             Decide whether a tool is necessary. When no action is needed or the request is ambiguous return {"done":true}.
-            If needed inspect a server first with {"server":0} using its index. Available servers: \(available)
-            Call a listed MCP tool by numeric index with {"tool":0,"arguments":{}}.
-            Workflow: \(instruction.prefix(3000))
-            Tools:
-            \(catalog.joined(separator: "\n"))
+            Choose exactly one action. Do not invent tools or server indices.
             """
+            if let next = servers.indices.first(where: { !discovered.contains($0) }) {
+                rules += "\nInspect a server first with {\"server\":\(next)} using its index. Available servers: \(available)"
+            }
+            if !tools.isEmpty {
+                rules += "\nCall a listed MCP tool by numeric index with {\"tool\":0,\"arguments\":{}}."
+            }
+            rules += "\nWorkflow: \(instruction.prefix(3000))\nTools:\n" + catalog.joined(separator:"\n")
             let (decision, data) = try await decide(rules, request: request, client: client)
             if decision.done == true && decision.tool == nil && decision.server == nil { break }
+            // Never execute a guessed tool. A customized writing prompt can
+            // still run directly if no discovery or action has taken place.
+            if work.skill.writing && folders.isEmpty && discovered.isEmpty &&
+                decision.server == nil && decision.done != true {
+                return work
+            }
             guard completed < 6, decision.done != true else { throw TaskIssue(String(localized: "Tool step limit or invalid action.")) }
             if let index = decision.server {
                 try await discover(index)

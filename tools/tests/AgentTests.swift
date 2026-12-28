@@ -469,7 +469,8 @@ import SwiftUI
             precondition(testVM.comparisonItems.count == 2 && testVM.comparisons.count == 2)
             let fixed = testVM.comparisons[testVM.comparisonItems[1].id]!
             let fixedPlan = try fixed.session.makePlan(testVM)
-            precondition(fixedPlan.runtime?.servers.count == 1 && fixedPlan.skill.id == "translate")
+            precondition(fixedPlan.runtime == nil && fixedPlan.skill.id == "translate")
+            try await testDirectWriting(testVM,config,extDefaults)
             let historySize = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
             task.prepare(testVM, context: container.mainContext)
             for _ in 0..<500 where task.running { try await Task.sleep(for: .milliseconds(10)) }
@@ -477,7 +478,7 @@ import SwiftUI
             precondition(task.chat.turns.last?.skillID == imported.id && task.steps.count == 1)
             let after = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
             precondition(after == historySize)
-            print("PASS: auto skill selection, model override, trusted MCP call, final answer, private history and fixed skill discovery")
+            print("PASS: auto skill selection, model override, trusted MCP call, final answer, private history and direct fixed translation")
             task.override = .codex("test-model")
             let nativePlan = try task.makePlan(testVM)
             guard let bridge = try await AgentBridge.start(nativePlan,session:task) else { fatalError("Missing MCP bridge") }
@@ -1554,5 +1555,49 @@ extension AgentTests {
         precondition(native.batches == plan.batches && native.codex != nil)
         print("PASS: large PDF batches include last page on both standard and Codex plans")
         print("PASS: 125-page PDF preview, explicit full text and user-selected range over 100 pages")
+    }
+}
+
+private final class WritingFixture: LLMClient, @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded = [LLMRequest]()
+    var requests: [LLMRequest] { lock.withLock { recorded } }
+    func stream(_ request:LLMRequest) -> AsyncThrowingStream<TextDelta,Error> {
+        lock.withLock { recorded.append(request) }
+        let prompt = request.messages.first?.content ?? ""
+        let reply = prompt.contains("Select the best workflow") ? #"{"skill":1}"# :
+            prompt.contains("Decide whether a tool") ? #"{"tool":0,"arguments":{}}"# : "Finished"
+        return AsyncThrowingStream { stream in
+            stream.yield(.init(text:reply))
+            stream.finish()
+        }
+    }
+}
+
+extension AgentTests {
+    @MainActor static func testDirectWriting(_ source:InputViewModel, _ config:ProviderConfig, _ defaults:UserDefaults) async throws {
+        let db = try ModelContainer(for:HistoryEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        let sample = "新版空闲内存 19.8 MB，CPU 0.0%，10 秒采样期间未记录到唤醒。能耗改善通过 CPU 和唤醒次数评估，未直接测量电池耗电。"
+        for mode in ["translate","refine","reply","automatic","custom"] {
+            let fixture = WritingFixture()
+            let session = TaskSession(clientFactory:{ _,_ in fixture })
+            let vm = InputViewModel(providerStore:source.providerStore,comparisonStore:source.comparisonStore,
+                                    library:source.library,session:session,toolDefaults:defaults)
+            vm.inputText = sample
+            session.override = config
+            if mode == "automatic" {
+                session.routing = TaskRouting(automatic:true,skillIDs:["translate"])
+            } else {
+                session.skill = Skill.defaults.first { $0.id == mode } ?? Skill.defaults[0]
+                if mode == "custom" { session.skill.instruction += " Consult the terminology service when necessary." }
+            }
+            session.prepare(vm,context:db.mainContext)
+            for _ in 0..<300 where session.running { try await Task.sleep(for:.milliseconds(10)) }
+            precondition(session.error == nil && session.output == "Finished" && session.steps.isEmpty, mode)
+            precondition(fixture.requests.count == (mode == "automatic" || mode == "custom" ? 2 : 1),mode)
+            precondition(fixture.requests.last?.messages.last?.content == sample)
+            if mode == "custom" { precondition(!fixture.requests[0].messages[0].content.contains(#"{"tool":0"#)) }
+        }
+        print("PASS: writing with configured MCP, automatic translation and undiscovered tool rejection")
     }
 }

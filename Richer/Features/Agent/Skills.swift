@@ -42,6 +42,12 @@ struct Skill: Codable, Identifiable, Equatable {
     }
     var builtin: Bool { Self.defaults.contains { $0.id == id } }
     var writing: Bool { ["translate", "refine", "reply"].contains(id) }
+    // Built-in writing prompts operate on supplied content. Edited workflows
+    // can still ask for external context, as can skills that need a folder.
+    var usesStandardWritingPrompt: Bool {
+        writing && Self.defaults.first(where: { $0.id == id })?.instruction == instruction
+    }
+
     var normalizedInputs: Skill {
         guard writing else { return self }
         var value = self

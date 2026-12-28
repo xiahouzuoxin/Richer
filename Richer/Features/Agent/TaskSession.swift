@@ -378,7 +378,8 @@ final class TaskSession {
                     ] + messages))
             steps[1].images = images
         }
-        let runtime = (resolved == nil && skill.id != "dictionary")
+        let directWriting = !native && skill.usesStandardWritingPrompt && !items.contains { $0.folder != nil }
+        let runtime = (!directWriting && resolved == nil && skill.id != "dictionary")
             ? try TaskRuntime(vm: vm, session: self, provider: provider, input: input) : nil
         return TaskPlan(
             provider: provider, revision: materials.revision, skill: skill, input: input, original: original,

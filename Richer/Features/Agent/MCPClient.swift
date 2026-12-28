@@ -97,7 +97,7 @@ final class MCPClient {
         let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
         let hello = try await rpc("initialize", [
             "protocolVersion": versions[0], "capabilities": Object(),
-            "clientInfo": ["name": "Richer", "version": "0.4"]
+            "clientInfo": ["name": "Richer", "version": Bundle.main.richerVersion]
         ])
         guard let selected = hello["protocolVersion"] as? String, versions.contains(selected),
               (hello["capabilities"] as? Object)?["tools"] is Object else {

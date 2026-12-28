@@ -21,7 +21,7 @@ final class CodexServer: AgentPipe {
     }
 
     func initialize() async throws {
-        _ = try await call("initialize", ["clientInfo": ["name":"richer", "title":"Richer", "version":"0.4.0"],
+        _ = try await call("initialize", ["clientInfo": ["name":"richer", "title":"Richer", "version":Bundle.main.richerVersion],
                                           "capabilities":["experimentalApi":false]])
         try await send(["method":"initialized"])
     }

@@ -346,7 +346,17 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        DispatchQueue.main.async { [weak self] in self?.dismiss() }
+        if sender === window {
+            // Commit visibility before AppKit detaches the window. Otherwise
+            // the compositor can keep the last transcript surfaces after close.
+            sender.animationBehavior = .none
+            sender.contentView?.isHidden = true
+            CATransaction.flush()
+        }
+        DispatchQueue.main.async { [weak self, weak sender] in
+            guard let self, let sender, sender === self.window || sender === self.panel else { return }
+            self.dismiss()
+        }
         return false
     }
 

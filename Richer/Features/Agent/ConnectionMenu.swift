@@ -19,6 +19,8 @@ struct ConnectionMenu: View {
     @State private var choosing = false
     @State private var query = ""
     @State private var modelID = ""
+    @State private var refreshing = false
+    @State private var refreshMessage = ""
     private var filtered: [ProviderConfig] {
         store.providers.filter {
             $0.kind.isDictionaryKind == dictionary
@@ -30,6 +32,7 @@ struct ConnectionMenu: View {
     var body: some View {
         Button {
             query = ""
+            refreshMessage = ""
             modelID = selected?.defaultModel ?? ""
             choosing = true
         } label: {
@@ -51,7 +54,7 @@ struct ConnectionMenu: View {
                 VStack {
                     ProviderForm(
                         draft: $draft, isEditing: editing, onSave: save,
-                        onSetActive: { store.setActive(draft.id) }).id(draft.id)
+                        onSetActive: { store.setActive(draft.id) }, store: store).id(draft.id)
                     HStack {
                         Text(failure).foregroundStyle(.red)
                         Spacer()
@@ -81,9 +84,21 @@ struct ConnectionMenu: View {
                                 useModel(config)
                             }
                         }
+                        if config.kind == .chatgpt {
+                            Divider()
+                            Button("Refresh models") { refresh(config) }.disabled(refreshing)
+                        }
                     }.menuStyle(.borderlessButton)
+                    if config.kind == .chatgpt {
+                        if refreshing { ProgressView().controlSize(.small) }
+                        else {
+                            Button { refresh(config) } label: { Image(systemName: "arrow.clockwise") }
+                                .help("Refresh models").accessibilityLabel("Refresh models")
+                        }
+                    }
                     Button("Edit connection…") { edit(config) }
                 }
+                if !refreshMessage.isEmpty { Text(refreshMessage).font(.caption).foregroundStyle(.secondary) }
                 Divider()
             }
             if filtered.isEmpty {
@@ -199,6 +214,21 @@ struct ConnectionMenu: View {
         editing = false
         showing = true
         failure = ""
+    }
+
+    private func refresh(_ config: ProviderConfig) {
+        guard !refreshing, let account = config.keychainKeyId else { return }
+        refreshing = true
+        refreshMessage = ""
+        Task { @MainActor in
+            defer { refreshing = false }
+            do {
+                let models = try await ChatGPTAuth.shared.models(account: account)
+                guard !models.isEmpty else { throw TaskIssue("No models returned. Enter a model ID manually.") }
+                store.cacheModels(models.map(\.id), for: config)
+                refreshMessage = String(localized: "Updated. Choose a model from Available models.")
+            } catch { refreshMessage = error.localizedDescription }
+        }
     }
 
     private func useModel(_ config: ProviderConfig) {

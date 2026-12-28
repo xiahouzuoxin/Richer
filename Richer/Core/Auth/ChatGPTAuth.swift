@@ -158,7 +158,7 @@ final class ChatGPTAuth {
             }
         }
         let models = json["models"] as? [[String: Any]] ?? []
-        return models.filter { $0["visibility"] as? String == "list" }.compactMap {
+        return models.filter { ($0["visibility"] as? String ?? "list") == "list" }.compactMap {
             guard let slug = $0["slug"] as? String else { return nil }
             return ChatGPTModel(id: slug, displayName: $0["display_name"] as? String ?? slug)
         }

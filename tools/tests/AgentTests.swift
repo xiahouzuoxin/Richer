@@ -232,6 +232,16 @@ import SwiftUI
             precondition(saved.keychainKeyId == old.keychainKeyId && saved.modelChoices.contains("other"))
             let loaded = ProviderStore(defaults: defaults).providers.first { $0.id == old.id }
             precondition(loaded == saved && saved.defaultModel == "next")
+            if kind == .chatgpt {
+                store.cacheModels(["a", "b"], for: saved)
+                let cached = ProviderStore(defaults: defaults).providers.first { $0.id == old.id }!
+                precondition(cached.defaultModel == "next" && cached.modelChoices == ["next", "a", "b"])
+                var stale = saved
+                stale.keychainKeyId = UUID().uuidString
+                store.cacheModels(["stale"], for: stale)
+                precondition(store.providers.first { $0.id == old.id } == cached)
+                print("PASS: refreshed subscription model list persists without changing the current model or accepting stale account data")
+            }
             if kind.requiresAPIKey {
                 draft.baseURL = "https://other.invalid"
                 precondition((try? draft.persist(in: store) { _, _ in fatalError() }) == nil)

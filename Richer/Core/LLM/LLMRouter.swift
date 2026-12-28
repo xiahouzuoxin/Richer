@@ -132,6 +132,14 @@ final class ProviderStore {
         save()
     }
 
+    func cacheModels(_ models: [String], for config: ProviderConfig) {
+        guard !models.isEmpty, var saved = providers.first(where: { $0.id == config.id }),
+              saved.kind == config.kind, saved.baseURL == config.baseURL,
+              saved.keychainKeyId == config.keychainKeyId else { return }
+        saved.availableModels = models
+        update(saved)
+    }
+
     func remove(_ id: UUID) {
         let account = providers.first { $0.id == id }?.keychainKeyId
         providers.removeAll { $0.id == id }

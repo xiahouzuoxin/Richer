@@ -5,7 +5,7 @@ A native macOS task panel for text, images and documents. Richer uses SwiftUI, A
 ## 0.4 preview
 
 - **Skills → Translate, Refine, Reply** edits the prompts used by the task panel, selection shortcuts and cards. Translate supports `{{targetLanguage}}` and primary/secondary languages. Refine has optional tone and length prompts. Use the sliders in the input window for one-time options, including reply notes. Previous Writing preferences are imported when the skill library loads.
-- Change a model for one task in the model menu, or save a default in **Providers**. Type an ID or use the list from **Refresh models** (ChatGPT) or **Test connection** (API or Ollama). Save to keep the list. Opening an editor or changing a label or model leaves Keychain alone. An empty key field keeps the saved key for the same endpoint. Connecting, testing or sending can require Keychain access.
+- Change a model for one task in the model menu, or save a default in **Providers**. Type an ID or use the list from **Refresh models** (ChatGPT) or **Test connection** (API or Ollama). Refreshing a saved connection caches model IDs for the same account and endpoint. Save to change the default model. The circular arrow in the task panel refreshes ChatGPT models without sending a prompt. Opening an editor or changing a label or model leaves Keychain alone. An empty key field keeps the saved key for the same endpoint. Connecting, testing or sending can require Keychain access.
 
 The input window opens directly with model, skill, microphone and attachment controls. Press Down Arrow to see skills. Suggested actions below attachments never start a request on their own. Only one copy of this version can own the menu bar and global shortcuts per user.
 

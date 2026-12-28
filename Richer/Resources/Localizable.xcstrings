@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%lld models" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 个模型"}}}},
+    "Updated. Choose a model from Available models." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已刷新，请在可用模型中选择。"}}}},
+    "Enter model ID…" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "输入模型 ID…"}}}},
     "The base prompt is shared with Skills. Tone and length are optional." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "基础提示词与技能同步，语气和长度按需添加。"}}}},
     "Enter a token for this endpoint." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请为此地址输入密钥。"}}}},
     "Leave blank to keep the saved key." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "留空保留已保存的密钥。"}}}},

@@ -66,7 +66,7 @@ struct ProvidersSettingsView: View {
                 },
                 onSetActive: {
                     if let id = selectedID { providerStore.setActive(id) }
-                }
+                }, store: providerStore
             )
             .id(draft.id).frame(maxWidth: .infinity)
         }
@@ -213,6 +213,8 @@ struct ProviderForm: View {
     let isEditing: Bool
     let onSave: (ProviderDraft) -> Void
     let onSetActive: () -> Void
+    var store: ProviderStore?
+    @FocusState private var editingModel: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -229,13 +231,41 @@ struct ProviderForm: View {
                         TextField("Base URL", text: endpoint).lineLimit(1)
                     }
                     if draft.kind.isLLMKind {
-                        TextField("Default model", text: $draft.defaultModel).lineLimit(1)
-                        let choices = draft.toConfig().modelChoices
-                        if choices.count > 1 || (!choices.isEmpty && draft.defaultModel.isEmpty) {
-                            Picker("Available models", selection: $draft.defaultModel) {
-                                if draft.defaultModel.isEmpty { Text("Choose model").tag("") }
-                                ForEach(choices, id: \.self) { Text($0).tag($0) }
+                        LabeledContent("Default model") {
+                            Menu {
+                                ForEach(draft.toConfig().modelChoices, id: \.self) { model in
+                                    Button {
+                                        draft.defaultModel = model
+                                    } label: {
+                                        if draft.defaultModel == model { Label(model, systemImage: "checkmark") }
+                                        else { Text(model) }
+                                    }
+                                }
+                                Divider()
+                                if draft.kind == .chatgpt {
+                                    Button("Refresh models") { runChatGPTAction(signIn: false) }
+                                        .disabled(chatGPTBusy || !(isEditing || chatGPTConnected))
+                                } else {
+                                    Button("Refresh models") { verify() }.disabled(checking)
+                                }
+                                Button("Enter model ID…") { editingModel = true }
+                            } label: {
+                                Text(draft.defaultModel.isEmpty ? String(localized: "Choose model") : draft.defaultModel)
+                                    .lineLimit(1).truncationMode(.middle)
+                            }.frame(maxWidth: 240)
+                        }
+                        TextField("Model ID", text: $draft.defaultModel).lineLimit(1).focused($editingModel)
+                        if draft.kind == .chatgpt, isEditing || chatGPTConnected {
+                            HStack {
+                                Button("Refresh models") { runChatGPTAction(signIn: false) }.disabled(chatGPTBusy)
+                                if chatGPTBusy { ProgressView().controlSize(.small) }
+                                else if let models = draft.availableModels {
+                                    Text("\(models.count) models").font(.caption).foregroundStyle(.secondary)
+                                }
                             }
+                        }
+                        if !chatGPTStatus.isEmpty, draft.kind == .chatgpt {
+                            Text(chatGPTStatus).font(.caption).textSelection(.enabled)
                         }
                     }
                     if let note = draft.kind.freeTierNote {
@@ -363,6 +393,7 @@ struct ProviderForm: View {
                 let models = Array(Set(rows.compactMap { $0[kind == .ollama ? "name" : "id"] as? String }))
                     .sorted()
                 draft.availableModels = models
+                if isEditing && draft.replacement.isEmpty { store?.cacheModels(models, for: draft.toConfig()) }
                 if let first = models.first, draft.defaultModel.isEmpty { draft.defaultModel = first }
                 checkStatus = "Connected · " + host
             } catch { checkStatus = error.localizedDescription }
@@ -390,13 +421,9 @@ struct ProviderForm: View {
                     ProgressView().controlSize(.small)
                     Button("Cancel") { chatGPTTask?.cancel() }
                 } else if isEditing || chatGPTConnected {
-                    HStack {
-                        Button("Refresh models") { runChatGPTAction(signIn: false) }
-                        Button("Sign out") { signOutChatGPT() }
-                    }
+                    Button("Sign out") { signOutChatGPT() }
                 }
             }
-            if !chatGPTStatus.isEmpty { Text(chatGPTStatus).font(.caption).textSelection(.enabled) }
             Link(
                 "Manage ChatGPT usage and access",
                 destination: URL(string: "https://chatgpt.com/#settings")!)
@@ -427,6 +454,7 @@ struct ProviderForm: View {
                     throw TaskIssue("No models returned. Enter a model ID manually.")
                 }
                 draft.availableModels = models.map(\.id)
+                if isEditing { store?.cacheModels(models.map(\.id), for: draft.toConfig()) }
                 if draft.defaultModel.isEmpty {
                     draft.defaultModel = models.first?.id ?? ""
                 }

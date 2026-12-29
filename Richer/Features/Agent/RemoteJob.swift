@@ -1,5 +1,20 @@
 import Foundation
 
+// Compatibility with run-id services. Standard MCP tasks take precedence.
+// Only pair a submission with an explicitly advertised status operation.
+extension MCPTool {
+    var isRunStatus: Bool { name == "get_run" }
+}
+
+extension MCPClient {
+    func monitorsRun(for tool:MCPTool) -> Bool {
+        guard !tool.isRunStatus, let monitor = tools.first(where:{ $0.isRunStatus }) else { return false }
+        // Older servers publish no output schema.
+        if tool.name == "ask_data_copilot" { return true }
+        return tool.returnsRun && monitor.readOnly && monitor.acceptsRunID
+    }
+}
+
 extension ToolExecutor {
     // Keep remote status checks out of the model loop. One submission, one ID.
     func waitForResult(_ reply:Object, client:MCPClient, session:TaskSession, runtime:TaskRuntime,
@@ -15,7 +30,7 @@ extension ToolExecutor {
             standard = true
         } else {
             let value = try MCPClient.content(reply)
-            guard submit || tool.name == "get_run",
+            guard submit || tool.isRunStatus,
                   let parsed = Self.runState(value),
                   let run = (submit ? parsed["run_id"] : arguments["run_id"]) as? String,
                   !run.isEmpty else { return finished(value) }

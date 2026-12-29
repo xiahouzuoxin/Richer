@@ -32,7 +32,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .web: String(localized:"Parallel · Search public information and read pages. Queries and URLs go to Parallel.")
         case .browser: String(localized:"Open visible Chrome tabs or interact with one site in a separate private session.")
-        case .cua: String(localized:"Inspect windows, click controls and edit fields in one app. Requires Accessibility permission.")
+        case .cua: String(localized:"Open apps, inspect windows and edit controls. Requires Accessibility access.")
         case .commander: String(localized:"Read and edit files in one project. No shell access.")
         case .shortcut: String(localized:"Choose a shortcut. Its actions may require confirmation.")
         }
@@ -60,7 +60,10 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
             let tools = try await MCPClient(server).connect()
             guard Set(tools.map(\.name)) == Self.webNames else { throw TaskIssue("Parallel tools unavailable.") }
         case .browser: try await BrowserPackage.install()
-        case .cua, .commander: throw TaskIssue("Select the installed executable.")
+        case .cua, .commander:
+            let binary = try await DesktopInstaller(kind:self).resolve()
+            try Task.checkCancellation()
+            return try await DesktopPlugin.link(self,binary:binary,target:nil)
         case .shortcut: throw TaskIssue("Choose a shortcut.")
         }
         try Task.checkCancellation()
@@ -83,8 +86,8 @@ extension MCPServer {
         switch plugin {
         case .web: "Parallel: search current public information or read public URLs. Cite source links."
         case .browser: "Open visible Chrome tabs for the user or inspect a website in an isolated browser."
-        case .cua: "Inspect and operate windows of " + (desktop?.targetName ?? "a user-selected app")
-        case .commander: "Read and edit files relative to " + (desktop?.targetName ?? "a user-selected project")
+        case .cua: "Inspect and operate windows of " + (desktop?.targetName ?? "Mac apps by name or bundle ID. Switch apps using list_windows(app).")
+        case .commander: "Read and edit files relative to " + (desktop?.targetName ?? "the attached project. Ask if unclear.")
         case .shortcut: "Run the user-approved Apple shortcut: " + name
         case nil: name
         }

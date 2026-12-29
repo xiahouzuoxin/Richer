@@ -30,8 +30,7 @@ struct ToolFailure: LocalizedError {
         try runtime.verify()
         let server = client.server
         guard !declined.contains(server.id) else { throw ToolFailure("Plugin declined for this turn.") }
-        let monitor = client.tools.first { $0.name == "get_run" }
-        let submit = tool.name == "ask_data_copilot" && monitor != nil
+        let submit = client.monitorsRun(for:tool)
         guard runtime.servers.contains(server) else { throw TaskIssue("Connection changed.") }
         let args = try MCPClient.json(arguments)
         attempts += 1
@@ -42,19 +41,19 @@ struct ToolFailure: LocalizedError {
         guard tool.repeatableObservation || calls.insert(signature).inserted else {
             throw ToolFailure("Already attempted this exact action. Use its previous result or explain what is missing. Do not resubmit.")
         }
-        if tool.name == "get_run", let id = arguments["run_id"] as? String,
+        if tool.isRunStatus, let id = arguments["run_id"] as? String,
            let cached = completedRuns[prefix + id] { return cached }
         let label = server.displayName + " · " + tool.name
-        try client.selectScopeIfNeeded()
+        let target = try client.prepareAction(tool.name,arguments,materials:session.requestMaterials.items)
         try runtime.verify()
-        let target = client.reviewTarget(arguments)
+        let reviewScope = submit ? target.map { $0 + " · includes get_run status checks for this returned run ID" } : target
         var trusted = false
         var next: ObservationGrant?
         let intent = session.chat.pending?.question ?? session.lastInput
         let turn = session.chat.latestID
         var reused = false
         let skill = session.lastSkill?.id ?? session.skill.id
-        if runtime.automaticApprovals && server.trustReadOnly != false, let target {
+        if runtime.automaticApprovals && server.trustReadOnly != false, let target = reviewScope {
             let policy = reviewer.flatMap { model in
                 session.lastProvider.map { ActionReview(client:model,model:$0.defaultModel) }
             } ?? bridgeReview?()

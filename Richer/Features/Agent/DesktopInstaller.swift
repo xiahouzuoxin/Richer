@@ -61,6 +61,26 @@ struct DesktopInstaller {
             ["-xzf",archive.path,"--strip-components","1","-C",stage.path],in:work)
     }
 
+    func resolve() async throws -> URL {
+        guard kind.isDesktop else { throw TaskIssue("Unknown installer.") }
+        if kind == .cua, let existing = await DesktopPlugin.detect(kind) {
+            // Do not implicitly trust an executable discovered on PATH.
+            let work = try PluginProcess.directory()
+            defer { try? FileManager.default.removeItem(at:work) }
+            let executable = existing.resolvingSymlinksInPath()
+            let app = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            if app.pathExtension == "app", Bundle(url:app)?.executableURL?.resolvingSymlinksInPath() == executable {
+                let publisher = #"anchor apple generic and identifier "com.trycua.driver" and certificate leaf[subject.OU] = "YCK386LBJ7""#
+                if (try? await PluginProcess.run(URL(fileURLWithPath:"/usr/bin/codesign"),
+                    ["--verify","--strict","-R="+publisher,app.path],in:work)) != nil { return existing }
+            }
+        } else if kind == .commander, FileManager.default.isExecutableFile(atPath:binary.path) {
+            return binary
+        }
+        try Task.checkCancellation()
+        return try await install()
+    }
+
     func install() async throws -> URL {
         let fm = FileManager.default
         guard kind.isDesktop, !fm.fileExists(atPath:root.path) else { throw TaskIssue("Check the existing plugin installation.") }

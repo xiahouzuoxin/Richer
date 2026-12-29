@@ -38,7 +38,7 @@ final class FolderSource: @unchecked Sendable {
             && original.st_dev == current.st_dev && original.st_ino == current.st_ino
     }
 
-    private static func permitted(_ name: String) -> Bool {
+    static func permitted(_ name: String) -> Bool {
         guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains("\\"),
               name.utf8.count <= 255, !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
         else { return false }

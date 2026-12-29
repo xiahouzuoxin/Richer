@@ -4,6 +4,55 @@ import CryptoKit
 /// Explicitly linked local software. No package manager, shell, or startup probes.
 struct DesktopPlugin: Codable, Equatable {
     var scope: String
+    var blockedApps: [String]?
+
+    @MainActor func resolveApp(_ query:String) throws -> String {
+        let invalid = ToolFailure(String(localized:"Use an exact app name or bundle ID. Check access in Plugins."))
+        let name = query.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 150, !name.contains("/"), !name.contains("\\"),
+              name.rangeOfCharacter(from:.controlCharacters) == nil else { throw invalid }
+        let ws = NSWorkspace.shared
+        var candidates = Set<URL>()
+        func include(_ url:URL) { candidates.insert(url.resolvingSymlinksInPath()) }
+        for app in ws.runningApplications where app.activationPolicy == .regular {
+            if let url = app.bundleURL, [app.bundleIdentifier,app.localizedName,url.deletingPathExtension().lastPathComponent]
+                .contains(where:{ $0?.caseInsensitiveCompare(name) == .orderedSame }) { include(url) }
+        }
+        if name.contains("."), let url = ws.urlForApplication(withBundleIdentifier:name) { include(url) }
+        let base = (name as NSString).pathExtension.lowercased() == "app" ? String(name.dropLast(4)) : name
+        for folder in ["/Applications","/System/Applications","/System/Applications/Utilities","/System/Library/CoreServices",NSHomeDirectory()+"/Applications"] {
+            let url = URL(fileURLWithPath:folder).appendingPathComponent(base+".app")
+            if FileManager.default.fileExists(atPath:url.path) { include(url) }
+        }
+        guard candidates.count == 1, let url = candidates.first, scope.isEmpty || scope == url.path,
+              try permits(url) else { throw invalid }
+        return url.path
+    }
+
+    func permits(_ url:URL) throws -> Bool {
+        guard let bundle = Bundle(url:url), let id = bundle.bundleIdentifier,
+              id != Bundle.main.bundleIdentifier, bundle.executableURL != nil,
+              bundle.object(forInfoDictionaryKey:"CFBundlePackageType") as? String == "APPL",
+              bundle.object(forInfoDictionaryKey:"LSBackgroundOnly") as? Bool != true,
+              !(blockedApps ?? []).contains(where:{ $0.caseInsensitiveCompare(id) == .orderedSame }) else { return false }
+        return try Self.scopePath(.cua,url) == url.path
+    }
+
+    @MainActor func validateApp(_ name:String, args:AgentObject) throws {
+        guard try permits(URL(fileURLWithPath:scope)) else { throw ToolFailure("App changed.") }
+        if let app = args["app"] as? String {
+            guard args.count == 1, try resolveApp(app) == scope else { throw ToolFailure("App changed.") }
+        } else if name == "launch_app" { throw ToolFailure("Specify the app to open.") }
+    }
+
+    @MainActor func launchApp() async throws -> AgentObject {
+        let url = URL(fileURLWithPath:scope)
+        guard try permits(url) else { throw ToolFailure("App unavailable.") }
+        let app = try await NSWorkspace.shared.openApplication(at:url,configuration:.init())
+        guard app.bundleURL?.resolvingSymlinksInPath().path == scope else { throw ToolFailure("App changed.") }
+        return ["content":[["type":"text","text":"Opened " + url.lastPathComponent + ". List its windows next."]]]
+    }
+
     var targetName: String? { scope.isEmpty ? nil : (scope as NSString).lastPathComponent }
     static func detect(_ kind:PluginKind, paths:[String]? = nil) async -> URL? {
         guard kind.isDesktop else { return nil }
@@ -21,10 +70,10 @@ struct DesktopPlugin: Codable, Equatable {
         return nil
     }
 
-    @MainActor static func chooseTarget(_ kind:PluginKind) -> URL? {
+    @MainActor static func chooseTarget(_ kind:PluginKind, blocking:Bool = false) -> URL? {
         let panel = NSOpenPanel()
         panel.title = kind.title
-        panel.message = kind == .cua ? String(localized:"Choose the app Richer can operate.") :
+        panel.message = blocking ? String(localized:"Choose an app to block.") : kind == .cua ? String(localized:"Choose the app Richer can operate.") :
             String(localized:"Choose the project Richer can access.")
         panel.canChooseDirectories = kind == .commander
         panel.canChooseFiles = kind == .cua
@@ -92,7 +141,7 @@ struct DesktopPlugin: Codable, Equatable {
             throw ToolFailure(String(localized:"Local program changed. Remove and reconnect the plugin."))
         }
         return try AgentPipe(binary:URL(fileURLWithPath:node ?? server.endpoint),
-            arguments:node == nil ? ["mcp","--legacy-mcp"] : [server.endpoint],
+            arguments:node == nil ? ["mcp","--legacy-mcp","--text-only","--direct"] : [server.endpoint],
             directory:FileManager.default.temporaryDirectory,name:"MCP")
     }
 
@@ -106,7 +155,8 @@ struct DesktopPlugin: Codable, Equatable {
         }
         if kind == .cua {
             return [
-                spec("list_windows","List windows of the configured running app.",[:],[]),
+                spec("list_windows","List windows by exact running app name or bundle ID. Supply app to switch targets.",["app":"string"],[]),
+                spec("launch_app","Open an installed app by exact name or bundle ID, then list its windows.",["app":"string"],["app"]),
                 spec("get_window_state","Read accessibility tree only. Use an exact window ID.",["window_id":"integer"],["window_id"]),
                 spec("click","Click a token from the last window tree.",["window_id":"integer","element_token":"string"],["window_id","element_token"]),
                 spec("set_value","Replace a field from the last window tree.",["window_id":"integer","element_token":"string","value":"string"],["window_id","element_token","value"])
@@ -123,8 +173,8 @@ struct DesktopPlugin: Codable, Equatable {
     func fileArguments(_ name:String, _ args:AgentObject) throws -> AgentObject {
         let invalid = ToolFailure(String(localized:"Use an existing file or folder inside the selected project."))
         let key = name == "edit_block" ? "file_path" : "path"
-        guard let path = args[key] as? String, !path.isEmpty, !path.hasPrefix("/"),
-              !path.contains("\0"), !path.contains("\\"), !path.split(separator:"/").contains("..") else { throw invalid }
+        guard !scope.isEmpty, let path = args[key] as? String, !path.isEmpty, !path.hasPrefix("/"),
+              !path.contains("\0"), !path.contains("\\"), path.split(separator:"/").allSatisfy({ $0 == "." || FolderSource.permitted(String($0)) }) else { throw invalid }
         let url = URL(fileURLWithPath:scope,isDirectory:true).appendingPathComponent(path).standardizedFileURL
         let full = url.path
         guard (full == scope || full.hasPrefix(scope + "/")), url.resolvingSymlinksInPath().path == full else { throw invalid }
@@ -149,12 +199,12 @@ struct DesktopPlugin: Codable, Equatable {
         let invalid = ToolFailure(String(localized:"Open the selected app and inspect its window again."))
         let apps = NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.resolvingSymlinksInPath().path == scope }
         guard apps.count == 1, let pid = apps.first?.processIdentifier, pid > 0, pid != ProcessInfo.processInfo.processIdentifier else { throw invalid }
-        if name == "list_windows", args.isEmpty { return ["pid":pid] }
+        if name == "list_windows", args.isEmpty || (args.count == 1 && args["app"] is String) { return ["pid":pid] }
         guard let id = args["window_id"] as? UInt32, id > 0,
               let info = CGWindowListCopyWindowInfo([.optionIncludingWindow],id) as? [AgentObject],
               info.first?[kCGWindowOwnerPID as String] as? Int32 == pid else { throw invalid }
         if name == "get_window_state", args.count == 1 {
-            return ["pid":pid,"window_id":id,"include_screenshot":false]
+            return ["pid":pid,"window_id":id,"include_screenshot":false,"tree_format":"elements","max_elements":250]
         }
         guard let token = args["element_token"] as? String, !token.isEmpty else { throw invalid }
         var call:AgentObject = ["pid":pid,"element_token":token]
@@ -175,11 +225,13 @@ struct WindowSnapshot {
     let window: UInt32
 
     private var labels = [String:String]()
+    private var tokens = Set<String>()
     func label(_ token:String) -> String? { labels[token] }
 
     init?(_ scoped:AgentObject, _ response:AgentObject) {
         guard let pid = scoped["pid"] as? Int32, let window = scoped["window_id"] as? UInt32,
-              let text = try? MCPClient.content(response) else { return nil }
+              response["isError"] as? Bool != true else { return nil }
+        let text = (response["content"] as? [AgentObject])?.first?["text"] as? String ?? ""
         let body = (response["structuredContent"] as? AgentObject) ??
             (try? JSONSerialization.jsonObject(with:Data(text.utf8)) as? AgentObject)
         if let owner = body?["pid"] as? Int32, owner != pid { return nil }
@@ -196,7 +248,9 @@ struct WindowSnapshot {
         for element in ((body?["elements"] as? [AgentObject]) ?? []).prefix(500) {
             let token = element["element_token"] as? String ?? (element["index"] as? Int).map { id + ":" + String($0) }
             guard let token, token.hasPrefix(id + ":"),
-                  let title = (element["label"] ?? element["title"] ?? element["name"]) as? String,
+                  token.utf8.count < 120 else { continue }
+            tokens.insert(token)
+            guard let title = (element["label"] ?? element["title"] ?? element["name"]) as? String,
                   !title.isEmpty, title.utf8.count < 240 else { continue }
             labels[token] = String((element["role"] as? String ?? "").prefix(48)) + " " + title
         }
@@ -205,6 +259,6 @@ struct WindowSnapshot {
     func matches(_ args:AgentObject, _ target:UInt32?) -> Bool {
         guard target == window, args["pid"] as? Int32 == pid, let token = args["element_token"] as? String,
               token.hasPrefix(id + ":") else { return false }
-        return UInt32(token.dropFirst(id.count + 1)) != nil
+        return tokens.contains(token) && UInt32(token.dropFirst(id.count + 1)) != nil
     }
 }

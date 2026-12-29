@@ -27,7 +27,12 @@ import Foundation
         precondition((try? browser.validate()) == nil)
         print("PASS: original MCP UUID, OAuth, approval policy, cached discovery, disabled plugin filtering")
         let parsed = try PluginImport.decode(Data(#"{"mcpServers":{"Docs":{"url":"https://example.org/mcp","type":"http"}}}"#.utf8))
-        precondition(parsed.count == 1 && parsed[0].trustReadOnly == false && parsed[0].plugin == nil)
+        precondition(parsed.count == 1 && parsed[0].trustReadOnly == nil && parsed[0].plugin == nil)
+        let remoteInstall = try PluginImport.remote(" https://reports.example.org/mcp ",existing:[])
+        precondition(remoteInstall.name == "reports" && remoteInstall.trustReadOnly == nil && !remoteInstall.hasToken)
+        precondition((try? PluginImport.remote(remoteInstall.endpoint,existing:[remoteInstall])) == nil)
+        precondition((try? PluginImport.remote("https://example.org/mcp?token=secret",existing:[])) == nil)
+        print("PASS: URL installation without credentials, duplicate and embedded token rejection")
         for invalid in [#"{"mcpServers":{"a":{"command":"ignored"}}}"#,
                         #"{"mcpServers":{"a":{"url":"https://example.org","headers":{"token":"ignored"}}}}"#,
                         #"{"mcpServers":{"a":{"url":"http://127.0.0.1"}}}"#] {
@@ -90,16 +95,27 @@ import Foundation
         try optional.validate()
         precondition(optional.desktop?.scope == "" && optional.trustReadOnly == nil)
         precondition((try? DesktopPlugin.scopePath(.commander,URL(fileURLWithPath:"/"))) == nil)
+        var restrictions = optional.desktop!
+        let calculator = try restrictions.resolveApp("Calculator")
+        precondition(calculator.hasSuffix("Calculator.app"))
+        restrictions.scope = calculator
+        precondition((try? restrictions.resolveApp("TextEdit")) == nil)
+        restrictions.blockedApps = ["com.apple.calculator"]
+        precondition((try? restrictions.resolveApp("Calculator")) == nil)
+        precondition((try? restrictions.resolveApp("../Calculator")) == nil)
+        print("PASS: exact app resolution, pinned target and blocked apps enforced")
         precondition(vm.automaticApprovals)
         defaults.set(false,forKey:TaskRuntime.approvalsKey)
         precondition(!vm.automaticApprovals)
         print("PASS: program discovery, pinned integrity, deferred scope, no root and manual override")
         let scoped:AgentObject = ["pid":Int32(8),"window_id":UInt32(7)]
-        let snapshot = WindowSnapshot(scoped,["structuredContent":["snapshot_id":"s0000002a"]])!
+        let snapshot = WindowSnapshot(scoped,["structuredContent":["snapshot_id":"s0000002a","elements":[["element_token":"s0000002a:11","role":"AXButton","label":"Test"]]]])!
         let click:AgentObject = ["pid":Int32(8),"element_token":"s0000002a:11"]
         precondition(snapshot.matches(click,7) && !snapshot.matches(click,8))
+        precondition(snapshot.label("s0000002a:11") == "AXButton Test")
+        precondition(!snapshot.matches(["pid":Int32(8),"element_token":"s0000002a:12"],7))
         precondition(!snapshot.matches(["pid":Int32(8),"element_token":"s1234:0"],7))
-        precondition(DesktopPlugin.tools(.cua).map(\.name) == ["list_windows","get_window_state","click","set_value"])
+        precondition(DesktopPlugin.tools(.cua).map(\.name) == ["list_windows","launch_app","get_window_state","click","set_value"])
         print("PASS: Cua token bound to selected window and snapshot, no arbitrary keyboard or screenshot tools")
         let root = temp.resolvingSymlinksInPath()
         let script = root.appendingPathComponent("mock.py")
@@ -114,6 +130,9 @@ import Foundation
                 result={"protocolVersion":"2025-06-18","capabilities":{"tools":{}}}
             elif req["method"]=="tools/list":
                 result={"tools":[{"name":name,"inputSchema":{"type":"object"}} for name in ("list_directory","edit_block","read_file","start_process")]}
+                result["tools"] += [
+                    {"name":"create_report","inputSchema":{"type":"object"},"outputSchema":{"type":"object","properties":{"run_id":{"type":"string"},"status":{"type":"string"}}}},
+                    {"name":"get_run","inputSchema":{"type":"object","properties":{"run_id":{"type":"string"}}},"annotations":{"readOnlyHint":True}}]
             else:
                 args=req["params"]["arguments"]
                 assert args["path"]==__file__ and args["isUrl"]==False and args["length"]==120
@@ -127,6 +146,16 @@ import Foundation
         let python = "/usr/bin/python3"
         let linked = try DesktopPlugin(scope:root.path,digest:DesktopPlugin.fingerprint(script.path),node:python,nodeDigest:DesktopPlugin.fingerprint(python))
         dc.desktop = linked
+        var dynamic = dc
+        dynamic.desktop?.scope = ""
+        let auto = MCPClient(dynamic)
+        let folder = Material(name:"Fixture",source:.file(root),folder:try FolderSource(root))
+        let target = try auto.prepareAction("read_file",["path":"mock.py"],materials:[folder])
+        precondition(target == root.lastPathComponent)
+        let hidden = root.appendingPathComponent(".env")
+        try Data().write(to:hidden)
+        precondition((try? linked.fileArguments("read_file",["path":".env"])) == nil)
+        print("PASS: attached project auto-selection, hidden files excluded")
         let localClient = MCPClient(dc)
         let list = try await localClient.connect()
         precondition(!FileManager.default.fileExists(atPath:marker.path) && list.count == 3 && !list.contains { $0.readOnly || $0.name == "start_process" })
@@ -177,6 +206,10 @@ import Foundation
             precondition((try? linked.fileArguments("read_file",["path":bad])) == nil)
         }
         precondition((try? linked.fileArguments("read_file",["path":"mock.py","isUrl":true])) == nil)
+        let generic = MCPClient(MCPServer(name:"Example",endpoint:python,local:true,arguments:script.path))
+        let catalog = try await generic.connect()
+        precondition(catalog.filter { generic.monitorsRun(for:$0) }.map(\.name) == ["create_report"])
+        print("PASS: an unrelated MCP service advertises a compatible run ID and read-only status tool")
         try Data("changed".utf8).write(to:script)
         precondition((try? linked.launch(dc)) == nil)
         print("PASS: lazy desktop MCP fixture, constrained files, no shell, changed entry rejected")

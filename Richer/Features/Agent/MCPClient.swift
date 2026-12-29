@@ -52,6 +52,8 @@ struct MCPTool: Identifiable {
     let schema: String
     let readOnly: Bool
     var taskSupport: String?
+    var returnsRun = false
+    var acceptsRunID = false
     var repeatableObservation = false
     var id: String { name }
 
@@ -76,11 +78,47 @@ final class MCPClient {
     private var snapshot: WindowSnapshot?
     var activity: PluginActivity?
     private var scopedDesktop: DesktopPlugin?
-    @MainActor func selectScopeIfNeeded() throws {
-        guard let kind = server.plugin, var desktop = server.desktop, desktop.scope.isEmpty,
-              scopedDesktop == nil else { return }
-        guard let url = DesktopPlugin.chooseTarget(kind) else { throw ToolFailure("Target selection cancelled.") }
-        desktop.scope = try DesktopPlugin.scopePath(kind,url)
+    private var projectRoot: FolderSource?
+
+    // Resolve local references before the common review, never from model-supplied paths.
+    @MainActor func prepareAction(_ name:String, _ args:Object, materials:[Material] = []) throws -> String? {
+        try selectScopeIfNeeded(name,args,materials:materials)
+        return reviewTarget(args)
+    }
+
+    @MainActor private func selectScopeIfNeeded(_ name:String, _ args:Object, materials:[Material] = []) throws {
+        guard let kind = server.plugin, var desktop = server.desktop else { return }
+        if kind == .cua {
+            if name == "list_windows" || name == "launch_app" {
+                if let app = args["app"] as? String, args.count == 1 {
+                    desktop.scope = try desktop.resolveApp(app)
+                } else if name == "list_windows", args.isEmpty {
+                    desktop.scope = scopedDesktop?.scope ?? desktop.scope
+                } else { throw ToolFailure("Specify only the app name or bundle ID.") }
+                snapshot = nil
+            } else {
+                desktop.scope = scopedDesktop?.scope ?? desktop.scope
+            }
+            guard !desktop.scope.isEmpty, try desktop.permits(URL(fileURLWithPath:desktop.scope)) else {
+                throw ToolFailure("Use list_windows with an app name or bundle ID first. Check access in Plugins.")
+            }
+        } else {
+            guard scopedDesktop == nil else { return }
+            if !desktop.scope.isEmpty {
+                projectRoot = try FolderSource(URL(fileURLWithPath:desktop.scope))
+                scopedDesktop = desktop
+                return
+            }
+            let projects = materials.filter { $0.directory != nil }
+            if projects.count == 1, let project = projects.first, let url = project.directory {
+                guard project.folder?.matches(url) == true else { throw ToolFailure("Project changed.") }
+                desktop.scope = try DesktopPlugin.scopePath(kind,url)
+            } else {
+                guard let url = DesktopPlugin.chooseTarget(kind) else { throw ToolFailure("Target selection cancelled.") }
+                desktop.scope = try DesktopPlugin.scopePath(kind,url)
+            }
+            projectRoot = try FolderSource(URL(fileURLWithPath:desktop.scope))
+        }
         scopedDesktop = desktop
     }
 
@@ -192,9 +230,13 @@ final class MCPClient {
                 guard let name = row["name"] as? String, !name.isEmpty, name.utf8.count <= 256,
                       let schema = row["inputSchema"] as? Object, !found.contains(where: { $0.name == name }),
                       found.count < 500 else { throw TaskIssue("Invalid or oversized MCP catalog.") }
+                let output = (row["outputSchema"] as? Object)?["properties"] as? Object
+                let input = schema["properties"] as? Object
                 found.append(MCPTool(name: name, hint: row["description"] as? String ?? "", schema: try Self.json(schema),
                     readOnly: MCPTool.declaresReadOnly(row["annotations"] as? Object),
-                    taskSupport: (row["execution"] as? Object)?["taskSupport"] as? String))
+                    taskSupport: (row["execution"] as? Object)?["taskSupport"] as? String,
+                    returnsRun:output?["run_id"] != nil && output?["status"] != nil,
+                    acceptsRunID:input?.count == 1 && input?["run_id"] != nil))
             }
             guard let cursor = page["nextCursor"] as? String, !cursor.isEmpty else {
                 return server.plugin == .web ? found.filter { PluginKind.webNames.contains($0.name) } : found
@@ -233,6 +275,10 @@ final class MCPClient {
             }
         case .cua, .commander:
             guard let desktop = scopedDesktop ?? server.desktop, !desktop.scope.isEmpty else { throw ToolFailure("Missing desktop scope.") }
+            if server.plugin == .cua {
+                try await desktop.validateApp(name,args:args)
+                if name == "launch_app" { return try await desktop.launchApp() }
+            }
             if process == nil {
                 process = try desktop.launch(server)
                 do {
@@ -241,6 +287,9 @@ final class MCPClient {
                         throw ToolFailure(String(localized:"Incompatible local plugin. Check the installed version."))
                     }
                 } catch { process = nil; throw error }
+            }
+            if let projectRoot, !projectRoot.matches(URL(fileURLWithPath:desktop.scope)) {
+                throw ToolFailure("Project changed.")
             }
             let scoped = server.plugin == .cua ? try await desktop.windowArguments(name,args) : try desktop.fileArguments(name,args)
             if server.plugin == .cua {
@@ -252,7 +301,21 @@ final class MCPClient {
                 snapshot = nil
             }
             let result = try await rpc("tools/call", ["name":name,"arguments":scoped])
-            if name == "get_window_state" { snapshot = WindowSnapshot(scoped, result) }
+            if name == "get_window_state" {
+                snapshot = WindowSnapshot(scoped, result)
+                if var tree = result["structuredContent"] as? Object, result["isError"] as? Bool != true {
+                    if let reason = tree["degraded_reason"] as? String, reason.contains("kAXErrorAPIDisabled") {
+                        throw ToolFailure(String(localized:"Allow Accessibility for Richer in System Settings, then retry."))
+                    }
+                    tree.removeValue(forKey:"timings_ms")
+                    if let rows = tree["elements"] as? [Object] {
+                        tree["elements"] = rows.map { row in
+                            row.filter { !["frame","actions","depth"].contains($0.key) }
+                        }
+                    }
+                    return ["structuredContent":tree]
+                }
+            }
             return result
         case nil: break
         }

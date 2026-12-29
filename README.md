@@ -80,9 +80,9 @@ Use **Installed** to disable or remove a plugin. Existing MCP connections and th
 
 **Approve for me** is on by default in **Settings → Plugins → Installed**. The current model independently reviews each proposed call against the request, recent context, target and risk. High-risk and uncertain calls need confirmation. CLI agents manage their native permissions. When they use a Richer plugin, the same setting applies and the default Richer model handles review.
 
-**Discover** can detect or install [Cua Driver](https://github.com/trycua/cua/blob/main/libs/cua-driver/README.md) and [Desktop Commander MCP](https://github.com/wonderwhy-er/DesktopCommanderMCP). Choose one app or project at setup or on first use each turn. See [connection and permission details](docs/connections.md).
+**Discover** can detect or install [Cua Driver](https://github.com/trycua/cua/blob/main/libs/cua-driver/README.md) and [Desktop Commander MCP](https://github.com/wonderwhy-er/DesktopCommanderMCP). Use **Install** once. Richer resolves apps by name and uses the attached project folder. **Access** lets you block apps or limit the target. See [connection and permission details](docs/connections.md).
 
-In **Settings → Plugins → Add plugin**, add a trusted Streamable HTTP or stdio server. Open **Tools → Connect** to check the connection. For HTTP, enter a bearer token or follow **Sign in with browser** when the server offers OAuth.
+In **Settings → Plugins → Add plugin**, add a trusted Streamable HTTP or stdio server. You can also paste an HTTPS MCP address into **Discover** and click **Install**. Use **Connect** on the installed row to check the connection. For HTTP, enter a bearer token or follow **Sign in with browser** when the server offers OAuth.
 
 Describe the task in chat. Richer and the integrated CLI agents can discover configured tools automatically. Review the destination and arguments when prompted. Some read-only operations can run automatically. Stopping a chat may leave a remote job running.
 

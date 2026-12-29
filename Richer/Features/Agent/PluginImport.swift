@@ -3,6 +3,18 @@ import UniformTypeIdentifiers
 
 // Declarative HTTP entries only. Never run a command or import credentials from a link.
 enum PluginImport {
+    static func remote(_ address:String, existing:[MCPServer]) throws -> MCPServer {
+        let endpoint = address.trimmingCharacters(in:.whitespacesAndNewlines)
+        let host = try PluginKind.publicHost(endpoint)
+        let name = host.split(separator:".").first.map(String.init) ?? host
+        let candidate = MCPServer(name:name,endpoint:endpoint)
+        try candidate.validate()
+        guard !existing.contains(where:{ $0.endpoint == endpoint || $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+            throw TaskIssue(String(localized:"A server name or address is already in use."))
+        }
+        return candidate
+    }
+
     static func decode(_ data:Data) throws -> [MCPServer] {
         let unsupported = TaskIssue(String(localized:"Choose a JSON file with HTTPS MCP servers only. Add local commands and credentials manually."))
         guard data.count <= 96000, let object = try JSONSerialization.jsonObject(with:data) as? AgentObject,
@@ -16,7 +28,7 @@ enum PluginImport {
                   entry["type"] == nil || ["http","streamable-http"].contains(entry["type"] as? String ?? ""),
                   let url = entry["url"] as? String else { throw unsupported }
             _ = try PluginKind.publicHost(url)
-            let server = MCPServer(name:key,endpoint:url,trustReadOnly:false)
+            let server = MCPServer(name:key,endpoint:url)
             try server.validate()
             return server
         }
@@ -79,7 +91,7 @@ struct PluginImportView: View {
                     }.frame(maxWidth:.infinity,alignment:.leading)
                 }.frame(maxHeight:230)
             }
-            Text("Review each address. Imported tools ask before running. Existing connections are preserved.")
+            Text("Review each address. Imported tools use your approval settings. Existing connections are preserved.")
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
                 Spacer()

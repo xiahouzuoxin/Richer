@@ -29,16 +29,17 @@ struct PluginSettings: View {
     @Environment(Coordinator.self) private var coordinator
     @Environment(\.openSettings) private var openSettings
     @AppStorage(TaskRuntime.approvalsKey) private var automaticApprovals = true
-    @State private var setup: PluginKind?
+    @State private var setup: MCPServer?
+    @State private var connecting: MCPServer?
     @State private var busy: PluginKind?
     @State private var job: Task<Void,Never>?
     @State private var shortcuts: [ShortcutChoice] = []
     @State private var choosing = false
+    @State private var address = ""
 
     private func install(_ plugin:PluginKind) {
         guard busy == nil else { return }
         error = ""
-        if plugin.isDesktop { setup = plugin; return }
         busy = plugin
         job = Task {
             defer { busy = nil; job = nil }
@@ -49,6 +50,7 @@ struct PluginSettings: View {
                     choosing = true
                 } else {
                     let candidate = try await plugin.install()
+                    try Task.checkCancellation()
                     if !registry.servers.contains(where:{ $0.plugin == plugin }) {
                         registry.servers.append(candidate)
                     }
@@ -74,7 +76,12 @@ struct PluginSettings: View {
                     .help(server.endpoint)
             }
             Spacer()
-            if server.oauth == true { Image(systemName:"person.crop.circle.badge.checkmark").foregroundStyle(.green).help("OAuth") }
+            if server.available, !server.local, server.plugin == nil {
+                Button(server.oauth == true ? "Reconnect" : "Connect") { connecting = server }
+            }
+            if server.desktop != nil {
+                Button("Access…") { setup = server }
+            }
             Toggle("Enabled",isOn:Binding(get:{ server.available },set:{ enabled in
                 var list = registry.servers
                 if let i = list.firstIndex(where:{ $0.id == server.id }) {
@@ -112,14 +119,7 @@ struct PluginSettings: View {
                 } else if plugin != .shortcut && registry.servers.contains(where: { $0.plugin == plugin }) {
                     Label("Installed",systemImage:"checkmark").foregroundStyle(.secondary)
                 } else {
-                    Button { install(plugin) } label: {
-                        switch plugin {
-                        case .cua, .commander: Text("Set up…")
-                        case .shortcut: Text("Choose…")
-                        case .web: Text("Connect")
-                        case .browser: Text("Install")
-                        }
-                    }.disabled(busy != nil)
+                    Button(plugin == .shortcut ? "Choose…" : "Install") { install(plugin) }.disabled(busy != nil)
                 }
             }.padding(.vertical,5)
         }
@@ -136,6 +136,18 @@ struct PluginSettings: View {
                     Text("Could not read saved connections. Changes are disabled.").foregroundStyle(.red)
                 } else if discover {
                     catalog
+                    HStack {
+                        TextField("HTTPS MCP server URL",text:$address)
+                        Button("Install") {
+                            do {
+                                let server = try PluginImport.remote(address,existing:registry.servers)
+                                registry.servers.append(server)
+                                address = ""
+                                error = ""
+                                discover = false
+                            } catch { self.error = error.localizedDescription }
+                        }.disabled(address.isEmpty || busy != nil)
+                    }
                 } else if registry.servers.isEmpty {
                     Button("Discover plugins") { discover = true }
                 } else {
@@ -175,12 +187,14 @@ struct PluginSettings: View {
         }.formStyle(.grouped).tint(.blue)
         .onAppear { if addServer && registry.valid { editing = MCPServer() } }
         .onDisappear { job?.cancel() }
-        .sheet(item:$setup) { kind in
-            DesktopSetup(kind:kind) { server in
-                if !registry.servers.contains(where:{ $0.plugin == kind }) {
-                    registry.servers.append(server)
-                }
-                discover = false
+        .sheet(item:$connecting) { MCPTools(server:$0,autoConnect:true) }
+        .sheet(item:$setup) { original in
+            DesktopSetup(original:original) { server in
+                var list = registry.servers
+                guard let index = list.firstIndex(of:original) else { return }
+                PluginActivity.revoke(original.id)
+                list[index] = server
+                registry.servers = list
             }
         }
         .sheet(isPresented:$choosing,onDismiss:{ shortcuts = [] }) {
@@ -320,9 +334,8 @@ struct MCPServerEditor: View {
             value.oauthClientID = value.oauthClientID?.trimmingCharacters(in:.whitespacesAndNewlines)
             let changed = old.map { $0.endpoint != value.endpoint || $0.local != value.local || $0.arguments != value.arguments || $0.oauthClientID != value.oauthClientID } ?? false
             // Bind grants and credentials to this precise endpoint.
-            if changed { value.id = UUID(); value.trustReadOnly = false }
+            if changed { value.id = UUID() }
             if old?.hasToken == true && (!token.isEmpty || forget) {
-                value.trustReadOnly = false
                 value.credentialRevision = UUID()
             }
             value.hasToken = !value.local && !forget && (!token.isEmpty || (!changed && old?.hasToken == true))
@@ -344,7 +357,9 @@ struct MCPServerEditor: View {
 }
 
 struct MCPTools: View {
-    init(server: MCPServer? = nil, connection: MCPClient? = nil) {
+    let autoConnect: Bool
+    init(server: MCPServer? = nil, connection: MCPClient? = nil, autoConnect:Bool = false) {
+        self.autoConnect = autoConnect
         self.server = server ?? connection?.server
         _client = State(initialValue: connection)
         _tools = State(initialValue: connection?.tools ?? [])
@@ -424,7 +439,7 @@ struct MCPTools: View {
                             Button("Run tool") {
                                 perform {
                                     guard registry.servers.contains(client.server), client.server == current else { throw CancellationError() }
-                                    try client.selectScopeIfNeeded()
+                                    _ = try client.prepareAction(tool.name,MCPClient.arguments(args))
                                     result = try await client.call(tool.name, arguments: args)
                                 }
                             }.buttonStyle(.borderedProminent)
@@ -444,6 +459,7 @@ struct MCPTools: View {
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }.padding(20).frame(width: 540).richerSurface()
+        .onAppear { if autoConnect, let current { connect(current) } }
         .onChange(of: current?.id) { reset() }
         .onChange(of: name) { args = "{}"; result = ""; error = "" }
         .onDisappear { reset() }
@@ -457,7 +473,14 @@ struct MCPTools: View {
     private func connect(_ server: MCPServer) {
         reset()
         perform {
-            do { try await load(server) }
+            do {
+                if autoConnect, server.oauth == true {
+                    var probe = server
+                    probe.oauth = nil
+                    probe.hasToken = false
+                    try await load(probe)
+                } else { try await load(server) }
+            }
             catch let challenge as MCPLoginRequired {
                 let flow = try await MCPOAuth.discover(server,challenge:challenge)
                 try Task.checkCancellation()
@@ -481,7 +504,6 @@ struct MCPTools: View {
             try Task.checkCancellation()
             guard registry.servers.contains(server) else { throw CancellationError() }
             var saved = server
-            if server.hasToken { saved.trustReadOnly = false }
             saved.credentialRevision = UUID()
             saved.hasToken = true
             saved.oauth = true
@@ -514,80 +536,93 @@ struct MCPTools: View {
 }
 
 private struct DesktopSetup: View {
-    let kind: PluginKind
+    let original: MCPServer
     let save: (MCPServer) -> Void
+    private var kind: PluginKind { original.plugin! }
     @Environment(\.dismiss) private var dismiss
-    @State private var scanning = true
     @State private var binary: URL?
     @State private var target: URL?
+    @State private var blocked: [String] = []
     @State private var error = ""
-    @State private var job:Task<Void,Never>?
-
-    private func choose(program: Bool) {
-        if program {
-            let panel = NSOpenPanel()
-            panel.resolvesAliases = false
-            if panel.runModal() == .OK { binary = panel.url }
-        } else if let url = DesktopPlugin.chooseTarget(kind) { target = url }
-        error = ""
-    }
+    @State private var job: Task<Void,Never>?
+    @State private var trusted = false
 
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
             Label(kind.title,systemImage:kind.icon).font(.title2.bold())
-            Text(verbatim:kind.summary)
-            Link("Official installation guide",destination:kind.documentation)
-            Text("Connect only software you trust. It runs as your macOS user. Richer limits tool requests, not the program itself. Leave the target blank to choose it on first use each turn.").foregroundStyle(.secondary)
-            if scanning || job != nil {
-                ProgressView().controlSize(.small)
-            } else if let binary {
-                HStack {
-                    Label(binary.path,systemImage:"checkmark.circle").lineLimit(1).truncationMode(.middle).help(binary.path)
-                    Button("Change…") { choose(program:true) }
+            if kind == .cua {
+                if trusted {
+                    Label("Accessibility enabled",systemImage:"checkmark.circle")
+                } else {
+                    Link("Allow Accessibility for Richer…",destination:URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
                 }
-            } else {
-                let installer = DesktopInstaller(kind:kind)
-                Text(verbatim:kind == .cua ? "GitHub · trycua/cua · " + installer.version :
-                    "npm · @wonderwhy-er/desktop-commander " + installer.version + " + Node.js " + DesktopInstaller.nodeVersion)
-                Text("Installed privately for Richer. No changes to your shell or system programs.").font(.caption).foregroundStyle(.secondary)
-                Button("Choose program…") { choose(program:true) }.buttonStyle(.link)
-            }
-            HStack {
-                Button { choose(program:false) } label: {
-                    if kind == .cua { Text("Choose app…") } else { Text("Choose project…") }
+                Text("Apps are selected by name for each task. Blocked apps cannot be controlled through this plugin.")
+                Button("Block app…") {
+                    if let url = DesktopPlugin.chooseTarget(kind,blocking:true), let id = Bundle(url:url)?.bundleIdentifier,
+                       !blocked.contains(id) { blocked.append(id) }
                 }
-                if let target {
-                    Text(verbatim:target.path).lineLimit(1).truncationMode(.middle)
-                    Button { self.target = nil } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain).help("Clear")
-                } else { Text("Choose on first use").foregroundStyle(.secondary) }
+                if !blocked.isEmpty {
+                    List(blocked,id:\.self) { id in
+                        HStack {
+                            Text(verbatim:id).lineLimit(1)
+                            Spacer()
+                            Button("Unblock") { blocked.removeAll { $0 == id } }
+                        }
+                    }.frame(height:100)
+                }
+            } else { Text("Uses the attached project folder. If unclear, Richer asks you to choose one.") }
+            DisclosureGroup("Advanced") {
+                VStack(alignment:.leading,spacing:10) {
+                    HStack {
+                        Button(kind == .cua ? "Choose app…" : "Choose project…") {
+                            if let url = DesktopPlugin.chooseTarget(kind) { target = url }
+                        }
+                        if let target {
+                            Text(verbatim:target.path).lineLimit(1).truncationMode(.middle)
+                            Button("Clear") { self.target = nil }
+                        } else { Text("Automatic").foregroundStyle(.secondary) }
+                    }
+                    HStack {
+                        Button("Choose program…") {
+                            let panel = NSOpenPanel()
+                            panel.resolvesAliases = false
+                            if panel.runModal() == .OK { binary = panel.url }
+                        }
+                        Text(verbatim:binary?.path ?? original.endpoint).lineLimit(1).truncationMode(.middle)
+                    }
+                    Text("Only choose trusted programs. They run with your macOS user permissions.").font(.caption)
+                    Link("Official installation guide",destination:kind.documentation)
+                }.padding(.top,8)
             }
             if !error.isEmpty { Text(verbatim:error).foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button("Cancel") { job?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
-                Button(binary == nil ? "Install & Connect" : "Connect") {
-                    let selected = binary
-                    let scope = target
+                Button("Save") {
                     job = Task {
                         defer { job = nil }
                         do {
-                            let program:URL
-                            if let selected { program = selected }
-                            else { program = try await DesktopInstaller(kind:kind).install() }
+                            var updated = original
+                            if let binary {
+                                let linked = try await DesktopPlugin.link(kind,binary:binary,target:target)
+                                updated.endpoint = linked.endpoint
+                                updated.desktop = linked.desktop
+                            }
+                            updated.desktop?.scope = try target.map { try DesktopPlugin.scopePath(kind,$0) } ?? ""
+                            updated.desktop?.blockedApps = blocked.isEmpty ? nil : blocked
                             try Task.checkCancellation()
-                            binary = program
-                            let server = try await DesktopPlugin.link(kind,binary:program,target:scope)
-                            try Task.checkCancellation()
-                            save(server)
+                            save(updated)
                             dismiss()
                         } catch { self.error = error.localizedDescription }
                     }
-                }.disabled(scanning || job != nil).keyboardShortcut(.defaultAction)
+                }.disabled(job != nil).keyboardShortcut(.defaultAction)
             }
-        }.padding(22).frame(width:480).richerSurface().task {
-            let found = await DesktopPlugin.detect(kind)
-            if binary == nil { binary = found }
-            scanning = false
+        }.padding(22).frame(width:480).richerSurface().onAppear {
+            if let scope = original.desktop?.scope, !scope.isEmpty { target = URL(fileURLWithPath:scope) }
+            blocked = original.desktop?.blockedApps ?? []
+            trusted = AXIsProcessTrusted()
+        }.onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
+            trusted = AXIsProcessTrusted()
         }.onDisappear { job?.cancel() }
     }
 }

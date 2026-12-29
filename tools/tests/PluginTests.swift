@@ -1,8 +1,16 @@
 import Foundation
 @testable import Richer
 
+private struct NoNetwork: LLMClient {
+    var supportsTools:Bool { true }
+    func stream(_ request:LLMRequest) -> AsyncThrowingStream<TextDelta,Error> {
+        fatalError("Home search must require human approval")
+    }
+}
+
 @main struct PluginTests {
     @MainActor static func main() async throws {
+        try await testSearch()
         let suite = "test.richer.plugins." + UUID().uuidString
         let defaults = UserDefaults(suiteName:suite)!
         defer { defaults.removePersistentDomain(forName:suite) }
@@ -258,5 +266,67 @@ import Foundation
         } catch { precondition((error as? URLError)?.code == .timedOut) }
         precondition(started.duration(to:.now) < .seconds(2))
         print("PASS: scoped shortcut, constrained browser operations, integrity check, plugin timeout")
+    }
+}
+
+extension PluginTests {
+    @MainActor static func testSearch() async throws {
+        let server = try await PluginKind.fileSearch.install()
+        let suite = "test.search." + UUID().uuidString
+        let prefs = UserDefaults(suiteName:suite)!
+        defer { prefs.removePersistentDomain(forName:suite) }
+        var desktop = PluginKind.cua.preset()
+        desktop.endpoint = "/usr/bin/true"
+        desktop.desktop = DesktopPlugin(scope:"",digest:Data(),node:nil,nodeDigest:nil)
+        prefs.set(try JSONEncoder().encode([server,desktop]),forKey:MCPServer.key)
+        let store = ProviderStore(defaults:prefs)
+        let config = ProviderConfig(id:UUID(),kind:.ollama,label:"Fixture",baseURL:"http://localhost:11434",defaultModel:"test",keychainKeyId:nil)
+        store.add(config)
+        let vm = InputViewModel(providerStore:store,library:SkillLibrary(defaults:prefs),toolDefaults:prefs)
+        vm.session.override = config
+        vm.session.lastProvider = config
+        vm.inputText = "搜一下用户目录，看看有哪些Receipt"
+        let plan = try vm.session.makePlan(vm)
+        let ready = try await plan.runtime!.prepare(plan,client:NoNetwork(),session:vm.session)
+        guard let loop = ready.loop else { fatalError("Missing search loop") }
+        precondition(loop.isEmpty && ready.requests[0].tools.contains { $0.name.hasSuffix("_find_local_names") })
+        var request = ready.requests[0]
+        let instructions = request.messages[0].content
+        precondition(!instructions.contains("Spotlight") && !instructions.contains("find_local_names"))
+        let ordinary = try await loop.reconsider("Here is an answer.",request:&request)
+        let retry = try await loop.reconsider("目前没有访问本机 Finder 的权限",request:&request)
+        let again = try await loop.reconsider("I don't have access",request:&request)
+        precondition(!ordinary && retry && !again && request.tools.contains { $0.name.hasSuffix("_launch_app") })
+        precondition(request.messages[0].content == instructions && vm.session.toolRecords.isEmpty)
+        print("PASS: unverified refusal expands local capabilities once with no execution or prompt changes")
+        var prompted = false
+        vm.session.grantChanged = { [weak vm] in
+            guard let grant = vm?.session.grant else { return }
+            precondition(grant.detail.contains("Receipt") && grant.detail.contains("~") && grant.taskRead == nil)
+            prompted = true
+            Task { @MainActor in vm?.session.skipPlugin(grant.id) }
+        }
+        do {
+            _ = try await loop.invoke(0,["query":"Receipt"])
+            fatalError("Skipped search must not execute")
+        } catch is ToolFailure {}
+        precondition(prompted && vm.session.toolRecords.isEmpty)
+        print("PASS: direct name search visible in Ask, mandatory authorization and skip before execution")
+        let root = try PluginProcess.directory()
+        defer { try? FileManager.default.removeItem(at:root) }
+        let file = root.appendingPathComponent("Test-receipt.txt")
+        try Data("fixture".utf8).write(to:file)
+        for invalid in ["*","../Receipt","-live","A\nB"] {
+            precondition((try? LocalNameSearch.term(["query":invalid])) == nil)
+        }
+        precondition((try? LocalNameSearch.term(["query":"Receipt","path":"/"])) == nil)
+        precondition(LocalNameSearch.match(file.path,root:root.path,query:"Receipt") == "~/Test-receipt.txt")
+        for path in ["/outside/Receipt",root.path+"/.private/Receipt",root.path+"/Library/Receipt",root.path+"/Receipt/x.txt"] {
+            precondition(LocalNameSearch.match(path,root:root.path,query:"Receipt") == nil)
+        }
+        let output = try await LocalNameSearch.run(["query":"Receipt"],root:root)
+        let hits = try MCPClient.arguments(output)["matches"] as! [String]
+        precondition(hits.allSatisfy { $0 == "~/Test-receipt.txt" })
+        print("PASS: Spotlight restricted to synthetic directory, filtered paths and safe arguments. Indexed hits:",hits.count)
     }
 }

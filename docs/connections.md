@@ -56,6 +56,8 @@ Approval diagnostics record elapsed time and scoped reuse. ChatGPT also reports 
 
 Opening a visible page hands the URL to your own Google Chrome. Your existing browser profile and normal history apply. Richer does not read the resulting tab. Background automation uses a separate profile that closes after the turn.
 
+**Find files** uses Spotlight to search for a literal name fragment in your home folder. Each agent search asks before sharing up to 50 matching relative paths with the selected model. Hidden paths and Library are excluded. The plugin does not read contents or control Finder. Unindexed or protected items may be missing. An empty result is not proof that a file does not exist.
+
 ### Optional desktop plugins
 
 Choose **Discover → Install**. Richer reuses a verified Cua installation or its managed Commander runtime. Otherwise it downloads a private copy under Richer’s Application Support folder. Cua uses a checksum-pinned release and macOS signature verification. Desktop Commander uses a pinned npm archive and private Node runtime. npm resolves dependencies with lifecycle scripts disabled. No shell profile edits or system-wide installs. Use **Access → Advanced** to restrict the target or override the executable. The catalog uses local descriptions. The first approved action starts the stdio connection. Entry points and Node are checked by SHA-256. These checks do not sandbox third-party code. Connect only trusted programs.

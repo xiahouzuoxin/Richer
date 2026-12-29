@@ -18,6 +18,20 @@ struct MCPServer: Identifiable, Codable, Equatable {
     var account: String { "mcp." + id.uuidString + (oauth == true ? ".oauth" : "") }
     static let key = "richer.mcp.servers.v1"
 
+    // Static schemas only. Expanding this catalog never starts a program,
+    // requests credentials or contacts a remote service.
+    var localCatalog: [MCPTool]? {
+        switch plugin {
+        case .fileSearch: [LocalNameSearch.tool]
+        case .browser: BrowserTurn.tools
+        case .shortcut: [ShortcutChoice.tool]
+        case .cua: DesktopPlugin.tools(.cua)
+        case .commander: DesktopPlugin.tools(.commander)
+        default: nil
+        }
+    }
+    var exposesDirectTool: Bool { plugin == .fileSearch }
+
     func validate() throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TaskIssue("Enter a server name.") }
         guard available else { throw TaskIssue("Plugin disabled.") }
@@ -54,6 +68,7 @@ struct MCPTool: Identifiable {
     var taskSupport: String?
     var returnsRun = false
     var acceptsRunID = false
+    var requiresConfirmation = false
     var repeatableObservation = false
     var id: String { name }
 
@@ -82,6 +97,10 @@ final class MCPClient {
 
     // Resolve local references before the common review, never from model-supplied paths.
     @MainActor func prepareAction(_ name:String, _ args:Object, materials:[Material] = []) throws -> String? {
+        if server.plugin == .fileSearch {
+            _ = try LocalNameSearch.term(args)
+            return String(localized:"Home folder (~) · Share matching file and folder paths only")
+        }
         try selectScopeIfNeeded(name,args,materials:materials)
         return reviewTarget(args)
     }
@@ -199,12 +218,7 @@ final class MCPClient {
 
     func connect() async throws -> [MCPTool] {
         try server.validate()
-        if server.plugin == .browser { tools = BrowserTurn.tools; return tools }
-        if server.plugin == .shortcut { tools = [ShortcutChoice.tool]; return tools }
-        if let kind = server.plugin, kind.isDesktop {
-            tools = DesktopPlugin.tools(kind)
-            return tools
-        }
+        if let catalog = server.localCatalog { tools = catalog; return catalog }
         if server.local {
             process = try AgentPipe(binary:URL(fileURLWithPath:server.endpoint),
                                     arguments:server.arguments.split(separator:"\n").map(String.init),
@@ -270,6 +284,9 @@ final class MCPClient {
         guard let tool = tools.first(where: { $0.name == name }) else { throw TaskIssue("Unknown MCP tool.") }
         let args = try Self.arguments(arguments)
         switch server.plugin {
+        case .fileSearch:
+            let result = try await LocalNameSearch.run(args)
+            return ["content":[["type":"text","text":result]]]
         case .browser:
             if name == "open_in_chrome" {
                 let receipt = try await BrowserTurn.openInChrome(args)

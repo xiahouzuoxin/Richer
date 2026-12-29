@@ -50,7 +50,7 @@ struct DesktopPlugin: Codable, Equatable {
         guard try permits(url) else { throw ToolFailure("App unavailable.") }
         let app = try await NSWorkspace.shared.openApplication(at:url,configuration:.init())
         guard app.bundleURL?.resolvingSymlinksInPath().path == scope else { throw ToolFailure("App changed.") }
-        return ["content":[["type":"text","text":"Opened " + url.lastPathComponent + ". List its windows next."]]]
+        return ["content":[["type":"text","text":"macOS accepted the launch of " + url.lastPathComponent + ". Window visibility is unverified. List its windows to check."]]]
     }
 
     var targetName: String? { scope.isEmpty ? nil : (scope as NSString).lastPathComponent }

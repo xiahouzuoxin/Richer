@@ -76,7 +76,7 @@ struct ToolFailure: LocalizedError {
         let turn = session.chat.latestID
         var reused = false
         let skill = session.lastSkill?.id ?? session.skill.id
-        if runtime.automaticApprovals && server.trustReadOnly != false, let target = reviewScope {
+        if !tool.requiresConfirmation && runtime.automaticApprovals && server.trustReadOnly != false, let target = reviewScope {
             let policy = reviewer.flatMap { model in
                 session.lastProvider.map { ActionReview(client:model,model:$0.defaultModel) }
             } ?? bridgeReview?()

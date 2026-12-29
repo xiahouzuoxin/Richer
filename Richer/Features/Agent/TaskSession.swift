@@ -765,6 +765,12 @@ final class TaskSession {
                             work.requests[0] = request
                             continue
                         }
+                        if work.step == 0, work.requests.count == 1, self.pictures.isEmpty,
+                           let loop = work.loop, try await loop.reconsider(answer,request:&request) {
+                            self.output = ""
+                            work.requests[0] = request
+                            continue
+                        }
                         if work.step == 0, work.requests.count == 2, !request.exchanges.isEmpty {
                             work.requests[1].exchanges = request.exchanges
                         }

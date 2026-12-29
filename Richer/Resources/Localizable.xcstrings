@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Find files": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "查找文件"}}}},
+    "Search indexed names in your home folder. Always asks before sharing matching paths.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在个人目录中搜索已索引的文件和文件夹名称。每次共享匹配路径前都会询问你。"}}}},
+    "Home folder (~) · Share matching file and folder paths only": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "个人目录 (~) · 仅共享匹配的文件和文件夹路径"}}}},
     "Allow read for this task": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "本次任务允许此读取"}}}},
     "Use an exact app name or bundle ID. Check access in Plugins.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请使用准确的应用名称或标识符，并检查插件的访问设置。"}}}},
     "Choose an app to block.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择要禁止访问的应用。"}}}},

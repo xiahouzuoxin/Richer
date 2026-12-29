@@ -79,6 +79,10 @@ Open **Settings → Plugins → Discover**. Connect **Search & read the web** to
 Use **Installed** to disable or remove a plugin. Existing MCP connections and their credentials stay in place. **Add plugin** also accepts HTTPS server definitions from a local or remote mcp.json file. Install reusable instructions from SKILL.md and manage them under **Skills**.
 
 
+**Approve for me** is on by default in **Settings → Plugins → Installed**. Turn it off for manual review of each agent tool call. Public web lookups can continue across turns. Attachments, mixed tool sources and sensitive arguments can still trigger a prompt.
+
+**Discover** also links [Cua Driver](https://github.com/trycua/cua/blob/main/libs/cua-driver/README.md) to one app or [Desktop Commander MCP](https://github.com/wonderwhy-er/DesktopCommanderMCP) to one project. Both require a separate installation and explicit approval before use. See [connection and permission details](docs/connections.md).
+
 In **Settings → Plugins → Add plugin**, add a trusted Streamable HTTP or stdio server. Open **Tools → Connect** to check the connection. For HTTP, enter a bearer token or follow **Sign in with browser** when the server offers OAuth.
 
 Describe the task in chat. Richer and the integrated CLI agents can discover configured tools automatically. Review the destination and arguments when prompted. Some read-only operations can run automatically. Stopping a chat may leave a remote job running.

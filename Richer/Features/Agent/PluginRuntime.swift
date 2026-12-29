@@ -4,12 +4,18 @@ import CryptoKit
 // A plugin can expose a remote MCP connection or a small, fixed native adapter.
 // Keep using MCPServer.id for credentials, permissions and in-flight invalidation.
 enum PluginKind: String, Codable, CaseIterable, Identifiable {
-    case web, browser, shortcut
+    case web, browser, shortcut, cua, commander
+    var isDesktop: Bool { self == .cua || self == .commander }
+    var documentation: URL {
+        URL(string:self == .cua ? "https://cua.ai/docs/cua-driver" : "https://github.com/wonderwhy-er/DesktopCommanderMCP")!
+    }
     var id: Self { self }
     var title: String {
         switch self {
         case .web: String(localized:"Search & read the web")
         case .browser: String(localized:"Browser automation")
+        case .cua: "Cua Driver"
+        case .commander: "Desktop Commander MCP"
         case .shortcut: String(localized:"Apple Shortcuts")
         }
     }
@@ -17,6 +23,8 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .web: "globe"
         case .browser: "safari"
+        case .cua: "macwindow"
+        case .commander: "folder.badge.gearshape"
         case .shortcut: "square.stack.3d.up"
         }
     }
@@ -24,6 +32,8 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .web: String(localized:"Parallel · Search public information and read pages. Queries and URLs go to Parallel.")
         case .browser: String(localized:"agent-browser · Operate a separate Chrome session on one site per turn. Requires Chrome.")
+        case .cua: String(localized:"Inspect windows, click controls and edit fields in one app. Requires Cua Driver and Accessibility.")
+        case .commander: String(localized:"Read and edit files in one project. Requires Desktop Commander and Node.js. No shell access.")
         case .shortcut: String(localized:"Choose a shortcut. Richer asks before running it with text input.")
         }
     }
@@ -37,6 +47,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .web: server.endpoint = Self.webEndpoint
         case .browser: server.endpoint = BrowserPackage.binary.path
+        case .cua, .commander: server.trustReadOnly = false
         case .shortcut: server.endpoint = "/usr/bin/shortcuts"
         }
         return server
@@ -49,6 +60,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
             let tools = try await MCPClient(server).connect()
             guard Set(tools.map(\.name)) == Self.webNames else { throw TaskIssue("Parallel tools unavailable.") }
         case .browser: try await BrowserPackage.install()
+        case .cua, .commander: throw TaskIssue("Select the installed executable.")
         case .shortcut: throw TaskIssue("Choose a shortcut.")
         }
         try Task.checkCancellation()
@@ -71,6 +83,8 @@ extension MCPServer {
         switch plugin {
         case .web: "Parallel: search current public information or read public URLs. Cite source links."
         case .browser: "Interact with one public website in isolated Chrome. Prefer web search for facts."
+        case .cua: "Inspect and operate windows of " + ((desktop?.scope ?? "") as NSString).lastPathComponent
+        case .commander: "Read and edit files relative to " + ((desktop?.scope ?? "") as NSString).lastPathComponent
         case .shortcut: "Run the user-approved Apple shortcut: " + name
         case nil: name
         }

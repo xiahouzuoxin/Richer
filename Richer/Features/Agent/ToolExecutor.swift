@@ -9,6 +9,7 @@ struct ToolFailure: LocalizedError {
 @MainActor final class ToolExecutor {
     typealias Object = MCPClient.Object
     private var calls = Set<String>()
+    private var declined = Set<UUID>()
     private var attempts = 0
     var completedRuns = [String: String]()
     private(set) var pendingGrant: UUID?
@@ -23,6 +24,7 @@ struct ToolFailure: LocalizedError {
                 destination: String, runtime: TaskRuntime) async throws -> String {
         try runtime.verify()
         let server = client.server
+        guard !declined.contains(server.id) else { throw ToolFailure("Plugin declined for this turn.") }
         let monitor = client.tools.first { $0.name == "get_run" }
         let submit = tool.name == "ask_data_copilot" && monitor != nil
         guard runtime.servers.contains(server) else { throw TaskIssue("Connection changed.") }
@@ -35,7 +37,9 @@ struct ToolFailure: LocalizedError {
         let prefix = server.id.uuidString + ":"
         let signature = prefix + tool.name + ":" + args
         // A click or a page update can change the same observation's result.
-        let observe = server.plugin == .browser && tool.name == "snapshot"
+        let observe = (server.plugin == .browser && tool.name == "snapshot") ||
+            (server.plugin == .cua && ["list_windows","get_window_state"].contains(tool.name)) ||
+            (server.plugin == .commander && ["list_directory","read_file"].contains(tool.name))
         guard observe || calls.insert(signature).inserted else {
             throw ToolFailure("Already attempted this exact action. Use its previous result or explain what is missing. Do not resubmit.")
         }
@@ -45,7 +49,7 @@ struct ToolFailure: LocalizedError {
         var trusted = decision.trusted || (runtime.folders.isEmpty && server.trustReadOnly != false &&
             (server.trustReadOnly == true || !session.hasPrivateContext) &&
             tool.readOnly && (!submit || (server.trustReadOnly == true && monitor?.readOnly == true)))
-        if !trusted && decision.review {
+        if runtime.automaticApprovals && !trusted && decision.review {
             trusted = await policy.reviewAnalysis(arguments, session:session)
             try runtime.verify()
         }
@@ -53,18 +57,37 @@ struct ToolFailure: LocalizedError {
             let id = UUID()
             pendingGrant = id
             defer { pendingGrant = nil }
-            try await session.authorize(title, detail: detail, destination: server.endpoint + " → " + destination, id: id)
+            do {
+                try await session.authorize(title, detail:detail, destination:server.endpoint + " → " + destination,
+                                            id:id, canSkip:server.plugin?.isDesktop == true)
+            } catch let error as ToolFailure {
+                declined.insert(server.id)
+                throw error
+            }
             try runtime.verify()
         }
-        if server.plugin == .web || server.plugin == .browser {
-            // A public search must not silently receive data from internal or local tools.
-            let internalData = session.toolRecords.contains { !$0.name.hasPrefix(server.displayName + " · ") }
-                || session.chat.contextTurns.contains { $0.tools?.isEmpty == false }
-            if internalData { trusted = false }
+        let internet = server.plugin == .web || server.plugin == .browser
+        if internet {
+            // Bind provenance to the configured UUID. Names are editable and localized.
+            let clean = runtime.folders.isEmpty && !session.hasPrivateContext &&
+                session.chat.isPublicContext(for:server.id, current:session.toolRecords)
+            if !clean || !runtime.automaticApprovals || server.trustReadOnly == false {
+                trusted = false
+            } else if server.plugin == .web {
+                switch WebReview.classify(tool.name,arguments,session.lastInput) {
+                case .allow: trusted = true
+                case .ask: trusted = false
+                case .review:
+                    trusted = await policy.reviewWeb(args,session:session)
+                    try runtime.verify()
+                }
+            }
         }
-        if server.plugin == .shortcut || (server.plugin == .browser && !tool.readOnly) { trusted = false }
+        if !runtime.automaticApprovals || server.plugin?.isDesktop == true ||
+            server.plugin == .shortcut || (server.plugin == .browser && !tool.readOnly) { trusted = false }
         if !trusted {
             var detail = args
+            if let scope = server.desktop?.scope { detail = scope + "\n" + args }
             if let target = client.browserTarget(arguments) { detail = target + "\n" + detail }
             if submit {
                 detail += "\n" + String(localized:"Includes status checks for this run (get_run).")
@@ -74,7 +97,7 @@ struct ToolFailure: LocalizedError {
         }
         session.markToolUse()
         let record = session.toolRecords.count
-        session.toolRecords.append(.init(name: label, status: "failed"))
+        session.toolRecords.append(.init(name: label, publicSource: (server.plugin == .browser || (internet && trusted)) ? server.id : nil, status: "failed"))
         func finished(_ output: String) -> String {
             if session.toolRecords.indices.contains(record) { session.toolRecords[record].status = "completed" }
             return output

@@ -2157,6 +2157,8 @@ extension AgentTests {
         print("PASS: direct aggregate query grammar excludes external actions and raw rows")
         let candidate = ["message":"过去七天的转化率趋势"]
         let allow = AnalyticsPolicy(reviewer:ApprovalFixture(reply:"ALLOW"))
+        let acceptedWeb = await allow.reviewWeb("public test",session:check)
+        precondition(acceptedWeb)
         let accepted = await allow.reviewAnalysis(candidate,session:check)
         precondition(accepted)
         for args in [["message":"创建仪表盘"],["message":"export users"],["message":"chart","session_id":"other"]] {

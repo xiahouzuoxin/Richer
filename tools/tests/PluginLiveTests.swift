@@ -70,6 +70,7 @@ import Foundation
         vm.session.override = config
         vm.inputText = "Public test"
         let plan = try vm.session.makePlan(vm)
+        vm.session.lastInput = plan.input
         guard let runtime = plan.runtime else { throw TaskIssue("Missing runtime") }
         loop = AgentLoop(runtime:runtime,session:vm.session,destination:"Fixture",reviewer:OllamaProvider())
         var request = plan.requests[0]

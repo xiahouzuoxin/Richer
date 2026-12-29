@@ -68,6 +68,7 @@ final class InputViewModel {
     let providerStore: ProviderStore
     private let toolDefaults: UserDefaults
     @ObservationIgnored private var cachedServers: (data:Data, servers:[MCPServer])?
+    var automaticApprovals: Bool { toolDefaults.object(forKey:TaskRuntime.approvalsKey) as? Bool ?? true }
     var mcpServers: [MCPServer] {
         guard let data = toolDefaults.data(forKey:MCPServer.key) else {
             cachedServers = nil

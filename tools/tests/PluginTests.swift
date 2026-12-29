@@ -54,6 +54,98 @@ import Foundation
         catch { precondition(error.localizedDescription == "Unknown MCP tool.") }
         let temp = try PluginProcess.directory()
         defer { try? FileManager.default.removeItem(at:temp) }
+        let weather: AgentObject = ["objective":"Current local date and today's weather downtown Los Angeles high low precipitation today",
+            "search_queries":["Los Angeles CA weather today","site:forecast.weather.gov Los Angeles downtown today","Los Angeles local time today"]]
+        precondition(WebReview.classify("web_search",weather,"洛杉矶天气") == .allow)
+        precondition(WebReview.classify("web_search",["search_queries":["password=abc"]],"weather") == .ask)
+        precondition(WebReview.classify("web_search",["search_queries":["a"],"extra":true],"a") == .ask)
+        precondition(WebReview.classify("web_fetch",["urls":["https://example.com/?private=xyz"]],"a") == .ask)
+        precondition(WebReview.classify("web_search",["search_queries":[String(repeating:"a ",count:100)]],"a") == .review)
+        precondition(vm.automaticApprovals)
+        defaults.set(false,forKey:TaskRuntime.approvalsKey)
+        precondition(!vm.automaticApprovals)
+        print("PASS: weather fast path, manual override, sensitive and ambiguous web lookups")
+        let scoped:AgentObject = ["pid":Int32(8),"window_id":UInt32(7)]
+        let snapshot = WindowSnapshot(scoped,["structuredContent":["snapshot_id":"s0000002a"]])!
+        let click:AgentObject = ["pid":Int32(8),"element_token":"s0000002a:11"]
+        precondition(snapshot.matches(click,7) && !snapshot.matches(click,8))
+        precondition(!snapshot.matches(["pid":Int32(8),"element_token":"s1234:0"],7))
+        precondition(DesktopPlugin.tools(.cua).map(\.name) == ["list_windows","get_window_state","click","set_value"])
+        print("PASS: Cua token bound to selected window and snapshot, no arbitrary keyboard or screenshot tools")
+        let root = temp.resolvingSymlinksInPath()
+        let script = root.appendingPathComponent("mock.py")
+        let marker = root.appendingPathComponent("started")
+        let fixture = """
+        import sys, json, pathlib
+        pathlib.Path(__file__).with_name("started").touch()
+        for line in sys.stdin:
+            req=json.loads(line)
+            if "id" not in req: continue
+            if req["method"]=="initialize":
+                result={"protocolVersion":"2025-06-18","capabilities":{"tools":{}}}
+            elif req["method"]=="tools/list":
+                result={"tools":[{"name":name,"inputSchema":{"type":"object"}} for name in ("list_directory","edit_block","read_file","start_process")]}
+            else:
+                args=req["params"]["arguments"]
+                assert args["path"]==__file__ and args["isUrl"]==False and args["length"]==120
+                result={"content":[{"type":"text","text":"fixture"}]}
+            print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":result}),flush=True)
+        """
+        try Data(fixture.utf8).write(to:script)
+        try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:script.path)
+        var dc = PluginKind.commander.preset()
+        dc.endpoint = script.path
+        let python = "/usr/bin/python3"
+        let linked = try DesktopPlugin(scope:root.path,digest:DesktopPlugin.fingerprint(script.path),node:python,nodeDigest:DesktopPlugin.fingerprint(python))
+        dc.desktop = linked
+        let localClient = MCPClient(dc)
+        let list = try await localClient.connect()
+        precondition(!FileManager.default.fileExists(atPath:marker.path) && list.count == 3 && !list.contains { $0.readOnly || $0.name == "start_process" })
+        let prefs = UserDefaults(suiteName:suite)!
+        prefs.set(try JSONEncoder().encode([dc]),forKey:MCPServer.key)
+        let config = ProviderConfig(id:UUID(),kind:.ollama,label:"Fixture",baseURL:"http://localhost:11434",defaultModel:"test",keychainKeyId:nil)
+        store.add(config)
+        vm.session.override = config
+        vm.inputText = "Read file"
+        let plan = try vm.session.makePlan(vm)
+        let runtime = plan.runtime!
+        var chat = ChatSession()
+        chat.begin(plan,attachments:[])
+        chat.commit(plan,answer:"weather",tools:[.init(name:"web",publicSource:web.id,status:"completed")])
+        let restored = try JSONDecoder().decode([ChatSession.Turn].self,from:JSONEncoder().encode(chat.turns))
+        let saved = ChatSession(id:chat.id,turns:restored)
+        precondition(saved.isPublicContext(for:web.id,current:[]) && !saved.isPublicContext(for:dc.id,current:[]))
+        precondition(!saved.isPublicContext(for:web.id,current:[.init(name:web.displayName,status:"completed")]))
+        print("PASS: restored web origin, mixed services and unverified legacy records")
+        let executor = ToolExecutor()
+        var prompts = 0
+        vm.session.grantChanged = { [weak vm] in
+            guard let grant = vm?.session.grant else { return }
+            prompts += 1
+            Task { @MainActor in vm?.session.skipPlugin(grant.id) }
+        }
+        for name in ["list_directory","read_file"] {
+            do {
+                _ = try await executor.invoke(list.first { $0.name == name }!,client:localClient,arguments:["path":"mock.py"],
+                    session:vm.session,destination:"fixture",runtime:runtime)
+                fatalError("Expected denied request")
+            } catch is ToolFailure {}
+        }
+        vm.session.grantChanged = nil
+        precondition(prompts == 1 && !FileManager.default.fileExists(atPath:marker.path))
+        prefs.set(true,forKey:TaskRuntime.approvalsKey)
+        precondition((try? runtime.verify()) == nil)
+        print("PASS: deny plugin before launch, no repeated prompt, changing policy invalidates pending calls")
+        let file = try await localClient.call("read_file",arguments:#"{"path":"mock.py"}"#)
+        precondition(file == "fixture")
+        try FileManager.default.createSymbolicLink(atPath:root.appendingPathComponent("link").path,withDestinationPath:python)
+        for bad in ["../file","/etc/hosts","link"] {
+            precondition((try? linked.fileArguments("read_file",["path":bad])) == nil)
+        }
+        precondition((try? linked.fileArguments("read_file",["path":"mock.py","isUrl":true])) == nil)
+        try Data("changed".utf8).write(to:script)
+        precondition((try? linked.launch(dc)) == nil)
+        print("PASS: lazy desktop MCP fixture, constrained files, no shell, changed entry rejected")
         let started = ContinuousClock.now
         do {
             _ = try await PluginProcess.run(URL(fileURLWithPath:"/bin/sleep"),["5"],in:temp,timeout:.milliseconds(80))

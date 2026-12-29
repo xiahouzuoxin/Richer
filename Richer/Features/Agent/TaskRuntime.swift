@@ -10,6 +10,7 @@ struct ToolGrant: Identifiable {
     let title: String
     let detail: String
     let destination: String
+    var canSkip = false
 }
 
 struct ToolGrantView: View {
@@ -26,6 +27,7 @@ struct ToolGrantView: View {
             HStack {
                 Spacer()
                 Button("Stop") { session.stop() }
+                if grant.canSkip { Button("Skip plugin") { session.skipPlugin(grant.id) } }
                 Button("Allow once") { session.allow(grant.id) }.buttonStyle(.borderedProminent)
             }
         }.padding(10).background(.quaternary, in: .rect(cornerRadius: 10))
@@ -34,6 +36,8 @@ struct ToolGrantView: View {
 
 @MainActor
 struct TaskRuntime {
+    static let approvalsKey = "richer.plugins.autoReview"
+    let automaticApprovals: Bool
     let folders: [(String, FolderSource)]
     let candidates: [Skill]
     let servers: [MCPServer]
@@ -62,6 +66,8 @@ struct TaskRuntime {
         } : []
         folders = items.compactMap { item in item.folder.map { (item.name, $0) } }
         let selected = vm.mcpServers
+        let automatic = vm.automaticApprovals
+        automaticApprovals = automatic
         guard !folders.isEmpty || !choices.isEmpty || !selected.isEmpty else { return nil }
         let revision = session.requestMaterials.revision
         let original = session.skill
@@ -72,7 +78,7 @@ struct TaskRuntime {
             guard let vm, let session else { return false }
             return session.requestMaterials.revision == revision &&
                 session.routing == routing && session.skill == original && session.provider(vm.providerStore) == provider &&
-                vm.library.list == library && vm.mcpServers == selected
+                vm.library.list == library && vm.mcpServers == selected && vm.automaticApprovals == automatic
         }
         resolve = { [weak session, weak vm] skill in
             guard let session, let vm else { throw Self.changed }

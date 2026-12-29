@@ -42,6 +42,19 @@ Under **Settings → Plugins → Add plugin → Add MCP server**, choose a name 
 
 Richer supports MCP tool discovery and calls. MCP resources and prompts are outside the current integration. Review server trust settings before connecting. Automatic approval can depend on the tool’s read-only annotation, the request, attached material and server policy. With automatic review enabled, eligible Data Copilot analytics queries and status checks can proceed without a prompt. Testing a tool from Settings can change external state.
 
+**Approve for me** in **Plugins → Installed** controls Richer tool calls from the built-in agent and the CLI bridge. It does not change macOS permissions or a CLI's own approvals. Turning it off asks before each invocation. A single approval can cover status checks for the same job. An in-flight request becomes invalid if the mode changes.
+
+The public web policy checks the pinned service, argument shape, sensitive patterns, attachments and prior tool origins. Saved turns retain the connection UUID for approved public lookups. Old records without a verified source, mixed sources and private material require confirmation. The active model can review ambiguous eligible queries separately, using the current request and proposed arguments. This may use additional tokens. Only an exact approval succeeds. Filters cannot detect every secret in ordinary text. Use manual mode for sensitive work.
+
+### Optional desktop plugins
+
+Install the vendor's program separately. Choose **Discover → Set up**, select the trusted executable (press ⌘⇧G to enter a path), then select a single target. The catalog uses local tool descriptions. The first approved operation starts a stdio connection for that turn. Richer checks the selected entry point and Node executable by SHA-256 at launch. Reconnect after updates. These checks do not verify dependencies or restrict the program itself. Third-party programs run with your account permissions.
+
+- **Cua Driver** uses `cua-driver mcp --legacy-mcp`. Choose a running app and grant Accessibility to the driver if macOS asks. Window IDs are checked against the selected app. The integration requests accessibility trees without screenshots and allows clicks and field replacements with tokens from the latest window snapshot.
+- **Desktop Commander MCP** uses the installed `desktop-commander` entry and Node.js. Choose a project folder. Tools list one directory level, read up to 250 lines, or replace one matching block in an existing file. Use project-relative paths. Shell, arbitrary processes and server configuration tools are excluded.
+
+Each desktop request requires confirmation. **Skip plugin** declines that connection for the rest of the turn. **Stop** cancels the task. Removing the connection leaves externally installed software intact.
+
 The built-in loop allows up to 24 decisions. The tool executor limits unique calls to 24 and rejects duplicate submissions. Supported asynchronous jobs are polled by ID. After five minutes Richer asks whether to keep waiting. Tool activity in saved chats can include the tool name, status and run ID.
 
 ## Attachments

@@ -28,6 +28,8 @@ struct PluginSettings: View {
     @State private var installingSkill = false
     @Environment(Coordinator.self) private var coordinator
     @Environment(\.openSettings) private var openSettings
+    @AppStorage(TaskRuntime.approvalsKey) private var automaticApprovals = true
+    @State private var setup: PluginKind?
     @State private var busy: PluginKind?
     @State private var job: Task<Void,Never>?
     @State private var shortcuts: [ShortcutChoice] = []
@@ -36,6 +38,7 @@ struct PluginSettings: View {
     private func install(_ plugin:PluginKind) {
         guard busy == nil else { return }
         error = ""
+        if plugin.isDesktop { setup = plugin; return }
         busy = plugin
         job = Task {
             defer { busy = nil; job = nil }
@@ -63,6 +66,9 @@ struct PluginSettings: View {
                 .font(.title3).frame(width:24).foregroundStyle(.tint)
             VStack(alignment:.leading,spacing:3) {
                 Text(verbatim:server.displayName).fontWeight(.medium).lineLimit(1)
+                if let scope = server.desktop?.scope {
+                    Text(verbatim:scope).font(.caption).lineLimit(1).truncationMode(.middle).help(scope)
+                }
                 Text(verbatim:server.plugin == .shortcut ? String(localized:"Apple Shortcuts") : server.plugin?.summary ?? server.endpoint)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
                     .help(server.endpoint)
@@ -108,6 +114,7 @@ struct PluginSettings: View {
                 } else {
                     Button { install(plugin) } label: {
                         switch plugin {
+                        case .cua, .commander: Text("Set up…")
                         case .shortcut: Text("Choose…")
                         case .web: Text("Connect")
                         case .browser: Text("Install")
@@ -137,6 +144,13 @@ struct PluginSettings: View {
             } footer: {
                 Text("Agents choose enabled tools when needed. Check the destination before sharing private information.")
             }
+            if !discover {
+                Section {
+                    Toggle("Approve for me",isOn:$automaticApprovals).toggleStyle(SettingsSwitch())
+                } footer: {
+                    Text("Automatically approve low-risk lookups. Your model may review uncertain queries. Desktop actions and sharing private attachments still need confirmation. Turn off to review each tool call.")
+                }
+            }
             if registry.valid {
                 Section {
                     Menu {
@@ -150,6 +164,14 @@ struct PluginSettings: View {
         }.formStyle(.grouped).tint(.blue)
         .onAppear { if addServer && registry.valid { editing = MCPServer() } }
         .onDisappear { job?.cancel() }
+        .sheet(item:$setup) { kind in
+            DesktopSetup(kind:kind) { server in
+                if !registry.servers.contains(where:{ $0.plugin == kind }) {
+                    registry.servers.append(server)
+                }
+                discover = false
+            }
+        }
         .sheet(isPresented:$choosing,onDismiss:{ shortcuts = [] }) {
             VStack(alignment:.leading,spacing:12) {
                 Text("Apple Shortcuts").font(.headline)
@@ -386,7 +408,10 @@ struct MCPTools: View {
                         Spacer()
                         if result.isEmpty {
                             Button("Run tool") {
-                                perform { result = try await client.call(tool.name, arguments: args) }
+                                perform {
+                                    guard registry.servers.contains(client.server), client.server == current else { throw CancellationError() }
+                                    result = try await client.call(tool.name, arguments: args)
+                                }
                             }.buttonStyle(.borderedProminent)
                         }
                     }.disabled(job != nil)
@@ -471,4 +496,63 @@ struct MCPTools: View {
         }
     }
 
+}
+
+private struct DesktopSetup: View {
+    let kind: PluginKind
+    let save: (MCPServer) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var binary: URL?
+    @State private var target: URL?
+    @State private var error = ""
+    @State private var job:Task<Void,Never>?
+
+    private func choose(program: Bool) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = !program && kind == .commander
+        panel.canChooseFiles = !panel.canChooseDirectories
+        panel.resolvesAliases = false
+        if !program && kind == .cua { panel.allowedContentTypes = [.application] }
+        panel.directoryURL = program ? URL(fileURLWithPath:NSHomeDirectory() + "/.local/bin") :
+            (kind == .cua ? URL(fileURLWithPath:"/Applications") : nil)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if program { binary = url } else { target = url }
+        error = ""
+    }
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:14) {
+            Label(kind.title,systemImage:kind.icon).font(.title2.bold())
+            Text(verbatim:kind.summary)
+            Link("Official installation guide",destination:kind.documentation)
+            Text("Connect only software you trust. It runs as your macOS user. Richer limits tool requests, not the program itself. Each action requires approval.").foregroundStyle(.secondary)
+            HStack {
+                Button("Choose program…") { choose(program:true) }
+                Text(verbatim:binary?.path ?? (kind == .cua ? "cua-driver" : "desktop-commander")).lineLimit(1).truncationMode(.middle)
+            }
+            HStack {
+                Button { choose(program:false) } label: {
+                    if kind == .cua { Text("Choose app…") } else { Text("Choose project…") }
+                }
+                if let target { Text(verbatim:target.path).lineLimit(1).truncationMode(.middle) }
+            }
+            if !error.isEmpty { Text(verbatim:error).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button("Cancel") { job?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Connect") {
+                    guard let binary, let target else { return }
+                    job = Task {
+                        defer { job = nil }
+                        do {
+                            let server = try await DesktopPlugin.link(kind,binary:binary,target:target)
+                            try Task.checkCancellation()
+                            save(server)
+                            dismiss()
+                        } catch { self.error = error.localizedDescription }
+                    }
+                }.disabled(binary == nil || target == nil || job != nil).keyboardShortcut(.defaultAction)
+            }
+        }.padding(22).frame(width:480).richerSurface().onDisappear { job?.cancel() }
+    }
 }

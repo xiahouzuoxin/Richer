@@ -153,12 +153,20 @@ final class TaskSession {
         consent = nil
     }
 
-    func authorize(_ title: String, detail: String, destination: String, id:UUID = UUID()) async throws {
+    func skipPlugin(_ id: UUID) {
+        guard grant?.id == id, grant?.canSkip == true else { return }
+        let pending = consent
+        consent = nil
+        grant = nil
+        pending?.resume(throwing:ToolFailure("Plugin declined. Continue without this plugin."))
+    }
+
+    func authorize(_ title: String, detail: String, destination: String, id:UUID = UUID(), canSkip:Bool = false) async throws {
         try Task.checkCancellation()
         guard consent == nil else { throw TaskIssue("Another approval is pending.") }
         try await withCheckedThrowingContinuation { continuation in
             consent = continuation
-            grant = ToolGrant(id:id,title: title, detail: detail, destination: destination)
+            grant = ToolGrant(id:id,title: title, detail: detail, destination: destination, canSkip:canSkip)
         }
         try Task.checkCancellation()
     }

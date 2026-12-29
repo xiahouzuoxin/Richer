@@ -12,6 +12,7 @@ struct MCPServer: Identifiable, Codable, Equatable {
     var oauthClientID:String?
     var credentialRevision: UUID?
     var plugin: PluginKind?
+    var desktop: DesktopPlugin?
     var disabled: Bool?
     var shortcutID: UUID?
     var account: String { "mcp." + id.uuidString + (oauth == true ? ".oauth" : "") }
@@ -20,7 +21,12 @@ struct MCPServer: Identifiable, Codable, Equatable {
     func validate() throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TaskIssue("Enter a server name.") }
         guard available else { throw TaskIssue("Plugin disabled.") }
-        if let plugin {
+        if let plugin, plugin.isDesktop {
+            guard let desktop, desktop.scope.hasPrefix("/"), desktop.scope != "/", desktop.scope != NSHomeDirectory(),
+                  (desktop.node != nil) == (plugin == .commander), local, arguments.isEmpty,
+                  !hasToken, oauth != true, trustReadOnly == false else { throw TaskIssue("Invalid local plugin.") }
+        } else if desktop != nil { throw TaskIssue("Unexpected local settings.") }
+        else if let plugin {
             let expected = plugin.preset()
             guard endpoint == expected.endpoint, local == expected.local, arguments.isEmpty,
                   !hasToken, oauth != true, plugin != .shortcut || shortcutID != nil else {
@@ -66,6 +72,7 @@ final class MCPClient {
     private let session: URLSession?
     private var process: AgentPipe?
     private var browser: BrowserTurn?
+    private var snapshot: WindowSnapshot?
     var activity: PluginActivity?
     func browserTarget(_ arguments:Object) -> String? {
         guard let browser else { return nil }
@@ -103,6 +110,10 @@ final class MCPClient {
         try server.validate()
         if server.plugin == .browser { tools = BrowserTurn.tools; return tools }
         if server.plugin == .shortcut { tools = [ShortcutChoice.tool]; return tools }
+        if let kind = server.plugin, kind.isDesktop {
+            tools = DesktopPlugin.tools(kind)
+            return tools
+        }
         if server.local {
             process = try AgentPipe(binary:URL(fileURLWithPath:server.endpoint),
                                     arguments:server.arguments.split(separator:"\n").map(String.init),
@@ -116,6 +127,11 @@ final class MCPClient {
             }
             token = value
         }
+        tools = try await handshake()
+        return tools
+    }
+
+    private func handshake() async throws -> [MCPTool] {
         let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
         let hello = try await rpc("initialize", [
             "protocolVersion": versions[0], "capabilities": Object(),
@@ -148,8 +164,7 @@ final class MCPClient {
                     taskSupport: (row["execution"] as? Object)?["taskSupport"] as? String))
             }
             guard let cursor = page["nextCursor"] as? String, !cursor.isEmpty else {
-                tools = server.plugin == .web ? found.filter { PluginKind.webNames.contains($0.name) } : found
-                return tools
+                return server.plugin == .web ? found.filter { PluginKind.webNames.contains($0.name) } : found
             }
             params["cursor"] = cursor
         }
@@ -179,6 +194,29 @@ final class MCPClient {
                 guard let urls = args["urls"] as? [String], (1...4).contains(urls.count) else { throw ToolFailure("Read one to four URLs.") }
                 for url in urls { _ = try PluginKind.publicHost(url) }
             }
+        case .cua, .commander:
+            guard let desktop = server.desktop else { throw ToolFailure("Missing desktop scope.") }
+            if process == nil {
+                process = try desktop.launch(server)
+                do {
+                    let names = Set(try await handshake().map(\.name))
+                    guard tools.allSatisfy({ names.contains($0.name) }) else {
+                        throw ToolFailure(String(localized:"Incompatible local plugin. Check the installed version."))
+                    }
+                } catch { process = nil; throw error }
+            }
+            let scoped = server.plugin == .cua ? try await desktop.windowArguments(name,args) : try desktop.fileArguments(name,args)
+            if server.plugin == .cua {
+                if name == "click" || name == "set_value" {
+                    guard snapshot?.matches(scoped, args["window_id"] as? UInt32) == true else {
+                        throw ToolFailure(String(localized:"Open the selected app and inspect its window again."))
+                    }
+                }
+                snapshot = nil
+            }
+            let result = try await rpc("tools/call", ["name":name,"arguments":scoped])
+            if name == "get_window_state" { snapshot = WindowSnapshot(scoped, result) }
+            return result
         case nil: break
         }
         var params: Object = ["name": name, "arguments": args]

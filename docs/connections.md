@@ -62,9 +62,9 @@ Install **Local Shell** in **Settings → Plugins → Discover**. Attach one fol
 
 Richer advertises the plugin without starting a process. Read-only Bash commands use **Approve for me**. A command that requests write access always requires explicit confirmation and can change or delete files in that folder. Only approve commands you understand. Each invocation starts afresh in the same folder with a minimal environment. System tools and installed Apple Command Line Tools are available. Login scripts, user packages and background sessions are excluded. Commands have a 30-second deadline and 16 KiB combined output limit. The host requires the macOS Seatbelt sandbox and never retries without it.
 
-**Local documents** keeps the document reader from Find files. Existing installations retain their ID and enabled state. Upgrading does not grant command execution. The separate Spotlight search tool is retired.
+Local Shell also provides `read_documents`. It accepts one to eight paths and an optional page range. Relative paths resolve inside the same task folder as commands. **Approve for me** reviews scoped reads. Without a selected folder, reading exact home paths requires manual confirmation. Review the filenames and recipient before allowing access. Richer shares the attachment parser for PDF, Office and OCR. The default page setting applies unless a page range is supplied. Long results are excerpted. Links, undownloaded cloud placeholders and files over 20 MB are excluded.
 
-Reading document content requires separate confirmation for each batch of up to eight exact home paths. Review the paths and destination before allowing it. Richer uses the attachment reader locally, including PDF text extraction and OCR for scanned pages. The default page setting applies unless a page range is supplied. Long results are excerpted. Links, undownloaded cloud placeholders and files over 20 MB are excluded. No shell or desktop automation is required to read a document.
+Existing Local documents and Local Shell installations merge on first launch. The enabled capabilities carry over. Choose **Plugins → Local Shell → … → Local tools** to change them. Turning the plugin off leaves direct attachments available.
 
 ### Optional desktop plugins
 

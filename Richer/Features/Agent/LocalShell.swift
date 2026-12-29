@@ -61,8 +61,12 @@ struct LocalShell {
         return try Self(url)
     }
 
-    func target(_ action:Action) throws -> String {
+    func verify() throws {
         guard pin.matches(directory) else { throw ToolFailure("Folder changed.") }
+    }
+
+    func target(_ action:Action) throws -> String {
+        try verify()
         let access = action.write ? String(localized:"Read and write · No network") : String(localized:"Read only · No network")
         return access + " · " + directory.path
     }

@@ -12,6 +12,7 @@ struct MCPServer: Identifiable, Codable, Equatable {
     var oauthClientID:String?
     var credentialRevision: UUID?
     var plugin: PluginKind?
+    var localAccess: LocalShell.Access?
     var desktop: DesktopPlugin?
     var disabled: Bool?
     var shortcutID: UUID?
@@ -28,12 +29,10 @@ struct MCPServer: Identifiable, Codable, Equatable {
         } else if desktop != nil { throw TaskIssue("Unexpected local settings.") }
         else if let plugin {
             let expected = plugin.preset()
-            let legacyDocument = plugin == .documents && endpoint == "/usr/bin/mdfind"
-            guard (legacyDocument || endpoint == expected.endpoint), local == expected.local, arguments.isEmpty,
+            guard endpoint == expected.endpoint, local == expected.local, arguments.isEmpty,
                   !hasToken, oauth != true, plugin != .shortcut || shortcutID != nil else {
                 throw TaskIssue("Invalid plugin configuration.")
             }
-            if plugin == .documents { return }
         }
         if local {
             guard endpoint.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: endpoint),

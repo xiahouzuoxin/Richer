@@ -151,8 +151,6 @@ struct TaskRuntime {
         // Automatic routing may have just resolved to a built-in writing skill.
         if attachments.isEmpty && (servers.isEmpty || work.skill.usesStandardWritingPrompt) { return work }
         let loop = AgentLoop(runtime: self, session: session, destination: plan.provider.destination, reviewer: client)
-        // Native adapters need no discovery round-trip or process at startup.
-        for i in servers.indices where servers[i].exposesDirectTool { _ = try await loop.discover(i) }
         if client.supportsTools {
             work.loop = loop
             try loop.configure(&work.requests[0])

@@ -5,8 +5,7 @@ extension MCPServer {
     // requests credentials or contacts a remote service.
     var localCatalog: [MCPTool]? {
         switch plugin {
-        case .documents: [LocalDocumentRead.tool]
-        case .shell: LocalShell.tools
+        case .shell: shellAccess.catalog
         case .browser: BrowserTurn.tools
         case .shortcut: [ShortcutChoice.tool]
         case .cua: DesktopPlugin.tools(.cua)
@@ -14,8 +13,8 @@ extension MCPServer {
         default: nil
         }
     }
-    var approvalSource: String { plugin == .documents || plugin == .shell ? displayName : endpoint }
-    var exposesDirectTool: Bool { plugin == .documents }
+    var approvalSource: String { plugin == .shell ? displayName : endpoint }
+    var shellAccess: LocalShell.Access { localAccess ?? .commands }
 
     func adaptCatalog(_ discovered:[MCPTool]) -> [MCPTool] {
         if plugin == .web { return discovered.filter { PluginKind.webNames.contains($0.name) } }
@@ -27,7 +26,7 @@ extension MCPServer {
 
 // Per connection. No plugin process or filesystem handle until actually needed.
 struct PluginState {
-    fileprivate var shell: LocalShell?
+    fileprivate var shell = LocalShell.Session()
     fileprivate var browser: BrowserTurn?
     fileprivate var snapshot: WindowSnapshot?
     fileprivate var scopedDesktop: DesktopPlugin?
@@ -38,14 +37,7 @@ extension MCPClient {
     // Resolve local references before the common review, never from model-supplied paths.
     @MainActor func prepareAction(_ name:String, _ args:Object, materials:[Material] = []) throws -> String? {
         if server.plugin == .shell {
-            let action = try LocalShell.Action(name,args)
-            let shell = try pluginState.shell ?? LocalShell.choose(materials)
-            pluginState.shell = shell
-            return try shell.target(action)
-        }
-        if server.plugin == .documents {
-            _ = try LocalDocumentRead(args)
-            return String(localized:"Read these documents and share extracted text with the model")
+            return try pluginState.shell.prepare(name,args,materials:materials)
         }
         if server.plugin == .cua, name == "click" || name == "set_value" {
             guard let token = args["element_token"] as? String, let snapshot = pluginState.snapshot,
@@ -147,11 +139,7 @@ extension MCPClient {
         send: (Object) async throws -> Object) async throws -> Object? {
         switch server.plugin {
         case .shell:
-            guard let shell = pluginState.shell else { throw ToolFailure("Choose a working folder first.") }
-            let result = try await shell.run(LocalShell.Action(name,args))
-            return ["content":[["type":"text","text":result]]]
-        case .documents:
-            let result = try await LocalDocumentRead(args).run()
+            let result = try await pluginState.shell.run(name,args)
             return ["content":[["type":"text","text":result]]]
         case .browser:
             if name == "open_in_chrome" {

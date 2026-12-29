@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSUpdateDynamicServices()
 
         coordinator.modelContainer = modelContainer
+        LocalShell.migrate(in:.standard)
         coordinator.start()
         statusItem = StatusItemController(coordinator: coordinator, container: modelContainer)
         if CommandLine.arguments.contains("--new-task") { coordinator.openInputWindow() }

@@ -294,26 +294,56 @@ extension PluginTests {
             context.closePDF()
             paths.append(i == 1 ? pdf.path : "~/" + pdf.lastPathComponent)
         }
-        let text = try await LocalDocumentRead(["paths":paths,"pages":[2,2]],root:root).run()
+        let text = try await LocalShell.Documents(["paths":paths,"pages":[2,2]],root:root).run()
         for i in 1...4 { precondition(text.contains("Merchant \(i) Page 2"),text) }
         precondition(!text.contains("Page 1"))
-        let partial = try await LocalDocumentRead(["paths":[paths[0],"~/Missing.pdf"]],root:root).run()
+        let partial = try await LocalShell.Documents(["paths":[paths[0],"~/Missing.pdf"]],root:root).run()
         precondition(partial.contains("Merchant 1") && partial.contains("Missing.pdf — unreadable"))
         for bad in ["~/../a.pdf","~/Library/x.pdf","~/.ssh/key.txt","/etc/password.txt","~/x.key","~/a*.pdf"] {
-            precondition((try? LocalDocumentRead(["paths":[paths[0],bad]],root:root)) == nil)
+            precondition((try? LocalShell.Documents(["paths":[paths[0],bad]],root:root)) == nil)
         }
         let link = root.appendingPathComponent("link.pdf")
         try FileManager.default.createSymbolicLink(atPath:link.path,withDestinationPath:paths[0])
-        let viaLink = try? await LocalDocumentRead(["paths":[link.path]],root:root).run()
+        let viaLink = try? await LocalShell.Documents(["paths":[link.path]],root:root).run()
         precondition(viaLink == nil)
         print("PASS: four synthetic PDF texts, page ranges, partial failure and link/traversal rejection")
     }
 
+    @MainActor static func testMigration(_ prefs:UserDefaults,_ shell:MCPServer,_ other:MCPServer) throws {
+        var old = shell
+        old.localAccess = nil
+        let enc = JSONEncoder()
+        let command = try JSONSerialization.jsonObject(with:enc.encode(old)) as! AgentObject
+        var doc = command
+        let key = UUID()
+        doc["id"] = key.uuidString
+        doc["plugin"] = "fileSearch"
+        doc["endpoint"] = "/usr/bin/mdfind"
+        doc["trustReadOnly"] = false
+        let unrelated = try JSONSerialization.jsonObject(with:enc.encode(other))
+        for left in [-1,0,1] {
+            for right in [-1,0,1] where left >= 0 || right >= 0 {
+                var rows:[Any] = [unrelated]
+                if left >= 0 { rows.append(command.merging(["disabled":left==0]){_,v in v}) }
+                if right >= 0 { rows.append(doc.merging(["disabled":right==0]){_,v in v}) }
+                prefs.set(try JSONSerialization.data(withJSONObject:rows),forKey:MCPServer.key)
+                LocalShell.migrate(in:prefs)
+                let data = prefs.data(forKey:MCPServer.key)!
+                let servers = try JSONDecoder().decode([MCPServer].self,from:data)
+                precondition(servers.count == 2 && servers.first == other)
+                let result = servers[1]
+                precondition(result.id == (left >= 0 ? shell.id : key) && result.plugin == .shell)
+                precondition(result.available == (left == 1 || right == 1))
+                let expected:LocalShell.Access = left == right ? .all : left > right ? .commands : .documents
+                precondition(result.shellAccess == expected)
+                LocalShell.migrate(in:prefs)
+                precondition(prefs.data(forKey:MCPServer.key) == data)
+            }
+        }
+        print("PASS: eight legacy enablement combinations preserve scopes, IDs and unrelated plugins")
+    }
+
     @MainActor static func testLocalTools() async throws {
-        var server = try await PluginKind.documents.install()
-        server.endpoint = "/usr/bin/mdfind"
-        try server.validate()
-        precondition(server.localCatalog?.map(\.name) == ["read_local_documents"])
         let shell = try await PluginKind.shell.install()
         let suite = "test.search." + UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
@@ -321,7 +351,8 @@ extension PluginTests {
         var desktop = PluginKind.cua.preset()
         desktop.endpoint = "/usr/bin/true"
         desktop.desktop = DesktopPlugin(scope:"",digest:Data(),node:nil,nodeDigest:nil)
-        prefs.set(try JSONEncoder().encode([server,desktop,shell]),forKey:MCPServer.key)
+        try testMigration(prefs,shell,desktop)
+        prefs.set(try JSONEncoder().encode([shell,desktop]),forKey:MCPServer.key)
         let store = ProviderStore(defaults:prefs)
         let config = ProviderConfig(id:UUID(),kind:.ollama,label:"Fixture",baseURL:"http://localhost:11434",defaultModel:"test",keychainKeyId:nil)
         store.add(config)
@@ -337,7 +368,9 @@ extension PluginTests {
             fatalError("Stale click should not reach approval")
         } catch let error as ToolFailure { precondition(error.localizedDescription.contains("get_window_state")) }
         let readPlan = try await plan.runtime!.prepare(plan,client:NoNetwork(),session:vm.session)
-        let readSpec = readPlan.requests[0].tools.first { $0.name.hasSuffix("_read_local_documents") }!
+        var readRequest = readPlan.requests[0]
+        try await readPlan.loop!.advance([.init(id:"inspect",name:"inspect_service_0",arguments:"{}")],request:&readRequest)
+        let readSpec = readRequest.tools.first { $0.name.hasSuffix("_read_documents") }!
         let paths = (1...4).map { "~/Desktop/Synthetic-\($0).pdf" }
         var prompts = 0
         vm.session.grantChanged = { [weak vm] in
@@ -346,13 +379,12 @@ extension PluginTests {
             prompts += 1
             Task { @MainActor in vm?.session.skipPlugin(grant.id) }
         }
-        var readRequest = readPlan.requests[0]
         let params = try MCPClient.json(["paths":paths])
         try await readPlan.loop!.advance([.init(id:"docs",name:readSpec.name,arguments:params)],request:&readRequest)
         precondition(prompts == 1 && readRequest.exchanges.last?.failed == true && vm.session.toolRecords.isEmpty)
         print("PASS: one explicit document batch prompt, denial before file access, stale click rejected before review")
         guard let loop = ready.loop else { fatalError("Missing search loop") }
-        precondition(loop.isEmpty && ready.requests[0].tools.contains { $0.name.hasSuffix("_read_local_documents") })
+        precondition(loop.isEmpty && !ready.requests[0].tools.contains { $0.name.hasSuffix("_read_documents") })
         var request = ready.requests[0]
         let instructions = request.messages[0].content
         precondition(!instructions.contains("Spotlight") && !instructions.contains("find_local_names"))
@@ -399,7 +431,7 @@ extension PluginTests {
         precondition((try? LocalShell.Action("shell",["command":"ls","cwd":"/"])) == nil)
         let client = MCPClient(server)
         let tools = try await client.connect()
-        precondition(tools.count == 2 && tools[1].requiresConfirmation)
+        precondition(tools.count == 3 && tools[1].requiresConfirmation && tools[2].name == "read_documents")
         let folder = Material(name:"Fixture",source:.file(root),folder:try FolderSource(root))
         let args = ["command":"find . -name sample.txt; cat sample.txt | wc -c"]
         let target = try client.prepareAction("shell",args,materials:[folder])
@@ -415,6 +447,12 @@ extension PluginTests {
         let executor = ToolExecutor(reviewer:ShellReviewer())
         let output = try await executor.invoke(tools[0],client:client,arguments:args,session:vm.session,destination:"Offline",runtime:runtime)
         precondition(output.contains("sample.txt") && output.contains("6") && prompts == 0,output)
+        let read = try await executor.invoke(tools[2],client:client,arguments:["paths":["./sample.txt"]],session:vm.session,destination:"Offline",runtime:runtime)
+        precondition(read.contains("hello") && prompts == 0)
+        for path in ["../outside.txt",outside.path,"~/Desktop/sample.txt",".env"] {
+            precondition((try? client.prepareAction("read_documents",["paths":[path]])) == nil)
+        }
+        print("PASS: shared workspace and independent review for relative document paths, no traversal")
         do {
             _ = try await executor.invoke(tools[1],client:client,arguments:["command":"echo oops > denied"],session:vm.session,destination:"Offline",runtime:runtime)
             fatalError("Expected manual denial")

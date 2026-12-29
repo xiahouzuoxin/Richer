@@ -71,9 +71,13 @@ struct PluginSettings: View {
                 if let scope = server.desktop?.scope, !scope.isEmpty {
                     Text(verbatim:scope).font(.caption).lineLimit(1).truncationMode(.middle).help(scope)
                 }
-                Text(verbatim:server.plugin == .shortcut ? String(localized:"Apple Shortcuts") : server.plugin?.summary ?? server.endpoint)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
-                    .help(server.endpoint)
+                if server.plugin == .shell && server.shellAccess != .all {
+                    Text(verbatim:server.shellAccess.title).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(verbatim:server.plugin == .shortcut ? String(localized:"Apple Shortcuts") : server.plugin?.summary ?? server.endpoint)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+                        .help(server.approvalSource)
+                }
             }
             Spacer()
             if server.available, !server.local, server.plugin == nil {
@@ -92,6 +96,19 @@ struct PluginSettings: View {
             })).toggleStyle(SettingsSwitch()).controlSize(.mini).accessibilityLabel(Text(verbatim:server.displayName))
             Menu {
                 Button("Tools…") { testing = server }.disabled(!server.available)
+                if server.plugin == .shell {
+                    Picker("Local tools",selection:Binding(get:{ server.shellAccess },set:{ access in
+                        var items = registry.servers
+                        guard let i = items.firstIndex(where:{ $0.id == server.id }), items[i].shellAccess != access else { return }
+                        items[i].localAccess = access
+                        registry.servers = items
+                        PluginActivity.revoke(server.id)
+                    })) {
+                        ForEach(LocalShell.Access.allCases,id:\.self) { access in
+                            Text(verbatim:access.title).tag(access)
+                        }
+                    }
+                }
                 if server.plugin == nil { Button("Edit") { editing = server } }
                 Divider()
                 Button("Remove…",role:.destructive) { deleting = server }
@@ -405,7 +422,7 @@ struct MCPTools: View {
                         Text(verbatim:scope).font(.caption).lineLimit(2).help(scope)
                     }
                 }
-                Text(verbatim: current.endpoint).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
+                Text(verbatim: current.approvalSource).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
                 if current.local && current.plugin == nil {
                     Text("Connect starts a local program. Check its path and arguments.")
                     ScrollView { Text(verbatim: current.arguments).textSelection(.enabled) }.frame(maxHeight: 52)

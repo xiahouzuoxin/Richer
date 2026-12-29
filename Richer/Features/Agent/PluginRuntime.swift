@@ -5,7 +5,6 @@ import CryptoKit
 // Keep using MCPServer.id for credentials, permissions and in-flight invalidation.
 enum PluginKind: String, Codable, CaseIterable, Identifiable {
     case web, browser, shortcut, cua, commander, shell
-    case documents = "fileSearch" // Preserve installed document access without granting Shell.
     var isDesktop: Bool { self == .cua || self == .commander }
     var documentation: URL {
         URL(string:self == .cua ? "https://cua.ai/docs/cua-driver" : "https://github.com/wonderwhy-er/DesktopCommanderMCP")!
@@ -13,7 +12,6 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .documents: String(localized:"Local documents")
         case .shell: "Local Shell"
         case .web: String(localized:"Search & read the web")
         case .browser: String(localized:"Browser automation")
@@ -24,7 +22,6 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     }
     var icon: String {
         switch self {
-        case .documents: "doc.text"
         case .shell: "terminal"
         case .web: "globe"
         case .browser: "safari"
@@ -35,8 +32,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     }
     var summary: String {
         switch self {
-        case .documents: String(localized:"Read documents by path with confirmation. Includes PDF and image text recognition.")
-        case .shell: String(localized:"Search files and run commands in one folder. No network. Writes always ask.")
+        case .shell: String(localized:"Search files, read documents and run commands in one folder. No network. Writes always ask.")
         case .web: String(localized:"Parallel · Search public information and read pages. Queries and URLs go to Parallel.")
         case .browser: String(localized:"Open visible Chrome tabs or interact with one site in a separate private session.")
         case .cua: String(localized:"Open apps, inspect windows and edit controls. Requires Accessibility access.")
@@ -52,8 +48,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
         server.plugin = self
         server.local = self != .web
         switch self {
-        case .documents: server.endpoint = "native:documents"; server.trustReadOnly = false
-        case .shell: server.endpoint = LocalShell.binary
+        case .shell: server.endpoint = LocalShell.binary; server.localAccess = .all
         case .web: server.endpoint = Self.webEndpoint
         case .browser: server.endpoint = BrowserPackage.binary.path
         case .cua, .commander: break
@@ -65,7 +60,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     func install() async throws -> MCPServer {
         let server = preset()
         switch self {
-        case .documents, .shell: try server.validate()
+        case .shell: try server.validate()
         case .web:
             let tools = try await MCPClient(server).connect()
             guard Set(tools.map(\.name)) == Self.webNames else { throw TaskIssue("Parallel tools unavailable.") }
@@ -94,8 +89,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
 extension MCPServer {
     var capability: String {
         switch plugin {
-        case .documents: "Read documents from known local home paths with confirmation."
-        case .shell: "Search local files and run Bash commands in a sandboxed folder."
+        case .shell: shellAccess.hint
         case .web: "Parallel: search current public information or read public URLs. Cite source links."
         case .browser: "Open visible Chrome tabs for the user or inspect a website in an isolated browser."
         case .cua: "Inspect and operate windows of " + (desktop?.targetName ?? "Mac apps by name or bundle ID. Switch apps using list_windows(app).")

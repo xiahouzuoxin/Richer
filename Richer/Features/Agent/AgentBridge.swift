@@ -23,10 +23,16 @@ import Network
         self.destination = destination
     }
 
-    static func start(_ plan: TaskPlan, session: TaskSession) async throws -> AgentBridge? {
+    static func start(_ plan: TaskPlan, session: TaskSession, store: ProviderStore? = nil) async throws -> AgentBridge? {
         guard plan.provider.kind.engine != nil, let runtime = plan.runtime,
               !runtime.servers.isEmpty || !runtime.candidates.isEmpty else { return nil }
         let bridge = AgentBridge(runtime,session:session,destination:plan.provider.destination)
+        if let provider = runtime.bridgeProvider, let store {
+            bridge.executor.bridgeReview = {
+                guard let client = try? store.makeClient(for:provider) else { return nil }
+                return ActionReview(client:client,model:provider.defaultModel)
+            }
+        }
         do {
             try bridge.prepare()
             try await bridge.listen()

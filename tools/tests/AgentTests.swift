@@ -519,7 +519,13 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(instructions.contains("Extract decisions."))
             let list = try await proxy.call("richer_discover",arguments:#"{"server":0}"#)
             precondition(list.contains("0.echo"))
+            task.grantChanged = { [weak task] in
+                guard let grant = task?.grant else { return }
+                Task { @MainActor in task?.allow(grant.id) }
+            }
+            defer { task.grantChanged = nil }
             let value = try await proxy.call("richer_call",arguments:#"{"name":"0.echo","arguments":{"value":"Richer"}}"#)
+            task.grantChanged = nil
             precondition(value == "Richer")
             bridge.stop()
             precondition(!FileManager.default.fileExists(atPath:bridge.path))
@@ -1464,7 +1470,9 @@ private struct RoutingFixture: LLMClient {
         AsyncThrowingStream { stream in
             let system = request.messages.first!.content
             let output: String
-            if system.contains("Select the best workflow") {
+            if system == ActionReview.instructions {
+                output = "ALLOW_LOW"
+            } else if system.contains("Select the best workflow") {
                 precondition(system.contains("minutes-editor") && !system.contains("Translate"))
                 output = #"{"skill":1}"#
             } else if system.contains("Decide whether a tool") {
@@ -2127,6 +2135,11 @@ private struct NativeLoopFixture: LLMClient {
     let supportsTools = true
     func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
         AsyncThrowingStream { stream in
+            if request.messages.first?.content == ActionReview.instructions {
+                stream.yield(.init(text:"ALLOW_LOW"))
+                stream.finish()
+                return
+            }
             let index = request.exchanges.count
             if index < 3 {
                 let tool = ["inspect_service_0","t0_ask_data_copilot","t2_batch"][index]
@@ -2145,31 +2158,11 @@ private struct NativeLoopFixture: LLMClient {
 
 extension AgentTests {
     @MainActor static func testAgentLoop(_ source:InputViewModel, _ config:ProviderConfig, _ port:UInt16) async throws {
-        let check = TaskSession()
-        check.lastProvider = config
-        check.lastInput = "分析最近一个礼拜的转化率，画成图给我"
-        for query in [check.lastInput,"查看过去14天的销量趋势","Plot conversion rate over the last 7 days"] {
-            precondition(AnalyticsPolicy.directMetric(query))
+        for reply in ["ALLOW_LOW","ALLOW_REVERSIBLE","ASK_HIGH","ASK_UNCLEAR","ALLOW_LOW because","","allow","ALLOW_LOW\\nASK_HIGH"] {
+            let ok = await ActionReview(client:ApprovalFixture(reply:reply),model:"fixture").review("{}")
+            precondition(ok == ["ALLOW_LOW","ALLOW_REVERSIBLE"].contains(reply))
         }
-        for query in ["保存转化率报表","销售额，发送给我","export sales","sales https://example.com","图表","查订单明细"] {
-            precondition(!AnalyticsPolicy.directMetric(query))
-        }
-        print("PASS: direct aggregate query grammar excludes external actions and raw rows")
-        let candidate = ["message":"过去七天的转化率趋势"]
-        let allow = AnalyticsPolicy(reviewer:ApprovalFixture(reply:"ALLOW"))
-        let acceptedWeb = await allow.reviewWeb("public test",session:check)
-        precondition(acceptedWeb)
-        let accepted = await allow.reviewAnalysis(candidate,session:check)
-        precondition(accepted)
-        for args in [["message":"创建仪表盘"],["message":"export users"],["message":"chart","session_id":"other"]] {
-            let ok = await allow.reviewAnalysis(args,session:check)
-            precondition(!ok)
-        }
-        for reply in ["ASK","ALLOW because","","allow"] {
-            let ok = await AnalyticsPolicy(reviewer:ApprovalFixture(reply:reply)).reviewAnalysis(candidate,session:check)
-            precondition(!ok)
-        }
-        print("PASS: isolated analytics review, persistent actions and ambiguous decisions require approval")
+        print("PASS: isolated tool-free generic review, strict verdict and fail-closed parsing")
         let suite = "richer.loop."+UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
         defer { prefs.removePersistentDomain(forName:suite) }

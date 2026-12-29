@@ -3,7 +3,46 @@ import CryptoKit
 
 /// Explicitly linked local software. No package manager, shell, or startup probes.
 struct DesktopPlugin: Codable, Equatable {
-    let scope: String
+    var scope: String
+    var targetName: String? { scope.isEmpty ? nil : (scope as NSString).lastPathComponent }
+    static func detect(_ kind:PluginKind, paths:[String]? = nil) async -> URL? {
+        guard kind.isDesktop else { return nil }
+        let command = kind == .cua ? "cua-driver" : "desktop-commander"
+        var dirs = paths ?? LocalAgent.searchPaths()
+        if paths == nil {
+            dirs.insert(DesktopInstaller(kind:kind).binary.deletingLastPathComponent().path,at:0)
+            if kind == .cua { dirs += ["/Applications/CuaDriver.app/Contents/MacOS",NSHomeDirectory() + "/Applications/CuaDriver.app/Contents/MacOS"] }
+        }
+        for dir in dirs {
+            let url = URL(fileURLWithPath:dir).appendingPathComponent(command)
+            if FileManager.default.isExecutableFile(atPath:url.path),
+               (try? url.resolvingSymlinksInPath().resourceValues(forKeys:[.isRegularFileKey]).isRegularFile) == true { return url }
+        }
+        return nil
+    }
+
+    @MainActor static func chooseTarget(_ kind:PluginKind) -> URL? {
+        let panel = NSOpenPanel()
+        panel.title = kind.title
+        panel.message = kind == .cua ? String(localized:"Choose the app Richer can operate.") :
+            String(localized:"Choose the project Richer can access.")
+        panel.canChooseDirectories = kind == .commander
+        panel.canChooseFiles = kind == .cua
+        if kind == .cua {
+            panel.allowedContentTypes = [.application]
+            panel.directoryURL = URL(fileURLWithPath:"/Applications")
+        }
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    static func scopePath(_ kind:PluginKind,_ target:URL) throws -> String {
+        let url = target.resolvingSymlinksInPath()
+        guard (try? url.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) == true,
+              kind == .commander ? (url.path != "/" && url.path != NSHomeDirectory()) : url.pathExtension == "app" else {
+            throw ToolFailure(String(localized:"Choose one app or a project folder."))
+        }
+        return url.path
+    }
     let digest: Data
     let node: String?
     let nodeDigest: Data?
@@ -24,19 +63,18 @@ struct DesktopPlugin: Codable, Equatable {
         return Data(hash.finalize())
     }
 
-    static func link(_ kind:PluginKind, binary:URL, target:URL) async throws -> MCPServer {
+    static func link(_ kind:PluginKind, binary:URL, target:URL?) async throws -> MCPServer {
         let commander = kind == .commander
         guard kind.isDesktop, binary.lastPathComponent == (commander ? "desktop-commander" : "cua-driver") else {
             throw ToolFailure(String(localized:"Select the installed executable."))
         }
-        let scope = target.resolvingSymlinksInPath().path
-        guard commander ? (scope != "/" && scope != NSHomeDirectory()) : target.pathExtension == "app" else {
-            throw ToolFailure(String(localized:"Choose one app or a project folder."))
-        }
+        let scope = try target.map { try scopePath(kind,$0) } ?? ""
         let path = binary.resolvingSymlinksInPath().path
         var node: String?
         if commander {
-            let bins = [binary.deletingLastPathComponent().path, "/opt/homebrew/bin", "/usr/local/bin"]
+            let installer = DesktopInstaller(kind:kind)
+            let bins = binary.path == installer.binary.path ? [installer.root.appendingPathComponent("bin").path] :
+                [binary.deletingLastPathComponent().path] + LocalAgent.searchPaths()
             guard let match = bins.map({$0 + "/node"}).first(where:FileManager.default.isExecutableFile(atPath:)) else {
                 throw ToolFailure(String(localized:"Install Node.js 22.12 or later first."))
             }
@@ -63,7 +101,8 @@ struct DesktopPlugin: Codable, Equatable {
         func spec(_ name:String,_ hint:String,_ fields:[String:String],_ required:[String]) -> MCPTool {
             let properties = fields.mapValues { ["type":$0] }
             let schema:AgentObject = ["type":"object","properties":properties,"required":required,"additionalProperties":false]
-            return MCPTool(name:name,hint:hint,schema:try! MCPClient.json(schema),readOnly:false)
+            return MCPTool(name:name,hint:hint,schema:try! MCPClient.json(schema),readOnly:false,
+                           repeatableObservation:["list_windows","get_window_state","list_directory","read_file"].contains(name))
         }
         if kind == .cua {
             return [
@@ -135,6 +174,9 @@ struct WindowSnapshot {
     let pid: Int32
     let window: UInt32
 
+    private var labels = [String:String]()
+    func label(_ token:String) -> String? { labels[token] }
+
     init?(_ scoped:AgentObject, _ response:AgentObject) {
         guard let pid = scoped["pid"] as? Int32, let window = scoped["window_id"] as? UInt32,
               let text = try? MCPClient.content(response) else { return nil }
@@ -150,6 +192,14 @@ struct WindowSnapshot {
         guard !id.isEmpty, id.count < 100 else { return nil }
         self.pid = pid
         self.window = window
+        // Keep only small role/label pairs, never the complete accessibility tree.
+        for element in ((body?["elements"] as? [AgentObject]) ?? []).prefix(500) {
+            let token = element["element_token"] as? String ?? (element["index"] as? Int).map { id + ":" + String($0) }
+            guard let token, token.hasPrefix(id + ":"),
+                  let title = (element["label"] ?? element["title"] ?? element["name"]) as? String,
+                  !title.isEmpty, title.utf8.count < 240 else { continue }
+            labels[token] = String((element["role"] as? String ?? "").prefix(48)) + " " + title
+        }
     }
 
     func matches(_ args:AgentObject, _ target:UInt32?) -> Bool {

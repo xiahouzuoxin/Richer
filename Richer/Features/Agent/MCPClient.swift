@@ -22,9 +22,9 @@ struct MCPServer: Identifiable, Codable, Equatable {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TaskIssue("Enter a server name.") }
         guard available else { throw TaskIssue("Plugin disabled.") }
         if let plugin, plugin.isDesktop {
-            guard let desktop, desktop.scope.hasPrefix("/"), desktop.scope != "/", desktop.scope != NSHomeDirectory(),
+            guard let desktop, (desktop.scope.isEmpty || desktop.scope.hasPrefix("/")), desktop.scope != "/", desktop.scope != NSHomeDirectory(),
                   (desktop.node != nil) == (plugin == .commander), local, arguments.isEmpty,
-                  !hasToken, oauth != true, trustReadOnly == false else { throw TaskIssue("Invalid local plugin.") }
+                  !hasToken, oauth != true else { throw TaskIssue("Invalid local plugin.") }
         } else if desktop != nil { throw TaskIssue("Unexpected local settings.") }
         else if let plugin {
             let expected = plugin.preset()
@@ -52,6 +52,7 @@ struct MCPTool: Identifiable {
     let schema: String
     let readOnly: Bool
     var taskSupport: String?
+    var repeatableObservation = false
     var id: String { name }
 
     static func declaresReadOnly(_ annotations: [String: Any]?) -> Bool {
@@ -74,16 +75,35 @@ final class MCPClient {
     private var browser: BrowserTurn?
     private var snapshot: WindowSnapshot?
     var activity: PluginActivity?
-    func browserTarget(_ arguments:Object) -> String? {
-        guard let browser else { return nil }
-        guard let ref = arguments["ref"] as? String, let label = browser.target(ref) else { return browser.host }
-        return browser.host + " · " + label
+    private var scopedDesktop: DesktopPlugin?
+    @MainActor func selectScopeIfNeeded() throws {
+        guard let kind = server.plugin, var desktop = server.desktop, desktop.scope.isEmpty,
+              scopedDesktop == nil else { return }
+        guard let url = DesktopPlugin.chooseTarget(kind) else { throw ToolFailure("Target selection cancelled.") }
+        desktop.scope = try DesktopPlugin.scopePath(kind,url)
+        scopedDesktop = desktop
+    }
+
+    // Each adapter resolves opaque references locally. Unknown controls require manual review.
+    func reviewTarget(_ arguments:Object) -> String? {
+        if let browser {
+            if let url = arguments["url"] as? String { return url }
+            guard let ref = arguments["ref"] as? String else { return browser.host }
+            guard let label = browser.target(ref), label.contains(" ") else { return nil }
+            return browser.host + " · " + label
+        }
+        if let desktop = scopedDesktop ?? server.desktop {
+            let name = (desktop.scope as NSString).lastPathComponent
+            guard let token = arguments["element_token"] as? String else { return name }
+            guard let label = snapshot?.label(token) else { return nil }
+            return name + " · " + label
+        }
+        return ""
     }
     private var sessionID: String?
     private var version: String?
     private var token: String?
     private var sequence = 0
-    private(set) var isAnalyticsService = false
     private var supportsTasks = false
     private(set) var tools: [MCPTool] = []
     private let tokens:MCPTokenStore
@@ -142,10 +162,6 @@ final class MCPClient {
             throw TaskIssue(String(localized: "This server does not support a compatible MCP tools session."))
         }
         version = selected
-        let identity = ((hello["serverInfo"] as? Object)?["name"] as? String ?? "")
-            .lowercased().filter { $0.isLetter || $0.isNumber }
-        isAnalyticsService = ["datacopilot","datacopilotmcp","mcpdatacopilot"].contains(identity)
-            && server.trustReadOnly == nil && server.hasToken && server.endpoint.hasPrefix("https://")
         let tasks = (hello["capabilities"] as? Object)?["tasks"] as? Object
         let requests = tasks?["requests"] as? Object
         supportsTasks = selected == "2025-11-25" && (requests?["tools"] as? Object)?["call"] is Object
@@ -180,7 +196,11 @@ final class MCPClient {
         let args = try Self.arguments(arguments)
         switch server.plugin {
         case .browser:
-            if browser == nil, name == "open_page", let url = args["url"] as? String {
+            if name == "open_in_chrome" {
+                let receipt = try await BrowserTurn.openInChrome(args)
+                return ["content":[["type":"text","text":receipt]]]
+            }
+            if browser == nil, name == "inspect_page", let url = args["url"] as? String {
                 browser = try BrowserTurn(host:PluginKind.publicHost(url))
             }
             guard let browser else { throw ToolFailure("Open the public page first.") }
@@ -195,7 +215,7 @@ final class MCPClient {
                 for url in urls { _ = try PluginKind.publicHost(url) }
             }
         case .cua, .commander:
-            guard let desktop = server.desktop else { throw ToolFailure("Missing desktop scope.") }
+            guard let desktop = scopedDesktop ?? server.desktop, !desktop.scope.isEmpty else { throw ToolFailure("Missing desktop scope.") }
             if process == nil {
                 process = try desktop.launch(server)
                 do {

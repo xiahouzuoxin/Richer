@@ -37,6 +37,8 @@ struct ToolGrantView: View {
 @MainActor
 struct TaskRuntime {
     static let approvalsKey = "richer.plugins.autoReview"
+    static let bridgeKey = "richer.plugins.bridgeReviewer"
+    let bridgeProvider: ProviderConfig?
     let automaticApprovals: Bool
     let folders: [(String, FolderSource)]
     let candidates: [Skill]
@@ -66,6 +68,8 @@ struct TaskRuntime {
         } : []
         folders = items.compactMap { item in item.folder.map { (item.name, $0) } }
         let selected = vm.mcpServers
+        let bridge = provider.kind.engine == nil ? nil : vm.bridgeReviewer
+        bridgeProvider = bridge
         let automatic = vm.automaticApprovals
         automaticApprovals = automatic
         guard !folders.isEmpty || !choices.isEmpty || !selected.isEmpty else { return nil }
@@ -77,7 +81,7 @@ struct TaskRuntime {
         current = { [weak vm, weak session] in
             guard let vm, let session else { return false }
             return session.requestMaterials.revision == revision &&
-                session.routing == routing && session.skill == original && session.provider(vm.providerStore) == provider &&
+                (provider.kind.engine == nil || vm.bridgeReviewer == bridge) && session.routing == routing && session.skill == original && session.provider(vm.providerStore) == provider &&
                 vm.library.list == library && vm.mcpServers == selected && vm.automaticApprovals == automatic
         }
         resolve = { [weak session, weak vm] skill in

@@ -678,7 +678,7 @@ final class TaskSession {
             var work = plan
             do {
                 try Task.checkCancellation()
-                let bridge = try await AgentBridge.start(plan,session:self)
+                let bridge = try await AgentBridge.start(plan,session:self,store:store)
                 defer { bridge?.stop() }
                 if plan.cli != nil || plan.codex != nil {
                     while work.step < work.requests.count {

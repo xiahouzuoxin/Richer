@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import CryptoKit
 
 // A plugin can expose a remote MCP connection or a small, fixed native adapter.
@@ -31,10 +31,10 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     var summary: String {
         switch self {
         case .web: String(localized:"Parallel · Search public information and read pages. Queries and URLs go to Parallel.")
-        case .browser: String(localized:"agent-browser · Operate a separate Chrome session on one site per turn. Requires Chrome.")
-        case .cua: String(localized:"Inspect windows, click controls and edit fields in one app. Requires Cua Driver and Accessibility.")
-        case .commander: String(localized:"Read and edit files in one project. Requires Desktop Commander and Node.js. No shell access.")
-        case .shortcut: String(localized:"Choose a shortcut. Richer asks before running it with text input.")
+        case .browser: String(localized:"Open visible Chrome tabs or interact with one site in a separate private session.")
+        case .cua: String(localized:"Inspect windows, click controls and edit fields in one app. Requires Accessibility permission.")
+        case .commander: String(localized:"Read and edit files in one project. No shell access.")
+        case .shortcut: String(localized:"Choose a shortcut. Its actions may require confirmation.")
         }
     }
     static let webEndpoint = "https://mcp.parallel.ai/mcp?tools=web_search,web_fetch"
@@ -47,7 +47,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .web: server.endpoint = Self.webEndpoint
         case .browser: server.endpoint = BrowserPackage.binary.path
-        case .cua, .commander: server.trustReadOnly = false
+        case .cua, .commander: break
         case .shortcut: server.endpoint = "/usr/bin/shortcuts"
         }
         return server
@@ -82,9 +82,9 @@ extension MCPServer {
     var capability: String {
         switch plugin {
         case .web: "Parallel: search current public information or read public URLs. Cite source links."
-        case .browser: "Interact with one public website in isolated Chrome. Prefer web search for facts."
-        case .cua: "Inspect and operate windows of " + ((desktop?.scope ?? "") as NSString).lastPathComponent
-        case .commander: "Read and edit files relative to " + ((desktop?.scope ?? "") as NSString).lastPathComponent
+        case .browser: "Open visible Chrome tabs for the user or inspect a website in an isolated browser."
+        case .cua: "Inspect and operate windows of " + (desktop?.targetName ?? "a user-selected app")
+        case .commander: "Read and edit files relative to " + (desktop?.targetName ?? "a user-selected project")
         case .shortcut: "Run the user-approved Apple shortcut: " + name
         case nil: name
         }
@@ -193,15 +193,35 @@ enum BrowserPackage {
 
 final class BrowserTurn {
     static let tools = [
-        MCPTool(name:"open_page",hint:"Open a public HTTPS page. One host per turn. Returns a snapshot with @eN element IDs.",
+        MCPTool(name:"open_in_chrome",hint:"Open a public HTTPS URL visibly in the user's own Google Chrome and leave it open. Use when asked to open a site or show search results. For a search, pass the final encoded results URL. Returns handoff status only, no page content.",
+                schema:#"{"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false}"#,readOnly:false),
+        MCPTool(name:"inspect_page",hint:"Invisible isolated automation only. Does NOT show the user a tab. One host per turn. Returns a snapshot with @eN element IDs.",
                 schema:#"{"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false}"#,readOnly:true),
         MCPTool(name:"snapshot",hint:"Read the current page after an update.",
-                schema:#"{"type":"object","properties":{},"additionalProperties":false}"#,readOnly:true),
+                schema:#"{"type":"object","properties":{},"additionalProperties":false}"#,readOnly:true,repeatableObservation:true),
         MCPTool(name:"click",hint:"Click an element in the latest snapshot. Check the returned page.",
                 schema:#"{"type":"object","properties":{"ref":{"type":"string"}},"required":["ref"],"additionalProperties":false}"#,readOnly:false),
         MCPTool(name:"fill",hint:"Fill a text field in the latest snapshot. Never enter secrets.",
                 schema:#"{"type":"object","properties":{"ref":{"type":"string"},"text":{"type":"string"}},"required":["ref","text"],"additionalProperties":false}"#,readOnly:false)
     ]
+    @MainActor static func openInChrome(_ args: AgentObject) async throws -> String {
+        guard args.count == 1, let raw = args["url"] as? String, raw.utf8.count < 4096,
+              let url = URL(string:raw), !raw.contains("\\") else { throw ToolFailure("Expected one HTTPS URL.") }
+        _ = try PluginKind.publicHost(url.absoluteString)
+        let workspace = NSWorkspace.shared
+        let identifier = "com.google.Chrome"
+        guard let app = workspace.urlForApplication(withBundleIdentifier:identifier) else {
+            throw ToolFailure(String(localized:"Install Google Chrome first."))
+        }
+        let options = NSWorkspace.OpenConfiguration()
+        options.activates = true
+        options.createsNewApplicationInstance = false
+        try Task.checkCancellation()
+        let running = try await workspace.open([url],withApplicationAt:app,configuration:options)
+        guard running.bundleIdentifier == identifier, !running.isTerminated else { throw ToolFailure("Chrome did not accept the URL.") }
+        return "macOS handed the URL to the user's visible Google Chrome. Page load and contents are not verified. URL: " + url.absoluteString
+    }
+
     private let folder: URL
     private let executable: URL
     private let environment: [String:String]
@@ -250,7 +270,7 @@ final class BrowserTurn {
     }
 
     func perform(_ name: String, _ args: AgentObject) async throws -> String {
-        if name == "open_page", let url = args["url"] as? String {
+        if name == "inspect_page", let url = args["url"] as? String {
             guard try PluginKind.publicHost(url) == host else { throw ToolFailure("Open another site in a new turn.") }
             _ = try await command(["open",url])
         } else if name != "snapshot" {
@@ -276,7 +296,7 @@ final class BrowserTurn {
             }
         }
         let url = (page["origin"] as? String) ?? host
-        return url + "\n" + String(text.prefix(16000))
+        return "Isolated background session. Nothing opened in the user’s Chrome. " + url + "\n" + String(text.prefix(16000))
     }
 }
 

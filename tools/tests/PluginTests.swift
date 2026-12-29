@@ -47,24 +47,37 @@ import Foundation
         let shortcut = ShortcutChoice(id:UUID(),name:"Fixture").server
         let tools = try await MCPClient(shortcut).connect()
         precondition(tools.count == 1 && !tools[0].readOnly && shortcut.shortcutID != nil)
-        precondition(BrowserTurn.tools.map(\.name) == ["open_page","snapshot","click","fill"])
-        precondition(BrowserTurn.tools.filter { !$0.readOnly }.map(\.name) == ["click","fill"])
+        precondition(BrowserTurn.tools.map(\.name) == ["open_in_chrome","inspect_page","snapshot","click","fill"])
+        precondition(BrowserTurn.tools.filter { !$0.readOnly }.map(\.name) == ["open_in_chrome","click","fill"])
         let client = MCPClient(web)
         do { _ = try await client.call("unknown",arguments:"{}"); fatalError() }
         catch { precondition(error.localizedDescription == "Unknown MCP tool.") }
         let temp = try PluginProcess.directory()
         defer { try? FileManager.default.removeItem(at:temp) }
-        let weather: AgentObject = ["objective":"Current local date and today's weather downtown Los Angeles high low precipitation today",
-            "search_queries":["Los Angeles CA weather today","site:forecast.weather.gov Los Angeles downtown today","Los Angeles local time today"]]
-        precondition(WebReview.classify("web_search",weather,"洛杉矶天气") == .allow)
-        precondition(WebReview.classify("web_search",["search_queries":["password=abc"]],"weather") == .ask)
-        precondition(WebReview.classify("web_search",["search_queries":["a"],"extra":true],"a") == .ask)
-        precondition(WebReview.classify("web_fetch",["urls":["https://example.com/?private=xyz"]],"a") == .ask)
-        precondition(WebReview.classify("web_search",["search_queries":[String(repeating:"a ",count:100)]],"a") == .review)
+        let mock = temp.appendingPathComponent("cua-driver")
+        try Data("abc".utf8).write(to:mock)
+        try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:mock.path)
+        try DesktopInstaller.verify(mock,hash:"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        precondition((try? DesktopInstaller.verify(mock,hash:DesktopInstaller.cuaHash)) == nil)
+        let archive = temp.appendingPathComponent("mock.tar.gz")
+        let fixtureBin = temp.appendingPathComponent("fixture/bin")
+        let unpack = temp.appendingPathComponent("stage")
+        try FileManager.default.createDirectory(at:fixtureBin,withIntermediateDirectories:true)
+        try FileManager.default.createDirectory(at:unpack,withIntermediateDirectories:false)
+        try FileManager.default.copyItem(at:mock,to:fixtureBin.appendingPathComponent("node"))
+        _ = try await PluginProcess.run(URL(fileURLWithPath:"/usr/bin/tar"),["-czf",archive.path,"fixture"],in:temp)
+        try await DesktopInstaller.extract(archive,work:temp,stage:unpack)
+        precondition(FileManager.default.isExecutableFile(atPath:unpack.appendingPathComponent("bin/node").path))
+        let found = await DesktopPlugin.detect(.cua,paths:[temp.path])
+        precondition(found?.lastPathComponent == "cua-driver")
+        let optional = try await DesktopPlugin.link(.cua,binary:found!,target:nil)
+        try optional.validate()
+        precondition(optional.desktop?.scope == "" && optional.trustReadOnly == nil)
+        precondition((try? DesktopPlugin.scopePath(.commander,URL(fileURLWithPath:"/"))) == nil)
         precondition(vm.automaticApprovals)
         defaults.set(false,forKey:TaskRuntime.approvalsKey)
         precondition(!vm.automaticApprovals)
-        print("PASS: weather fast path, manual override, sensitive and ambiguous web lookups")
+        print("PASS: program discovery, pinned integrity, deferred scope, no root and manual override")
         let scoped:AgentObject = ["pid":Int32(8),"window_id":UInt32(7)]
         let snapshot = WindowSnapshot(scoped,["structuredContent":["snapshot_id":"s0000002a"]])!
         let click:AgentObject = ["pid":Int32(8),"element_token":"s0000002a:11"]
@@ -109,14 +122,7 @@ import Foundation
         vm.inputText = "Read file"
         let plan = try vm.session.makePlan(vm)
         let runtime = plan.runtime!
-        var chat = ChatSession()
-        chat.begin(plan,attachments:[])
-        chat.commit(plan,answer:"weather",tools:[.init(name:"web",publicSource:web.id,status:"completed")])
-        let restored = try JSONDecoder().decode([ChatSession.Turn].self,from:JSONEncoder().encode(chat.turns))
-        let saved = ChatSession(id:chat.id,turns:restored)
-        precondition(saved.isPublicContext(for:web.id,current:[]) && !saved.isPublicContext(for:dc.id,current:[]))
-        precondition(!saved.isPublicContext(for:web.id,current:[.init(name:web.displayName,status:"completed")]))
-        print("PASS: restored web origin, mixed services and unverified legacy records")
+        precondition(runtime.automaticApprovals == false)
         let executor = ToolExecutor()
         var prompts = 0
         vm.session.grantChanged = { [weak vm] in

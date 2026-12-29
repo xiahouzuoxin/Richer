@@ -74,14 +74,13 @@ Drag files onto the window or menu bar icon, click **＋**, paste with **⌘V** 
 
 ### Plugins
 
-Open **Settings → Plugins → Discover**. Connect **Search & read the web** to use [Parallel](https://docs.parallel.ai/integrations/agent-frameworks) for public queries and pages. Requests go to Parallel and anonymous usage has rate limits. **Browser automation** downloads a verified [agent-browser](https://github.com/vercel-labs/agent-browser) binary and uses an isolated Chrome session for one site per turn. Clicks and filling fields require approval. **Apple Shortcuts** exposes only the shortcuts you select, with confirmation on every run.
+Open **Settings → Plugins → Discover**. Connect **Search & read the web** to use [Parallel](https://docs.parallel.ai/integrations/agent-frameworks) for public queries and pages. Requests go to Parallel and anonymous usage has rate limits. **Browser automation** downloads a verified [agent-browser](https://github.com/vercel-labs/agent-browser) binary and can open a visible tab in your own Chrome. Background interactions use an isolated session for one site per turn. **Apple Shortcuts** exposes only the shortcuts you select.
 
 Use **Installed** to disable or remove a plugin. Existing MCP connections and their credentials stay in place. **Add plugin** also accepts HTTPS server definitions from a local or remote mcp.json file. Install reusable instructions from SKILL.md and manage them under **Skills**.
 
+**Approve for me** is on by default in **Settings → Plugins → Installed**. The current model independently reviews each proposed call against the request, recent context, target and risk. High-risk and uncertain calls need confirmation. For CLI agents, choose a review provider explicitly or review plugin calls yourself.
 
-**Approve for me** is on by default in **Settings → Plugins → Installed**. Turn it off for manual review of each agent tool call. Public web lookups can continue across turns. Attachments, mixed tool sources and sensitive arguments can still trigger a prompt.
-
-**Discover** also links [Cua Driver](https://github.com/trycua/cua/blob/main/libs/cua-driver/README.md) to one app or [Desktop Commander MCP](https://github.com/wonderwhy-er/DesktopCommanderMCP) to one project. Both require a separate installation and explicit approval before use. See [connection and permission details](docs/connections.md).
+**Discover** can detect or install [Cua Driver](https://github.com/trycua/cua/blob/main/libs/cua-driver/README.md) and [Desktop Commander MCP](https://github.com/wonderwhy-er/DesktopCommanderMCP). Choose one app or project at setup or on first use each turn. See [connection and permission details](docs/connections.md).
 
 In **Settings → Plugins → Add plugin**, add a trusted Streamable HTTP or stdio server. Open **Tools → Connect** to check the connection. For HTTP, enter a bearer token or follow **Sign in with browser** when the server offers OAuth.
 

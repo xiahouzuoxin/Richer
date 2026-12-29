@@ -77,15 +77,7 @@ struct ChatSession {
     struct ToolRecord: Codable {
         let name: String
         var runID: String?
-        var publicSource: UUID?
         var status: String
-    }
-
-    func isPublicContext(for source:UUID,current:[ToolRecord]) -> Bool {
-        current.allSatisfy { $0.publicSource == source } && contextTurns.allSatisfy { turn in
-            turn.attachments.isEmpty && turn.inputs?.isEmpty != false &&
-            turn.tools?.contains(where:{ $0.publicSource != source }) != true
-        }
     }
 
     struct InputPicture: Codable {

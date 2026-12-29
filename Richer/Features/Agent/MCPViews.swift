@@ -29,6 +29,7 @@ struct PluginSettings: View {
     @Environment(Coordinator.self) private var coordinator
     @Environment(\.openSettings) private var openSettings
     @AppStorage(TaskRuntime.approvalsKey) private var automaticApprovals = true
+    @AppStorage(TaskRuntime.bridgeKey) private var bridgeReviewer = ""
     @State private var setup: PluginKind?
     @State private var busy: PluginKind?
     @State private var job: Task<Void,Never>?
@@ -66,7 +67,7 @@ struct PluginSettings: View {
                 .font(.title3).frame(width:24).foregroundStyle(.tint)
             VStack(alignment:.leading,spacing:3) {
                 Text(verbatim:server.displayName).fontWeight(.medium).lineLimit(1)
-                if let scope = server.desktop?.scope {
+                if let scope = server.desktop?.scope, !scope.isEmpty {
                     Text(verbatim:scope).font(.caption).lineLimit(1).truncationMode(.middle).help(scope)
                 }
                 Text(verbatim:server.plugin == .shortcut ? String(localized:"Apple Shortcuts") : server.plugin?.summary ?? server.endpoint)
@@ -147,8 +148,16 @@ struct PluginSettings: View {
             if !discover {
                 Section {
                     Toggle("Approve for me",isOn:$automaticApprovals).toggleStyle(SettingsSwitch())
+                    if automaticApprovals {
+                        Picker("Review CLI plugin calls with",selection:$bridgeReviewer) {
+                            Text("Ask me").tag("")
+                            ForEach(coordinator.providerStore.providers.filter { $0.kind.engine == nil }) { provider in
+                                Text(verbatim:provider.label + " · " + provider.defaultModel).tag(provider.id.uuidString)
+                            }
+                        }
+                    }
                 } footer: {
-                    Text("Automatically approve low-risk lookups. Your model may review uncertain queries. Desktop actions and sharing private attachments still need confirmation. Turn off to review each tool call.")
+                    Text("Richer uses the current model to review intent, target and risk. High-risk or uncertain actions need confirmation. For CLI agents, selecting a reviewer shares recent requests and tool details with that provider.")
                 }
             }
             if registry.valid {
@@ -223,6 +232,12 @@ struct PluginSettings: View {
                 }
                 PluginActivity.revoke(server.id)
                 registry.servers.removeAll { $0.id == server.id }
+                if let kind = server.plugin, kind.isDesktop {
+                    let managed = DesktopInstaller(kind:kind)
+                    if managed.binary.resolvingSymlinksInPath().path == server.endpoint {
+                        Task.detached(priority:.utility) { try? FileManager.default.removeItem(at:managed.root) }
+                    }
+                }
                 if server.plugin == .browser {
                     do { try FileManager.default.removeItem(at: BrowserPackage.binary) }
                     catch { self.error = error.localizedDescription }
@@ -246,11 +261,8 @@ struct MCPServerEditor: View {
             Label("MCP server", systemImage: "server.rack").font(.title2.bold())
             Form {
                 TextField("Name", text: $server.name)
-                Picker("Read-only tools", selection: $server.trustReadOnly) {
-                    Text("Automatic (no attachments)").tag(nil as Bool?)
-                    Text("Always ask").tag(Optional(false))
-                    Text("Trust read-only tools").tag(Optional(true))
-                }
+                Toggle("Always ask before using this connection", isOn:Binding(
+                    get:{ server.trustReadOnly == false },set:{ server.trustReadOnly = $0 ? false : nil }))
                 Picker("Connection method", selection: $server.local) {
                     Text("Streamable HTTP").tag(false)
                     Text("Local command (stdio)").tag(true)
@@ -410,6 +422,7 @@ struct MCPTools: View {
                             Button("Run tool") {
                                 perform {
                                     guard registry.servers.contains(client.server), client.server == current else { throw CancellationError() }
+                                    try client.selectScopeIfNeeded()
                                     result = try await client.call(tool.name, arguments: args)
                                 }
                             }.buttonStyle(.borderedProminent)
@@ -502,21 +515,18 @@ private struct DesktopSetup: View {
     let kind: PluginKind
     let save: (MCPServer) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var scanning = true
     @State private var binary: URL?
     @State private var target: URL?
     @State private var error = ""
     @State private var job:Task<Void,Never>?
 
     private func choose(program: Bool) {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = !program && kind == .commander
-        panel.canChooseFiles = !panel.canChooseDirectories
-        panel.resolvesAliases = false
-        if !program && kind == .cua { panel.allowedContentTypes = [.application] }
-        panel.directoryURL = program ? URL(fileURLWithPath:NSHomeDirectory() + "/.local/bin") :
-            (kind == .cua ? URL(fileURLWithPath:"/Applications") : nil)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        if program { binary = url } else { target = url }
+        if program {
+            let panel = NSOpenPanel()
+            panel.resolvesAliases = false
+            if panel.runModal() == .OK { binary = panel.url }
+        } else if let url = DesktopPlugin.chooseTarget(kind) { target = url }
         error = ""
     }
 
@@ -525,34 +535,57 @@ private struct DesktopSetup: View {
             Label(kind.title,systemImage:kind.icon).font(.title2.bold())
             Text(verbatim:kind.summary)
             Link("Official installation guide",destination:kind.documentation)
-            Text("Connect only software you trust. It runs as your macOS user. Richer limits tool requests, not the program itself. Each action requires approval.").foregroundStyle(.secondary)
-            HStack {
-                Button("Choose program…") { choose(program:true) }
-                Text(verbatim:binary?.path ?? (kind == .cua ? "cua-driver" : "desktop-commander")).lineLimit(1).truncationMode(.middle)
+            Text("Connect only software you trust. It runs as your macOS user. Richer limits tool requests, not the program itself. Leave the target blank to choose it on first use each turn.").foregroundStyle(.secondary)
+            if scanning || job != nil {
+                ProgressView().controlSize(.small)
+            } else if let binary {
+                HStack {
+                    Label(binary.path,systemImage:"checkmark.circle").lineLimit(1).truncationMode(.middle).help(binary.path)
+                    Button("Change…") { choose(program:true) }
+                }
+            } else {
+                let installer = DesktopInstaller(kind:kind)
+                Text(verbatim:kind == .cua ? "GitHub · trycua/cua · " + installer.version :
+                    "npm · @wonderwhy-er/desktop-commander " + installer.version + " + Node.js " + DesktopInstaller.nodeVersion)
+                Text("Installed privately for Richer. No changes to your shell or system programs.").font(.caption).foregroundStyle(.secondary)
+                Button("Choose program…") { choose(program:true) }.buttonStyle(.link)
             }
             HStack {
                 Button { choose(program:false) } label: {
                     if kind == .cua { Text("Choose app…") } else { Text("Choose project…") }
                 }
-                if let target { Text(verbatim:target.path).lineLimit(1).truncationMode(.middle) }
+                if let target {
+                    Text(verbatim:target.path).lineLimit(1).truncationMode(.middle)
+                    Button { self.target = nil } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain).help("Clear")
+                } else { Text("Choose on first use").foregroundStyle(.secondary) }
             }
             if !error.isEmpty { Text(verbatim:error).foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button("Cancel") { job?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Connect") {
-                    guard let binary, let target else { return }
+                Button(binary == nil ? "Install & Connect" : "Connect") {
+                    let selected = binary
+                    let scope = target
                     job = Task {
                         defer { job = nil }
                         do {
-                            let server = try await DesktopPlugin.link(kind,binary:binary,target:target)
+                            let program:URL
+                            if let selected { program = selected }
+                            else { program = try await DesktopInstaller(kind:kind).install() }
+                            try Task.checkCancellation()
+                            binary = program
+                            let server = try await DesktopPlugin.link(kind,binary:program,target:scope)
                             try Task.checkCancellation()
                             save(server)
                             dismiss()
                         } catch { self.error = error.localizedDescription }
                     }
-                }.disabled(binary == nil || target == nil || job != nil).keyboardShortcut(.defaultAction)
+                }.disabled(scanning || job != nil).keyboardShortcut(.defaultAction)
             }
-        }.padding(22).frame(width:480).richerSurface().onDisappear { job?.cancel() }
+        }.padding(22).frame(width:480).richerSurface().task {
+            let found = await DesktopPlugin.detect(kind)
+            if binary == nil { binary = found }
+            scanning = false
+        }.onDisappear { job?.cancel() }
     }
 }

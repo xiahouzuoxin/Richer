@@ -27,7 +27,7 @@ import Foundation
     }
     @MainActor static func interact(_ browser: MCPServer) async throws {
         let client = try await LiveTurn(browser)
-        let first = try await client.call("open_page",arguments:#"{"url":"https://www.selenium.dev/selenium/web/web-form.html"}"#)
+        let first = try await client.call("inspect_page",arguments:#"{"url":"https://www.selenium.dev/selenium/web/web-form.html"}"#)
         print("First:",String(first.prefix(560)))
         func ref(_ text:String, _ role:String) throws -> String {
             for line in text.components(separatedBy:"\n") where line.contains(role) {
@@ -69,10 +69,11 @@ import Foundation
         vm = InputViewModel(providerStore:store,library:SkillLibrary(defaults:prefs),toolDefaults:prefs)
         vm.session.override = config
         vm.inputText = "Public test"
+        vm.session.lastProvider = config
         let plan = try vm.session.makePlan(vm)
         vm.session.lastInput = plan.input
         guard let runtime = plan.runtime else { throw TaskIssue("Missing runtime") }
-        loop = AgentLoop(runtime:runtime,session:vm.session,destination:"Fixture",reviewer:OllamaProvider())
+        loop = AgentLoop(runtime:runtime,session:vm.session,destination:"Fixture",reviewer:LiveReviewer())
         var request = plan.requests[0]
         try loop.configure(&request)
         precondition(request.tools.map(\.name) == ["inspect_service_0"])
@@ -95,4 +96,16 @@ import Foundation
     }
 
     deinit { prefs.removePersistentDomain(forName:suite) }
+}
+
+// Deterministic verdicts for live transport tests. Real review has its own opt-in suite.
+private struct LiveReviewer: LLMClient {
+    func stream(_ request:LLMRequest) -> AsyncThrowingStream<TextDelta,Error> {
+        AsyncThrowingStream { stream in
+            let object = try? MCPClient.arguments(request.messages.last?.content ?? "")
+            let name = object?["tool"] as? String ?? ""
+            stream.yield(.init(text:["fill","click"].contains(name) ? "ASK_UNCLEAR" : "ALLOW_LOW"))
+            stream.finish()
+        }
+    }
 }

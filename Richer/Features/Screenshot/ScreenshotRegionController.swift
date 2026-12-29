@@ -10,15 +10,27 @@ final class ScreenshotRegionController {
     private var pushedCursor = false
     private var continuation: CheckedContinuation<NSRect?, Never>?
 
+    private var requestID = UUID()
+
     func pickRegion() async -> NSRect? {
+        guard !Task.isCancelled, !NSScreen.screens.isEmpty else { return nil }
+        let id = UUID()
+        requestID = id
         // If a pick is somehow already in flight, abort it cleanly first.
         if continuation != nil {
             cleanup(result: nil)
         }
-        return await withCheckedContinuation { (cont: CheckedContinuation<NSRect?, Never>) in
-            self.continuation = cont
-            installPanels()
-            installKeyMonitor()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                continuation = cont
+                installPanels()
+                installKeyMonitor()
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard self?.requestID == id else { return }
+                self?.cleanup(result:nil)
+            }
         }
     }
 

@@ -5,6 +5,7 @@ import Observation
 @Observable
 @MainActor
 final class CaptionViewModel {
+    let id = UUID()
     /// Full text the view renders. The view wraps this in a ScrollView and pins the
     /// bottom edge, so visually only the trailing lines are seen — without any
     /// ellipsis indicator.

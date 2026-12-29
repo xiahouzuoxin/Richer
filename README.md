@@ -41,7 +41,7 @@ Type **/** at the start of a message or **$** at the cursor to find enabled plug
 
 In **Settings → Plugins → Installed**, open a prompt plugin to edit its prompt, shortcut and input options. Translate, Refine, Reply and Dictionary can be disabled but cannot be removed. The default Eudic entry stays available in Providers. Use **Add plugin → Create prompt plugin** to start from scratch or **Install plugin from URL or file** to import instructions. Richer accepts a local file or directory, a direct HTTPS link to `SKILL.md` or a GitHub file or directory URL. Review the instructions before installing. Richer imports the instructions without running scripts from the skill package.
 
-Choose one agent and model. Turn on **Select multiple plugins** to apply several plugins to one input and get one answer. For example, combine **Translate** and **Refine** to polish a translation, or add **Local Shell** to read a document with your approval. Dictionary lookup runs separately using Eudic or the macOS dictionary.
+Choose one agent and model. Turn on **Select multiple plugins** to apply several plugins to one input and get one answer. For example, combine **Translate** and **Refine** to polish a translation, or add **Local Shell** to read a document with your approval. Choose **Dictionary** alone for a direct lookup without a model request. In multi-selection, combine it with other plugins to let the agent look up words as needed.
 
 ### Agents and providers
 
@@ -65,6 +65,12 @@ Drag files onto the window or menu bar icon, click **＋**, paste with **⌘V** 
 - **Follow-ups** — attachments belong to the message that sent them. Click a submitted file to open the original with its default macOS app, or right-click to reveal it in Finder. Vision models can refer to earlier uploaded images. Richer keeps short excerpts of documents in the active conversation. Reattach a document to read it again in full. Pasted images without a file path open in a preview.
 
 ### Plugins
+
+**Settings → Plugins → Installed → Native tools** controls which built-in tools the agent can use. Your keyboard shortcuts work independently of agent access.
+
+- **Capture** reads text from a screen, a single visible app window, a region you select or an attached image. Screen captures require confirmation. Only recognized text is returned by the tool.
+- **Captions** can start, pause or inspect the caption bar and change the recognition language. Starting the microphone and sharing up to 800 recent characters each require confirmation. Listening continues until you pause or close the bar.
+- **Dictionary** uses local macOS definitions. Adding a word to an Eudic wordbook remains a manual action.
 
 Fresh installs enable **Search & read the web**, **Browser automation**, **Cua Driver** and **Local Shell**. Upgrades preserve your choices. Browser and desktop helpers download only when needed. **Search & read the web** uses [Parallel](https://docs.parallel.ai/integrations/agent-frameworks) for public queries and pages. Requests go to Parallel and anonymous usage has rate limits. **Browser automation** downloads a verified [agent-browser](https://github.com/vercel-labs/agent-browser) binary and can open a visible tab in your own Chrome. Background interactions use an isolated session for one site per turn. **Apple Shortcuts** exposes only the shortcuts you select.
 

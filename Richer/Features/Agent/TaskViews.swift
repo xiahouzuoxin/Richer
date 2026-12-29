@@ -463,7 +463,7 @@ struct TaskResultView: View {
     let store: ProviderStore
     private var wordbookHandler: (@MainActor () async throws -> Void)? {
         guard let provider = session.lastProvider, let entry = session.entry,
-            (try? store.makeDictionaryClient(for: provider))?.canWriteWordbook == true
+            provider.canWriteWordbook
         else { return nil }
         return { try await DictionaryService(providerStore: store).addToWordbook(word: entry.word, provider: provider) }
     }

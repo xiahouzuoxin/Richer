@@ -3,7 +3,10 @@ import Foundation
 protocol DictionaryClient: Sendable {
     func lookup(_ word: String) async throws -> DictionaryEntry
     func addToWordbook(_ word: String, language: String) async throws
-    var canWriteWordbook: Bool { get }
+}
+
+extension ProviderConfig {
+    var canWriteWordbook: Bool { kind == .eudic && keychainKeyId != nil }
 }
 
 enum DictionaryError: LocalizedError {

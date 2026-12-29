@@ -804,7 +804,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(content.bounds.height == 520)
             let commandEditor = window.initialFirstResponder as! RicherInputTextView
             window.makeFirstResponder(commandEditor)
-            let pluginCount = vm.library.list.filter(\.enabled).count + vm.mcpServers.count
+            let pluginCount = vm.pickerSkills.count + vm.pickerTools.count
             let mention = CodexSuggestion.commands.firstIndex { $0.title == "/mention" }!
             for _ in 0..<(pluginCount + mention) {
                 commandEditor.doCommand(by:#selector(NSResponder.moveDown(_:)))
@@ -1261,6 +1261,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             uiDefaults.set(try JSONEncoder().encode([demoServer, PluginKind.web.preset(), PluginKind.browser.preset()]), forKey: MCPServer.key)
             try await snapshot("discover", PluginSettings(discover:true).defaultAppStorage(uiDefaults), 650, 490)
             let commandVM = InputViewModel(providerStore:fixture,library:coordinator.skills,toolDefaults:uiDefaults)
+            commandVM.pluginHost = coordinator
             commandVM.inputText = "/"
             try await snapshot("pluginCommands",InputView(viewModel:commandVM,onPinChanged:{ _ in },onOpenHistory:{}),660,510)
             try await snapshot("pluginPicker",InputView(viewModel:commandVM,onPinChanged:{ _ in },onOpenHistory:{}).skillPicker,282,440)
@@ -1449,6 +1450,7 @@ private struct WaitingFixture: LLMClient {
 }
 
 private struct SlowWindowFixture: LLMClient {
+    let supportsTools = true
     func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
         AsyncThrowingStream { sink in
             let worker = Task {
@@ -2401,5 +2403,108 @@ extension AgentTests {
         let result = try await OCRService.recognize(rep.cgImage!)
         precondition(result.contains("转化率") && result.contains("Richer") && result.contains("Data Copilot"), result)
         print("PASS: mixed Chinese and English small screenshot text through actual OCR helper")
+        try await nativePlugins(config,rep.representation(using:.png,properties:[:])!)
+    }
+
+    @MainActor static func nativePlugins(_ config:ProviderConfig,_ png:Data) async throws {
+        let suite = "native." + UUID().uuidString
+        let prefs = UserDefaults(suiteName:suite)!
+        defer { prefs.removePersistentDomain(forName:suite) }
+        let store = ProviderStore(defaults:prefs)
+        store.add(config)
+        let host = Coordinator(providerStore:store,defaults:prefs)
+        let vm = InputViewModel(providerStore:store,library:host.skills,toolDefaults:prefs)
+        vm.pluginHost = host
+        let session = vm.session
+        session.override = config
+        session.lastProvider = config
+        session.lastInput = "Check captions and read the attached fixture"
+        vm.inputText = session.lastInput
+        let servers = vm.mcpServers
+        precondition(servers.count == 3 && Set(servers.map(\.id)).count == 3)
+        let capture = servers.first { $0.plugin == .capture }!
+        let captions = servers.first { $0.plugin == .captions }!
+        let dictionary = servers.first { $0.plugin == .dictionary }!
+        vm.select(Skill.defaults.last!)
+        precondition(session.provider(store)?.kind == .eudic && !vm.pickerTools.contains(dictionary))
+        vm.setMultiSelection(true)
+        vm.toggleSkill(Skill.defaults[0])
+        precondition(vm.pickerTools.contains(dictionary) && !vm.pickerSkills.contains { $0.id == "dictionary" })
+        let combo = try session.makePlan(vm)
+        precondition(combo.runtime?.servers == [dictionary] && combo.skill.id == "translate")
+        vm.select(.free)
+        vm.setMultiSelection(false)
+        let plan = try session.makePlan(vm)
+        let runtime = plan.runtime!
+        for server in servers {
+            let client = runtime.client(server)
+            let catalog = try await client.connect()
+            precondition(!catalog.isEmpty && catalog.allSatisfy { (try? MCPClient.arguments($0.schema)) != nil })
+            let raw = try? await client.call(catalog[0].name,arguments:"{}")
+            precondition(raw == nil)
+        }
+        precondition(host.captionController.viewModel == nil && prefs.data(forKey:MCPServer.key) == nil)
+        print("PASS: native discovery has no microphone, network, process or registry setup; dictionary direct and combined")
+        let reviewer = ApprovalFixture(reply:"ALLOW")
+        func invoke(_ server:MCPServer,_ name:String,_ args:AgentObject = [:]) async throws -> String {
+            let client = runtime.client(server)
+            let tools = try await client.connect()
+            let tool = tools.first { $0.name == name }!
+            return try await ToolExecutor(reviewer:reviewer).invoke(tool,client:client,arguments:args,session:session,
+                destination:"offline",runtime:runtime)
+        }
+        var grants = 0
+        session.grantChanged = { [weak session] in
+            guard let grant = session?.grant else { return }
+            grants += 1
+            Task { @MainActor in session?.skipPlugin(grant.id) }
+        }
+        let status = try await invoke(captions,"get_status")
+        precondition(status == "closed" && grants == 0)
+        for (server,name,args) in [(capture,"capture_screen",[:]),(capture,"capture_window",["app":"Test"]),
+                                  (capture,"capture_region",[:]),(captions,"start_captions",[:]),(captions,"get_transcript",[:])] {
+            let result = try? await invoke(server,name,args)
+            precondition(result == nil && host.captionController.viewModel == nil)
+        }
+        precondition(grants == 5)
+        print("PASS: automatic status review, consent required for screens, microphone and transcript even with ALLOW")
+        let bad = try? await invoke(dictionary,"lookup_word",["word":"not one word"])
+        precondition(bad == nil)
+        if MacOSDictionaryBridge.rawDefinition(for:"apple") != nil {
+            let entry = try await invoke(dictionary,"lookup_word",["word":"apple"])
+            precondition(entry.contains("apple") && grants == 5)
+            print("PASS: native offline dictionary lookup through approved tool")
+        }
+        host.captionController.show(coordinator:host,startImmediately:false)
+        defer { host.captionController.close() }
+        host.captionController.viewModel!.commitPhrase(String(repeating:"x",count:900) + " recent")
+        let locale = try await invoke(captions,"set_language",["locale":"zh-CN"])
+        precondition(locale.contains("zh-CN") && !host.captionController.viewModel!.isRecording)
+        session.grantChanged = { [weak session] in
+            guard let grant = session?.grant else { return }
+            precondition(grant.title.contains("get_transcript"))
+            Task { @MainActor in session?.allow(grant.id) }
+        }
+        let recent = try await invoke(captions,"get_transcript")
+        precondition(recent.count <= 800 && recent.hasSuffix("recent"))
+        host.captionController.close()
+        precondition(host.captionController.viewModel == nil)
+        print("PASS: paused native caption panel, locale, consented bounded synthetic transcript and teardown")
+        session.grantChanged = nil
+        vm.session.materials.add([Material(name:"sample.png",source:.image(png))])
+        for _ in 0..<500 where vm.session.materials.items.first?.ready != true {
+            try await Task.sleep(for:.milliseconds(10))
+        }
+        let withImage = try session.makePlan(vm).runtime!
+        let reader = withImage.client(capture)
+        let tools = try await reader.connect()
+        let text = try await ToolExecutor(reviewer:reviewer).invoke(tools.first { $0.name == "recognize_text" }!,
+            client:reader,arguments:["filename":"sample.png"],session:session,destination:"offline",runtime:withImage)
+        precondition(text.contains("Richer"))
+        host.disabledNativeTools.insert("capture")
+        precondition(!withImage.current() && !vm.mcpServers.contains(capture))
+        let reopened = Coordinator(providerStore:store,defaults:prefs)
+        precondition(!reopened.nativeServers.contains(capture))
+        print("PASS: image plugin through OCR helper, native revocation, persistence and stale plan rejection")
     }
 }

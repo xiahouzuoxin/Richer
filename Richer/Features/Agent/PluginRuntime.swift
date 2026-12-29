@@ -4,7 +4,7 @@ import CryptoKit
 // A plugin can expose a remote MCP connection or a small, fixed native adapter.
 // Keep using MCPServer.id for credentials, permissions and in-flight invalidation.
 enum PluginKind: String, Codable, CaseIterable, Identifiable {
-    case web, browser, shortcut, cua, commander, shell
+    case web, browser, shortcut, cua, commander, shell, capture, captions, dictionary
     var isDesktop: Bool { self == .cua || self == .commander }
     var documentation: URL {
         URL(string:self == .cua ? "https://cua.ai/docs/cua-driver" : "https://github.com/wonderwhy-er/DesktopCommanderMCP")!
@@ -12,6 +12,9 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
+        case .capture: String(localized:"Capture")
+        case .captions: String(localized:"Captions")
+        case .dictionary: String(localized:"Dictionary")
         case .shell: "Local Shell"
         case .web: String(localized:"Search & read the web")
         case .browser: String(localized:"Browser automation")
@@ -22,6 +25,9 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     }
     var icon: String {
         switch self {
+        case .capture: "camera.viewfinder"
+        case .captions: "captions.bubble"
+        case .dictionary: "book"
         case .shell: "terminal"
         case .web: "globe"
         case .browser: "safari"
@@ -32,6 +38,9 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     }
     var summary: String {
         switch self {
+        case .capture: String(localized:"Read text from a display, window, selected region or attached image.")
+        case .captions: String(localized:"Control live captions and share recent text with permission.")
+        case .dictionary: String(localized:"Look up words in the configured dictionary.")
         case .shell: String(localized:"Run offline commands. New files are temporary by default. Changes to your files require confirmation.")
         case .web: String(localized:"Parallel · Search public information and read pages. Queries and URLs go to Parallel.")
         case .browser: String(localized:"Open visible Chrome tabs or interact with one site in a separate private session.")
@@ -60,6 +69,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
         server.plugin = self
         server.local = self != .web
         switch self {
+        case .capture, .captions, .dictionary: server.endpoint = "native:" + rawValue
         case .shell: server.endpoint = LocalShell.binary; server.localAccess = .all
         case .web: server.endpoint = Self.webEndpoint
         case .browser: server.endpoint = BrowserPackage.binary.path
@@ -72,7 +82,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     func install() async throws -> MCPServer {
         let server = preset()
         switch self {
-        case .shell: try server.validate()
+        case .shell, .capture, .captions, .dictionary: try server.validate()
         case .web:
             let tools = try await MCPClient(server).connect()
             guard Set(tools.map(\.name)) == Self.webNames else { throw TaskIssue("Parallel tools unavailable.") }
@@ -103,6 +113,9 @@ extension MCPServer {
     var deferredDriver:Bool { plugin == .cua && endpoint == Self.managedDriver }
     var capability: String {
         switch plugin {
+        case .capture: "Capture screen, app window or region text. OCR attached images."
+        case .captions: "Control microphone captions, language and recent transcript."
+        case .dictionary: "Look up a word, pronunciation and definitions."
         case .shell: shellAccess.hint
         case .web: "Parallel: search current public information or read public URLs. Cite source links."
         case .browser: "Open visible Chrome tabs for the user or inspect a website in an isolated browser."

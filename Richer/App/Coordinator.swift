@@ -17,12 +17,12 @@ final class Coordinator {
     private let events = OSSignposter(subsystem: "com.zuoxin.Richer", category: "Interaction")
     private let popupController = PopupWindowController()
     private(set) var inputController = InputWindowController()
-    private let captionController = CaptionWindowController()
+    let captionController = CaptionWindowController()
     private let hotkeys = HotkeyManager()
     private let selection = SelectionCapture()
-    private let regionController = ScreenshotRegionController()
+    let regionController = ScreenshotRegionController()
     private let actionBarController = ActionBarController()
-    let skills = SkillLibrary()
+    let skills: SkillLibrary
     private enum TaskSlot {
         case saved(UUID)
         case draft(InputViewModel)
@@ -42,8 +42,21 @@ final class Coordinator {
     private var cleanup: Task<Void, Never>?
     private var retentionObserver: NSObjectProtocol?
     let providerStore: ProviderStore
+    private let nativeDefaults: UserDefaults
+    var disabledNativeTools: Set<String> {
+        didSet {
+            nativeDefaults.set(Array(disabledNativeTools),forKey:"richer.disabledNativeTools")
+            for server in PluginKind.builtins where disabledNativeTools.contains(server.plugin!.rawValue) {
+                PluginActivity.revoke(server.id)
+                if server.plugin == .captions && captionController.startedByAgent { captionController.close() }
+            }
+        }
+    }
 
-    init(providerStore: ProviderStore? = nil) {
+    init(providerStore: ProviderStore? = nil, defaults:UserDefaults = .standard) {
+        nativeDefaults = defaults
+        disabledNativeTools = Set(defaults.stringArray(forKey:"richer.disabledNativeTools") ?? [])
+        skills = SkillLibrary(defaults:defaults)
         self.providerStore = providerStore ?? ProviderStore()
         inputController.coordinator = self
     }
@@ -84,6 +97,7 @@ final class Coordinator {
 
     func stop() {
         hotkeys.unregister()
+        captionController.close()
         inputController.close()
         cleanup?.cancel()
         if let retentionObserver { NotificationCenter.default.removeObserver(retentionObserver) }
@@ -311,6 +325,7 @@ final class Coordinator {
     }
 
     private func configureNavigation(_ vm: InputViewModel) {
+        vm.pluginHost = self
         vm.session.didFinish = { [weak self, weak vm] in
             guard let self, let vm else { return }
             self.compact(vm)

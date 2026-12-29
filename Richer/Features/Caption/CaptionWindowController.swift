@@ -3,17 +3,18 @@ import SwiftUI
 
 @MainActor
 final class CaptionWindowController {
+    var startedByAgent = false
     private var panel: CaptionPanel?
     private(set) var viewModel: CaptionViewModel?
     private var keyMonitor: Any?
 
     /// Toggle: if the bar is already up, close it. Otherwise show.
-    func show(coordinator: Coordinator) {
+    func show(coordinator: Coordinator, startImmediately: Bool = true) {
         if panel != nil {
             close()
             return
         }
-        let vm = CaptionViewModel()
+        let vm = CaptionViewModel(startImmediately:startImmediately)
         self.viewModel = vm
 
         let view = CaptionView(
@@ -61,6 +62,7 @@ final class CaptionWindowController {
     }
 
     func close() {
+        startedByAgent = false
         viewModel?.tearDown()
         viewModel = nil
         removeKeyMonitor()

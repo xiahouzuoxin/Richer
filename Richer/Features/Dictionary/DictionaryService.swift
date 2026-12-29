@@ -5,7 +5,9 @@ struct DictionaryService {
     let providerStore: ProviderStore
 
     func lookup(text: String, provider: ProviderConfig) async throws -> DictionaryEntry {
-        let client = try providerStore.makeDictionaryClient(for: provider)
+        // Lookup only uses macOS Dictionary. Read credentials only for wordbook operations.
+        guard provider.kind == .eudic else { throw LLMError.noActiveProvider }
+        let client = EudicDictionary(token:nil,displayName:provider.label)
         // Dictionary lookups are by single token. Take just the first whitespace-delimited word
         // — phrases generally don't yield useful results from local dictionaries.
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

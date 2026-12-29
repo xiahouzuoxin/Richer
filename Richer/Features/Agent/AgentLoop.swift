@@ -65,7 +65,7 @@ import Foundation
         guard runtime.servers.indices.contains(index), discovered.insert(index).inserted else { throw ToolFailure("Unknown or already inspected service.") }
         let server = runtime.servers[index]
         session.status = String(localized:"Connecting…") + " " + server.displayName
-        let client = MCPClient(server)
+        let client = runtime.client(server)
         PluginActivity.track(client, session:session)
         let specs = try await client.connect()
         try runtime.verify()

@@ -5,6 +5,7 @@ extension MCPServer {
     // requests credentials or contacts a remote service.
     var localCatalog: [MCPTool]? {
         switch plugin {
+        case .capture, .captions, .dictionary: plugin?.nativeCatalog
         case .shell: shellAccess.catalog
         case .browser: BrowserTurn.tools
         case .shortcut: [ShortcutChoice.tool]
@@ -13,7 +14,7 @@ extension MCPServer {
         default: nil
         }
     }
-    var approvalSource: String { plugin == .shell || deferredDriver ? displayName : endpoint }
+    var approvalSource: String { plugin?.inProcess == true || plugin == .shell || deferredDriver ? displayName : endpoint }
     var shellAccess: LocalShell.Access { localAccess ?? .commands }
 
     func adaptCatalog(_ discovered:[MCPTool]) -> [MCPTool] {
@@ -52,6 +53,13 @@ extension MCPClient {
 
     // Resolve local references before the common review, never from model-supplied paths.
     @MainActor func prepareAction(_ name:String, _ args:Object, materials:[Material] = []) throws -> String? {
+        if server.plugin?.inProcess == true {
+            preparedNative = nil
+            guard let host else { throw ToolFailure("Native plugin unavailable.") }
+            let action = try NativeAction.prepare(host,server,name,args,materials)
+            preparedNative = action
+            return action.target
+        }
         if server.plugin == .shell {
             return try pluginState.shell.prepare(name,args,materials:materials)
         }
@@ -157,10 +165,20 @@ extension MCPClient {
         }
     }
 
+    @MainActor func executeApproved(_ name:String, arguments:String) async throws -> Object {
+        if server.plugin?.inProcess == true {
+            let value = try await performNative(name,Self.arguments(arguments))
+            return ["content":[["type":"text","text":value]]]
+        }
+        return try await begin(name,arguments:arguments)
+    }
+
     func performPluginAction(_ name:String, _ args:Object,
         connectIfNeeded: (() async throws -> AgentPipe) async throws -> Void,
         send: (Object) async throws -> Object) async throws -> Object? {
         switch server.plugin {
+        case .capture, .captions, .dictionary:
+            throw ToolFailure("This plugin requires an approved call.")
         case .shell:
             let result = try await pluginState.shell.run(name,args)
             return ["content":[["type":"text","text":result]]]

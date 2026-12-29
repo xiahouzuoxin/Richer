@@ -121,7 +121,7 @@ struct PluginSettings: View {
     }
 
     @ViewBuilder private var catalog: some View {
-        ForEach(PluginKind.allCases) { plugin in
+        ForEach(PluginKind.allCases.filter { !$0.inProcess }) { plugin in
             HStack(spacing:12) {
                 Image(systemName:plugin.icon).font(.title2).frame(width:28).foregroundStyle(.tint)
                 VStack(alignment:.leading,spacing:4) {
@@ -166,7 +166,7 @@ struct PluginSettings: View {
 
     private var skillRows: some View {
         Section("Prompt plugins") {
-            ForEach(coordinator.skills.list) { item in
+            ForEach(coordinator.skills.prompts) { item in
                 HStack(spacing:10) {
                     Image(systemName:item.symbol).font(.title3).frame(width:24).foregroundStyle(.tint)
                     Button {
@@ -187,8 +187,56 @@ struct PluginSettings: View {
                     Button { skill = item } label: { Image(systemName:"chevron.right") }
                         .buttonStyle(.borderless).help("Edit").accessibilityLabel("Edit")
                 }.padding(.vertical,4)
-            }.onMove(perform:coordinator.skills.move)
+            }.onMove(perform:coordinator.skills.movePrompts)
         }
+    }
+
+    @Environment(\.openSettings) private var openSettings
+
+    private var nativeRows: some View {
+        Section {
+            ForEach(PluginKind.builtins) { server in
+                if let kind = server.plugin {
+                    let dictionary = coordinator.skills.list.first { $0.id == "dictionary" }
+                    DisclosureGroup {
+                        VStack(alignment:.leading,spacing:10) {
+                            Text(verbatim:kind.summary).foregroundStyle(.secondary)
+                            Toggle("Allow agent access", isOn:Binding(get:{
+                                !coordinator.disabledNativeTools.contains(kind.rawValue)
+                            },set:{ enabled in
+                                if enabled { coordinator.disabledNativeTools.remove(kind.rawValue) }
+                                else {
+                                    coordinator.disabledNativeTools.insert(kind.rawValue)
+                                }
+                            })).toggleStyle(SettingsSwitch())
+                            if kind == .dictionary, let dictionary {
+                                Button("Edit") { skill = dictionary }
+                            } else {
+                                ShortcutRecorder(name:kind == .capture ? .screenshotOCR : .captionBar,
+                                                 label:"Shortcut",library:coordinator.skills)
+                                HStack {
+                                    Button("Privacy") { SettingsNavigator.shared.show(.init(pane:.privacy),using:openSettings) }
+                                    if kind == .captions {
+                                        Button("Appearance") { SettingsNavigator.shared.show(.init(pane:.appearance),using:openSettings) }
+                                    }
+                                }
+                            }
+                        }.padding(.vertical,6)
+                    } label: {
+                        HStack {
+                            Image(systemName:kind.icon).foregroundStyle(.tint).frame(width:24)
+                            Text(verbatim:kind == .dictionary ? dictionary?.displayName ?? kind.title : kind.title)
+                                .fontWeight(.medium)
+                            Spacer()
+                            if !coordinator.nativeServers.contains(server) {
+                                Text("Agent access off").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.padding(.vertical,4)
+                    }
+                }
+            }
+        } header: { Text("Native tools") }
+          footer: { Text("Agent access is separate from your shortcuts. Screenshots, microphone access and sharing captions require confirmation.") }
     }
 
     private var installedAndDiscover: some View {
@@ -200,7 +248,7 @@ struct PluginSettings: View {
                 }.pickerStyle(.segmented).labelsHidden().disabled(busy != nil)
                 addPlugin
             }
-            if !discover { skillRows }
+            if !discover { skillRows; nativeRows }
             Section {
                 if !registry.valid {
                     Text("Could not read saved connections. Changes are disabled.").foregroundStyle(.red)

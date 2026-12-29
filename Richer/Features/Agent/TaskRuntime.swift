@@ -49,6 +49,7 @@ struct TaskRuntime {
     let automaticApprovals: Bool
     let attachments: [AttachmentTool]
     let candidates: [Skill]
+    let client: (MCPServer) -> MCPClient
     let servers: [MCPServer]
     let resolve: @MainActor (Skill) throws -> TaskPlan
     let current: @MainActor () -> Bool
@@ -88,6 +89,11 @@ struct TaskRuntime {
         let revision = session.requestMaterials.revision
         let original = session.skill
         let library = vm.library.list
+        self.client = { [weak vm] server in
+            let client = MCPClient(server)
+            client.host = vm?.pluginHost
+            return client
+        }
         self.servers = selected
         self.candidates = choices
         current = { [weak vm, weak session] in

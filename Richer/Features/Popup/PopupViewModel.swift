@@ -36,8 +36,7 @@ final class PopupViewModel {
     var targetOverride: String? { input.targetOverride }
     var sourceOverride: String? { input.sourceOverride }
     var providerCanWriteWordbook: Bool {
-        guard let provider = session.lastProvider, provider.kind.isDictionaryKind else { return false }
-        return (try? providerStore.makeDictionaryClient(for: provider))?.canWriteWordbook == true
+        session.lastProvider?.canWriteWordbook == true
     }
 
     init(input: InputViewModel, intent: WriteIntent) {

@@ -61,6 +61,7 @@ struct ToolFailure: LocalizedError {
         }
         if let cached = completion.cached(in:client) { return cached }
         let label = server.displayName + " · " + tool.name
+        defer { client.discardPreparedAction() }
         let target = try client.prepareAction(tool.name,arguments,materials:session.requestMaterials.items)
         try runtime.verify()
         let reviewScope = target.map { label in completion.reviewNote.map { label + " · " + $0 } ?? label }
@@ -166,7 +167,7 @@ struct ToolFailure: LocalizedError {
         session.toolRecords.append(.init(name: label, status: "failed"))
         session.status = label
         session.steps.append(label)
-        let reply = try await client.begin(tool.name, arguments: args)
+        let reply = try await client.executeApproved(tool.name, arguments: args)
         try runtime.verify()
         let result = try await completion.resolve(reply,client:client,session:session,runtime:runtime,
                                                   record:record,pause:pause,approve:approve)

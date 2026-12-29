@@ -56,9 +56,9 @@ struct CodexSuggestion: Identifiable {
         for skill in skills where skill.enabled && (matches(skill.name) || matches(skill.displayName) ||
             (skill.builtin && skill.id.hasPrefix(query.lowercased()))) {
             result.append(Self(title:marker + skill.displayName.replacingOccurrences(of:" ",with:"-"),
-                               detail:String(localized:"Prompt plugin"),symbol:skill.symbol,action:.richer(skill)))
+                               detail:skill.id == "dictionary" ? String(localized:"Tool plugin") : String(localized:"Prompt plugin"),symbol:skill.symbol,action:.richer(skill)))
         }
-        for server in servers where server.available && (matches(server.name) || matches(server.displayName)) {
+        for server in servers where server.available && (matches(server.name) || matches(server.displayName) || (server.plugin.map { $0.inProcess && matches($0.rawValue) } ?? false)) {
             result.append(Self(title:marker + server.displayName.replacingOccurrences(of:" ",with:"-"),
                                detail:String(localized:"Tool plugin"),symbol:server.plugin?.icon ?? "puzzlepiece.extension",
                                action:.plugin(server.id)))

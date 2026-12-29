@@ -19,7 +19,6 @@ struct EudicDictionary: DictionaryClient {
         self.displayName = displayName
     }
 
-    var canWriteWordbook: Bool { token != nil }
 
     func lookup(_ word: String) async throws -> DictionaryEntry {
         let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)

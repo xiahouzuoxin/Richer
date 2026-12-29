@@ -74,13 +74,36 @@ final class InputViewModel {
         return selected
     }
     var automaticApprovals: Bool { toolDefaults.object(forKey:TaskRuntime.approvalsKey) as? Bool ?? true }
+    weak var pluginHost: Coordinator?
     var mcpServers: [MCPServer] {
+        guard let pluginHost else { return connections }
+        return connections + pluginHost.nativeServers
+    }
+    // The dictionary has a direct, model-free entry in single selection.
+    // Multi-selection exposes the tool instead, never two rows for one plugin.
+    var pickerTools: [MCPServer] {
+        multiplePlugins ? mcpServers : mcpServers.filter { $0.plugin != .dictionary }
+    }
+    var pickerSkills: [Skill] {
+        library.list.filter { $0.enabled && (!multiplePlugins || $0.id != "dictionary") }
+    }
+    func setMultiSelection(_ enabled:Bool) {
+        guard !session.running else { return }
+        multiplePlugins = enabled
+        if !enabled { keepFirstPlugin(); return }
+        if session.skill.id == "dictionary" {
+            select(.free)
+            if let tool = mcpServers.first(where:{ $0.plugin == .dictionary }) { selectPlugin(tool.id) }
+        }
+    }
+
+    private var connections: [MCPServer] {
         guard let data = toolDefaults.data(forKey:MCPServer.key) else {
             cachedServers = nil
             return []
         }
         if let cachedServers, cachedServers.data == data { return cachedServers.servers }
-        let servers = (try? JSONDecoder().decode([MCPServer].self, from:data))?.filter(\.available) ?? []
+        let servers = (try? JSONDecoder().decode([MCPServer].self, from:data))?.filter { $0.available && $0.plugin?.inProcess != true } ?? []
         cachedServers = (data,servers)
         return servers
     }
@@ -324,6 +347,10 @@ final class InputViewModel {
 
     func keepFirstPlugin() {
         if session.skill.id == "free", let first = mcpServers.first(where:{ session.routing.pluginIDs.contains($0.id) }) {
+            if first.plugin == .dictionary, let item = library.list.first(where:{ $0.id == "dictionary" && $0.enabled }) {
+                select(item)
+                return
+            }
             session.routing.pluginIDs = [first.id]
         } else { session.routing.pluginIDs = [] }
         session.routing.extraSkills = []

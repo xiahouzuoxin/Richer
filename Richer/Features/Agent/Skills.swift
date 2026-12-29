@@ -147,6 +147,16 @@ final class SkillLibrary {
         persist()
     }
 
+    var prompts: [Skill] { list.filter { $0.id != "dictionary" } }
+
+    func movePrompts(fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        var ordered = prompts
+        ordered.move(fromOffsets:offsets,toOffset:destination)
+        var items = ordered.makeIterator()
+        list = list.map { $0.id == "dictionary" ? $0 : items.next()! }
+        persist()
+    }
+
     func save(_ incoming: Skill) {
         let item = incoming.normalizedInputs
         if let i = list.firstIndex(where: { $0.id == item.id }) {
@@ -195,8 +205,10 @@ struct SkillEditor: View {
             HStack {
                 Button(action: close) { Label("Plugins", systemImage:"chevron.left") }
                 Spacer()
-                ReorderButtons(index:library.list.firstIndex { $0.id == item.id },
-                               count:library.list.count,move:library.move)
+                if item.id != "dictionary" {
+                    ReorderButtons(index:library.prompts.firstIndex { $0.id == item.id },
+                                   count:library.prompts.count,move:library.move)
+                }
                 Button {
                     item.id = UUID().uuidString
                     item.name += " copy"

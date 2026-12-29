@@ -40,7 +40,7 @@ struct MCPServer: Identifiable, Codable, Equatable {
             guard desktop?.digest.isEmpty == true, desktop?.nodeDigest == nil else { throw TaskIssue("Invalid driver configuration.") }
             return
         }
-        if plugin == .browser { return }
+        if plugin == .browser || plugin?.inProcess == true { return }
         if local {
             guard endpoint.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: endpoint),
                   !hasToken else { throw TaskIssue(String(localized: "Choose an executable by absolute path.")) }
@@ -84,6 +84,8 @@ final class MCPClient {
     private var process: AgentPipe?
     var activity: PluginActivity?
     var pluginState = PluginState()
+    @MainActor weak var host: Coordinator?
+    @MainActor var preparedNative: NativeAction?
 
     private var sessionID: String?
     private var version: String?

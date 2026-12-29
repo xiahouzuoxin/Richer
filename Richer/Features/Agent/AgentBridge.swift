@@ -73,7 +73,7 @@ import Network
         if let value = discovered[index] { return value }
         guard runtime.servers.indices.contains(index) else { throw TaskIssue("Invalid server.") }
         let server = runtime.servers[index]
-        let client = MCPClient(server)
+        let client = runtime.client(server)
         PluginActivity.track(client, session:session)
         let specs = try await client.connect()
         try check()

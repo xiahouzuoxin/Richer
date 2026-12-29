@@ -242,8 +242,8 @@ struct InputView: View {
         if !browse && !nativeAgent && !text.hasPrefix("/") && !text.utf8.contains(36) { composer.dismiss(); return }
         composer.update(text,selection:range ?? NSRange(location:text.utf16.count,length:0),
                         folder:workspace,engine:engine ?? .richer,
-                        skills:(nativeAgent ? [] : [.free]) + viewModel.library.list,
-                        servers:session.running ? [] : viewModel.mcpServers,browse:browse)
+                        skills:(nativeAgent ? [] : [.free]) + viewModel.pickerSkills,
+                        servers:session.running ? [] : viewModel.pickerTools,browse:browse)
     }
 
     private func openCLI(_ command: String) {
@@ -446,15 +446,12 @@ struct InputView: View {
     }
 
     var skillPicker: some View {
-        let skills = viewModel.library.list.filter { $0.enabled && (!viewModel.multiplePlugins || $0.id != "dictionary") }
+        let skills = viewModel.pickerSkills
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Toggle("Select multiple plugins", isOn: Binding(
                     get: { viewModel.multiplePlugins },
-                    set: { enabled in
-                        viewModel.multiplePlugins = enabled
-                        if !enabled { viewModel.keepFirstPlugin() }
-                    }
+                    set: viewModel.setMultiSelection
                 )).toggleStyle(.checkbox).disabled(session.running)
                 Spacer()
                 if viewModel.multiplePlugins { Button("Done") { choosingSkill = false } }
@@ -466,7 +463,7 @@ struct InputView: View {
                     Label("Codex plugins…", systemImage:"terminal")
                 }.buttonStyle(.link)
             }
-            let tools = session.running ? [] : viewModel.mcpServers
+            let tools = session.running ? [] : viewModel.pickerTools
             if !skills.isEmpty || !tools.isEmpty {
                 ScrollView {
                     LazyVStack(spacing:3) {

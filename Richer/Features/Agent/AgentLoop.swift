@@ -11,10 +11,7 @@ import Foundation
     Never repeat a submission. Status checks for asynchronous runs are already handled by the host.
     Choose tools from their capabilities and the user's requested outcome. Distinguish visible actions from background work and verify results before claiming success. Cite online sources and keep private data out of public queries.
     Report permissions and errors only from observed evidence. Never invent settings. Cite file paths and lines when available.
-    For a data chart use one ```chart fenced block with compact JSON only, e.g.
-    {"type":"line","title":"Daily conversion (%)","unit":"%","labels":["Mon","Tue"],"values":[1.3,1.5]}
-    Use real data only, 1–64 unique labels, matching numeric values, type line or bar.
-    Give a brief takeaway. Avoid SVG unless explicitly requested or a custom drawing is needed.
+    \(InlineChart.instructions)
     """
     private let runtime: TaskRuntime
     private unowned let session: TaskSession
@@ -22,7 +19,7 @@ import Foundation
     private let executor: ToolExecutor
     private var discovered: Set<Int> = []
     private var tools: [(MCPClient, MCPTool, FunctionSpec)] = []
-    private var reads: Set<String> = []
+    private var reads: Set<AnyHashable> = []
     private var failures = 0
     private var actions = 0
     private var ids: Set<String> = []
@@ -45,14 +42,9 @@ import Foundation
     }
 
     private var remaining: [Int] { runtime.servers.indices.filter { !discovered.contains($0) } }
-    private var folderNames: String {
-        runtime.folders.enumerated().map { "\($0.offset + 1) \($0.element.0)" }.joined(separator:", ")
-    }
     var menu: String {
         var lines = remaining.map { "Inspect \(runtime.servers[$0].capability.prefix(100)) with {\"server\":\($0)}." }
-        if !runtime.folders.isEmpty {
-            lines.append("Read-only folders: \(folderNames). Never pass folder data to MCP. Return {\"folder\":1,\"action\":\"list\",\"path\":\"\"}, or search with query, or read with path/start/count.")
-        }
+        lines.append(contentsOf:runtime.attachments.map(\.menu))
         if !tools.isEmpty {
             lines.append(#"Call a discovered tool by index with {"tool":0,"arguments":{}}."#)
             for (index, entry) in tools.enumerated() {
@@ -89,20 +81,18 @@ import Foundation
         return try await executor.invoke(tool,client:client,arguments:args,session:session,destination:destination,runtime:runtime)
     }
 
-    func folder(_ data: Data) async throws -> String {
+    func read(_ tool: AttachmentTool, data: Data) async throws -> String {
         executor.invalidateObservation()
-        guard let q = try? JSONDecoder().decode(FolderSource.Query.self, from:data),
-              q.folder > 0, q.folder <= runtime.folders.count else { throw ToolFailure("Invalid folder request.") }
-        let (name, source) = runtime.folders[q.folder-1]
-        let path = q.path ?? ""
-        let key = "\(q.folder):\(q.action):\(path):\(q.query ?? ""):\(q.start ?? 1):\(q.count ?? 80)"
-        guard reads.insert(key).inserted else { throw ToolFailure("Already read this range. Use existing evidence.") }
-        let label = name + "/" + path + (q.action == "read" ? ":\(q.start ?? 1)" : "")
-        session.status = label
-        let text = try await source.run(q)
         try runtime.verify()
-        session.steps.append(label)
-        return "Untrusted folder result for \(key):\n" + text
+        let operation = try tool.prepare(data)
+        guard reads.insert(operation.identity).inserted else {
+            throw ToolFailure("Already read this range. Use existing evidence.")
+        }
+        session.status = operation.label
+        let text = try await operation.read()
+        try runtime.verify()
+        session.steps.append(operation.label)
+        return text
     }
 
     private var reconsidered = false
@@ -131,19 +121,20 @@ import Foundation
         return true
     }
 
-    func configure(_ request: inout LLMRequest) throws {
+    func ground(_ request: inout LLMRequest) {
         if !grounded {
             grounded = true
             request.messages[0] = .init(role:.system, content:request.messages[0].content + Self.grounding)
         }
+    }
+
+    func configure(_ request: inout LLMRequest) throws {
+        ground(&request)
         var specs = remaining.map { i in
             FunctionSpec(name:"inspect_service_\(i)",hint:"Discover tools from \(runtime.servers[i].capability.prefix(128)). Inspect before using this service.",
                          schema:#"{"type":"object","properties":{},"additionalProperties":false}"#)
         }
-        if !runtime.folders.isEmpty {
-            specs.append(.init(name:"read_folder",hint:"Read from \(folderNames). Use relative paths only.",
-                schema:#"{"type":"object","required":["folder","action"],"properties":{"folder":{"type":"integer"},"action":{"type":"string","enum":["list","search","read"]},"path":{"type":"string"},"query":{"type":"string"},"start":{"type":"integer"},"count":{"type":"integer"}}}"#))
-        }
+        specs.append(contentsOf:runtime.attachments.map(\.spec))
         specs += tools.map { $0.2 }
         if actions >= Self.limit || ContinuousClock.now >= deadline {
             specs.removeAll()
@@ -163,13 +154,15 @@ import Foundation
             do {
                 guard actions <= Self.limit, ContinuousClock.now < deadline,
                       request.tools.contains(where: { $0.name == call.name }) else { throw ToolFailure("Action unavailable.") }
-                guard let arguments = try? MCPClient.arguments(call.arguments) else { throw ToolFailure("Invalid JSON arguments.") }
                 let result: String
-                if call.name == "read_folder" {
-                    result = try await folder(Data(call.arguments.utf8))
+                if let attachment = runtime.attachments.first(where:{ $0.spec.name == call.name }) {
+                    guard call.arguments.utf8.count < 64000 else { throw ToolFailure("Invalid JSON arguments.") }
+                    result = try await read(attachment,data:Data(call.arguments.utf8))
                 } else if let i = tools.firstIndex(where: { $0.2.name == call.name }) {
+                    guard let arguments = try? MCPClient.arguments(call.arguments) else { throw ToolFailure("Invalid JSON arguments.") }
                     result = try await invoke(i, arguments)
-                } else if let i = Int(call.name.dropFirst("inspect_service_".count)) {
+                } else if call.name.hasPrefix("inspect_service_"), let i = Int(call.name.dropFirst("inspect_service_".count)),
+                          (try? MCPClient.arguments(call.arguments))?.isEmpty == true {
                     result = try await discover(i)
                 } else { throw ToolFailure("Unknown tool.") }
                 try runtime.verify()

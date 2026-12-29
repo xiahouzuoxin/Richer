@@ -254,7 +254,14 @@ private struct NoNetwork: LLMClient {
         precondition((try? linked.fileArguments("read_file",["path":"mock.py","isUrl":true])) == nil)
         let generic = MCPClient(MCPServer(name:"Example",endpoint:python,local:true,arguments:script.path))
         let catalog = try await generic.connect()
-        precondition(catalog.filter { generic.monitorsRun(for:$0) }.map(\.name) == ["create_report"])
+        precondition(catalog.filter { generic.completion(for:$0,arguments:[:]).reviewNote != nil }.map(\.name) == ["create_report"])
+        let monitor = catalog.first { $0.name == "get_run" }!
+        let lookup = generic.completion(for:monitor,arguments:["run_id":"result"])
+        generic.finishedJobs["result"] = "only here"
+        precondition(lookup.cached(in:generic) == "only here" && lookup.cached(in:localClient) == nil)
+        precondition(generic.completion(for:monitor,arguments:["run_id":"result","extra":true]).cached(in:generic) == nil)
+        precondition((try? RunIDAdapter.validate(["status":"done","run_id":"another"],id:"result")) == nil)
+        print("PASS: result cache isolation, argument and run identity checks")
         print("PASS: an unrelated MCP service advertises a compatible run ID and read-only status tool")
         try Data("changed".utf8).write(to:script)
         precondition((try? linked.launch(dc)) == nil)

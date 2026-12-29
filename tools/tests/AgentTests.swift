@@ -1637,6 +1637,38 @@ extension AgentTests {
         vm.inputText = "What does the value function return?"
         let plan = try task.makePlan(vm)
         precondition(plan.privateSession && plan.runtime != nil && !plan.original.contains("42"))
+        let scratch = TaskSession()
+        let native = AgentLoop(runtime:plan.runtime!,session:scratch,destination:plan.provider.destination,reviewer:RepositoryFixture())
+        var req = plan.requests[0]
+        try native.configure(&req)
+        native.ground(&req)
+        precondition(req.messages[0].content.components(separatedBy:AgentLoop.grounding).count == 2)
+        precondition(req.tools.map(\.name) == ["read_folder"])
+        let args = #"{"folder":1,"action":"read","path":"Sources/value.swift","start":2,"count":1}"#
+        try await native.advance([.init(id:"a",name:"read_folder",arguments:args),
+                                  .init(id:"b",name:"read_folder",arguments:args),
+                                  .init(id:"c",name:"read_folder",arguments:#"{"folder":9,"action":"list"}"#)],request:&req)
+        precondition(req.exchanges.map(\.failed) == [false,true,true])
+        precondition(req.exchanges[0].output.contains("2: return 42") && !req.exchanges[0].output.contains("NEVER_SEND"))
+        print("PASS: native attachment isolation, duplicate rejection and single fallback instructions")
+        let offline = MCPClient(MCPServer(name:"Offline",endpoint:"https://example.invalid"))
+        scratch.toolRecords.append(.init(name:"test",status:"failed"))
+        do {
+            _ = try await RemoteJob.submission.resolve(["structuredContent":["run_id":"pending","status":"queued"]],
+                client:offline, session:scratch, runtime:plan.runtime!, record:0,
+                pause:{ _ in throw CancellationError() }, approve:{ _,_ in fatalError("unexpected approval") })
+            fatalError("Expected cancellation before poll")
+        } catch is CancellationError {}
+        precondition(offline.finishedJobs.isEmpty && scratch.progressDetail.isEmpty)
+        for i in 0...5 {
+            let payload = ["run_id":String(i),"status":"completed","progress":"PRIVATE","value":String(repeating:"x",count:i == 5 ? 32000 : 1)]
+            let result = try await RemoteJob.submission.resolve(["structuredContent":payload],
+                client:offline, session:scratch, runtime:plan.runtime!, record:0,
+                pause:{ _ in fatalError("unexpected poll") }, approve:{ _,_ in fatalError("unexpected approval") })
+            precondition(!result.contains("PRIVATE") && offline.finishedJobs.count <= 4)
+        }
+        precondition(offline.finishedJobs["4"] != nil && offline.finishedJobs["5"] == nil)
+        print("PASS: cancelled wait, progress stripping and bounded completed jobs")
         let db = try ModelContainer(for: HistoryEntry.self, configurations:ModelConfiguration(isStoredInMemoryOnly:true))
         task.run(plan,store:store,context:db.mainContext)
         for _ in 0..<200 where task.running { try await Task.sleep(for:.milliseconds(10)) }

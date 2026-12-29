@@ -1,25 +1,30 @@
 import Foundation
 
-// Compatibility with run-id services. Standard MCP tasks take precedence.
-// Only pair a submission with an explicitly advertised status operation.
-extension MCPTool {
-    var isRunStatus: Bool { name == "get_run" }
-}
+/// Per-call MCP result handling. MCP Tasks take precedence over legacy jobs.
+/// The executor owns budgets, consent and cancellation, never service schemas.
+enum RemoteJob {
+    typealias Object = AgentObject
+    case ordinary, submission, lookup(String)
 
-extension MCPClient {
-    func monitorsRun(for tool:MCPTool) -> Bool {
-        guard !tool.isRunStatus, let monitor = tools.first(where:{ $0.isRunStatus }) else { return false }
-        // Older servers publish no output schema.
-        if tool.name == "ask_data_copilot" { return true }
-        return tool.returnsRun && monitor.readOnly && monitor.acceptsRunID
+    var includesFollowUp: Bool {
+        if case .submission = self { return true }
+        return false
     }
-}
+    var reviewNote: String? {
+        includesFollowUp ? "includes \(RunIDAdapter.statusName) status checks for this returned run ID" : nil
+    }
+    var confirmationNote: String? {
+        includesFollowUp ? RunIDAdapter.confirmation : nil
+    }
 
-extension ToolExecutor {
-    // Keep remote status checks out of the model loop. One submission, one ID.
-    func waitForResult(_ reply:Object, client:MCPClient, session:TaskSession, runtime:TaskRuntime,
-                       submit:Bool, tool:MCPTool, arguments:Object, prefix:String, record:Int,
-                       approve:(String,String) async throws -> Void, finished:(String) -> String) async throws -> String {
+    func cached(in client:MCPClient) -> String? {
+        guard case .lookup(let id) = self else { return nil }
+        return client.finishedJobs[id]
+    }
+
+    @MainActor func resolve(_ reply:Object, client:MCPClient, session:TaskSession, runtime:TaskRuntime,
+                       record:Int, pause:(Duration) async throws -> Void,
+                       approve:(String,String) async throws -> Void) async throws -> String {
         let server = client.server
         var state: Object
         let standard: Bool
@@ -29,17 +34,29 @@ extension ToolExecutor {
             id = taskID
             standard = true
         } else {
-            let value = try MCPClient.content(reply)
-            guard submit || tool.isRunStatus,
-                  let parsed = Self.runState(value),
-                  let run = (submit ? parsed["run_id"] : arguments["run_id"]) as? String,
-                  !run.isEmpty else { return finished(value) }
+            if case .ordinary = self { return try MCPClient.content(reply) }
+            let parsed: Object
+            if reply["isError"] as? Bool != true, let fields = reply["structuredContent"] as? Object {
+                parsed = RunIDAdapter.unwrap(fields)
+            } else {
+                let value = try MCPClient.content(reply)
+                guard let fields = RunIDAdapter.runState(value) else { return value }
+                parsed = fields
+            }
+            switch self {
+            case .submission:
+                guard let run = RunIDAdapter.identifier(parsed) else { return try MCPClient.content(reply) }
+                id = run
+            case .lookup(let requested):
+                try RunIDAdapter.validate(parsed,id:requested)
+                id = requested
+            case .ordinary: return try MCPClient.content(reply)
+            }
             state = parsed
-            id = run
             standard = false
         }
         session.toolRecords[record].runID = id
-        let pollArgs = try MCPClient.json(["run_id": id])
+        let pollArgs = standard ? nil : try RunIDAdapter.arguments(for:id)
         let started = ContinuousClock.now
         var deadline = started.advanced(by: .seconds(300))
         var delay = 1
@@ -57,13 +74,15 @@ extension ToolExecutor {
                 if standard {
                     let response = try await client.task(id, result:true)
                     try runtime.verify()
-                    return finished(try MCPClient.content(response))
+                    return try MCPClient.content(response)
                 }
-                // Service activity can include shell transcripts. Only expose the result.
-                state.removeValue(forKey: "progress")
-                let result = try MCPClient.json(state)
-                completedRuns[prefix + id] = result
-                return finished(result)
+                let result = try RunIDAdapter.result(state)
+                // Store at most four bounded results on this connection only.
+                if result.utf8.count <= 32000 {
+                    if client.finishedJobs.count >= 4 { client.finishedJobs.removeAll(keepingCapacity:true) }
+                    client.finishedJobs[id] = result
+                }
+                return result
             case "failed", "cancelled", "canceled", "error", "expired":
                 throw ToolFailure("Remote run \(id) ended: \(status). " + String((state["error"] as? String ?? "").prefix(500)))
             case "queued", "working", "pending", "running", "in_progress", "finalizing", "submitted", "accepted", "":
@@ -96,10 +115,10 @@ extension ToolExecutor {
                 if standard {
                     state = try await client.task(id, result: false)
                     guard state["taskId"] as? String == id else { throw TaskIssue("Unexpected task ID.") }
-                } else {
-                    let value = try await client.call("get_run", arguments: pollArgs)
-                    guard let next = Self.runState(value), (next["run_id"] as? String ?? id) == id,
-                          next["status"] is String else { throw TaskIssue("Invalid run status for \(id).") }
+                } else if let pollArgs {
+                    let value = try await client.call(RunIDAdapter.statusName, arguments:pollArgs)
+                    guard let next = RunIDAdapter.runState(value) else { throw TaskIssue("Invalid run status for \(id).") }
+                    try RunIDAdapter.validate(next,id:id)
                     state = next
                 }
                 errors = 0
@@ -108,15 +127,6 @@ extension ToolExecutor {
             }
             delay = min(10, delay * 2)
         }
-    }
-
-    static func runState(_ text: String) -> Object? {
-        guard let value = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? Object else { return nil }
-        if value["status"] == nil && value["run_id"] == nil {
-            if let nested = value["result"] as? Object { return nested }
-            if let text = value["result"] as? String, let nested = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? Object { return nested }
-        }
-        return value
     }
 
     static func progress(_ state: Object) -> String {

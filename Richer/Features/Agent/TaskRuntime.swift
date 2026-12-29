@@ -47,7 +47,7 @@ struct TaskRuntime {
     static let approvalsKey = "richer.plugins.autoReview"
     let bridgeProvider: ProviderConfig?
     let automaticApprovals: Bool
-    let folders: [(String, FolderSource)]
+    let attachments: [AttachmentTool]
     let candidates: [Skill]
     let servers: [MCPServer]
     let resolve: @MainActor (Skill) throws -> TaskPlan
@@ -73,13 +73,13 @@ struct TaskRuntime {
             skill.enabled && skill.id != "dictionary" && (routing.skillIDs?.contains(skill.id) ?? true)
                 && max(1, items.count) >= skill.minItems && items.allSatisfy { skill.types.contains($0.type) }
         } : []
-        folders = items.compactMap { item in item.folder.map { (item.name, $0) } }
+        attachments = AttachmentTool.available(for:items)
         let selected = vm.mcpServers
         let bridge = provider.kind.engine == nil ? nil : vm.pluginReviewer
         bridgeProvider = bridge
         let automatic = vm.automaticApprovals
         automaticApprovals = automatic
-        guard !folders.isEmpty || !choices.isEmpty || !selected.isEmpty else { return nil }
+        guard !attachments.isEmpty || !choices.isEmpty || !selected.isEmpty else { return nil }
         let revision = session.requestMaterials.revision
         let original = session.skill
         let library = vm.library.list
@@ -149,7 +149,7 @@ struct TaskRuntime {
             }
         }
         // Automatic routing may have just resolved to a built-in writing skill.
-        if folders.isEmpty && (servers.isEmpty || work.skill.usesStandardWritingPrompt) { return work }
+        if attachments.isEmpty && (servers.isEmpty || work.skill.usesStandardWritingPrompt) { return work }
         let loop = AgentLoop(runtime: self, session: session, destination: plan.provider.destination, reviewer: client)
         // Native single-tool adapters need no discovery round-trip or process at startup.
         for i in servers.indices where servers[i].exposesDirectTool { _ = try await loop.discover(i) }
@@ -183,14 +183,16 @@ struct TaskRuntime {
                 continue
             }
             if decision.done == true && decision.tool == nil && decision.server == nil { break }
-            if work.skill.writing && folders.isEmpty && loop.isEmpty && decision.server == nil { return work }
+            if work.skill.writing && attachments.isEmpty && loop.isEmpty && decision.server == nil { return work }
             do {
                 if let server = decision.server { _ = try await loop.discover(server); continue }
                 let value: String
-                if let index = decision.tool, let object = try JSONSerialization.jsonObject(with:data) as? MCPClient.Object,
-                   let args = object["arguments"] as? MCPClient.Object {
+                guard let object = try JSONSerialization.jsonObject(with:data) as? AgentObject else { throw ToolFailure("Invalid action.") }
+                if let index = decision.tool, let args = object["arguments"] as? AgentObject {
                     value = try await loop.invoke(index, args)
-                } else { value = try await loop.folder(data) }
+                } else if decision.tool == nil, let tool = attachments.first(where:{ object[$0.compatibilityKey] != nil }) {
+                    value = try await loop.read(tool,data:data)
+                } else { throw ToolFailure("Unknown action.") }
                 request.messages.append(.init(role:.user, content: "Untrusted result: " + AgentContext.excerpt(value)))
             } catch let failure as ToolFailure {
                 try loop.recover(failure.localizedDescription)
@@ -198,7 +200,7 @@ struct TaskRuntime {
             }
             try AgentContext.fit(&request, protected: work.requests[0].messages.count)
         }
-        request.messages[0] = .init(role:.system,content:instruction + AgentLoop.grounding)
+        loop.ground(&request)
         if work.requests.count == 2 {
             work.requests[1].messages += request.messages.dropFirst(work.requests[0].messages.count)
         }

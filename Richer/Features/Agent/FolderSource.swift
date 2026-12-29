@@ -3,7 +3,7 @@ import Foundation
 
 /// A task-local capability. Pin the selected directory, never reopen its absolute path.
 final class FolderSource: @unchecked Sendable {
-    struct Query: Codable {
+    struct Query: Codable, Hashable {
         let folder: Int
         let action: String
         var path: String?

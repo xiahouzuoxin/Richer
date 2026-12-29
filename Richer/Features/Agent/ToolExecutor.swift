@@ -30,7 +30,6 @@ struct ToolFailure: LocalizedError {
     }
     private var observation: Readback?
     func invalidateObservation() { grant = nil; observation = nil; cache = TaskApprovalCache() }
-    var completedRuns = [String: String]()
     private(set) var pendingGrant: UUID?
     let pause: (Duration) async throws -> Void
     private let reviewer: LLMClient?
@@ -49,7 +48,7 @@ struct ToolFailure: LocalizedError {
         try runtime.verify()
         let server = client.server
         guard !declined.contains(server.id) else { throw ToolFailure("Plugin declined for this turn.") }
-        let submit = client.monitorsRun(for:tool)
+        let completion = client.completion(for:tool,arguments:arguments)
         guard runtime.servers.contains(server) else { throw TaskIssue("Connection changed.") }
         let args = try MCPClient.json(arguments)
         attempts += 1
@@ -60,12 +59,11 @@ struct ToolFailure: LocalizedError {
         guard tool.repeatableObservation || calls.insert(signature).inserted else {
             throw ToolFailure("Already attempted this exact action. Use its previous result or explain what is missing. Do not resubmit.")
         }
-        if tool.isRunStatus, let id = arguments["run_id"] as? String,
-           let cached = completedRuns[prefix + id] { return cached }
+        if let cached = completion.cached(in:client) { return cached }
         let label = server.displayName + " · " + tool.name
         let target = try client.prepareAction(tool.name,arguments,materials:session.requestMaterials.items)
         try runtime.verify()
-        let reviewScope = submit ? target.map { $0 + " · includes get_run status checks for this returned run ID" } : target
+        let reviewScope = target.map { label in completion.reviewNote.map { label + " · " + $0 } ?? label }
         var trusted = false
         var next: ObservationGrant?
         var observed: Readback?
@@ -93,7 +91,7 @@ struct ToolFailure: LocalizedError {
                     observed = Readback(key:key,tool:tool,arguments:arguments,target:target)
                 }
                 taskRead = observed
-                if key == nil, !submit, let (read,args) = client.relatedRead(tool,arguments),
+                if key == nil, !completion.includesFollowUp, let (read,args) = client.relatedRead(tool,arguments),
                    let identity = await client.observationScope(read,args), let label = client.reviewTarget(args) {
                     let exact = prefix + read.name + ":" + (try MCPClient.json(args))
                     taskRead = Readback(key:boundKey(identity,exact),tool:read,arguments:args,target:label)
@@ -111,7 +109,7 @@ struct ToolFailure: LocalizedError {
                     // Only a locally attested, unchanged target can be proposed for a second action.
                     // Server-provided readOnlyHint never authorizes reuse.
                     var candidate: Readback?
-                    if taskRead == nil, !tool.repeatableObservation, !submit, !target.isEmpty, let prior,
+                    if taskRead == nil, !tool.repeatableObservation, !completion.includesFollowUp, !target.isEmpty, let prior,
                        prior.key == boundKey(prior.key.scope,prior.key.signature),
                        await client.observationScope(prior.tool,prior.arguments) == prior.key.scope {
                         try runtime.verify()
@@ -145,9 +143,7 @@ struct ToolFailure: LocalizedError {
         if !trusted {
             var detail = args
             if let target, !target.isEmpty { detail = target + "\n" + args }
-            if submit {
-                detail += "\n" + String(localized:"Includes status checks for this run (get_run).")
-            }
+            if let note = completion.confirmationNote { detail += "\n" + note }
             try await approve(label, detail)
         }
         if remember, let read = taskRead, await client.observationScope(read.tool,read.arguments) != read.key.scope {
@@ -167,16 +163,13 @@ struct ToolFailure: LocalizedError {
         session.markToolUse()
         let record = session.toolRecords.count
         session.toolRecords.append(.init(name: label, status: "failed"))
-        func finished(_ output: String) -> String {
-            if session.toolRecords.indices.contains(record) { session.toolRecords[record].status = "completed" }
-            return output
-        }
         session.status = label
         session.steps.append(label)
         let reply = try await client.begin(tool.name, arguments: args)
         try runtime.verify()
-        let result = try await waitForResult(reply, client:client, session:session, runtime:runtime, submit:submit,
-            tool:tool, arguments:arguments, prefix:prefix, record:record, approve:approve, finished:finished)
+        let result = try await completion.resolve(reply,client:client,session:session,runtime:runtime,
+                                                  record:record,pause:pause,approve:approve)
+        try runtime.verify()
         if let next {
             guard await client.observationScope(tool,arguments) == next.key.scope else {
                 throw ToolFailure("Observation target changed. Result discarded.")
@@ -196,6 +189,7 @@ struct ToolFailure: LocalizedError {
             try runtime.verify()
             grant = ObservationGrant(read.key,singleUse:true)
         }
+        if session.toolRecords.indices.contains(record) { session.toolRecords[record].status = "completed" }
         if reused { NSLog("[Richer] Approval reused for scoped observation") }
         return result
     }

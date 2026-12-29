@@ -18,20 +18,6 @@ struct MCPServer: Identifiable, Codable, Equatable {
     var account: String { "mcp." + id.uuidString + (oauth == true ? ".oauth" : "") }
     static let key = "richer.mcp.servers.v1"
 
-    // Static schemas only. Expanding this catalog never starts a program,
-    // requests credentials or contacts a remote service.
-    var localCatalog: [MCPTool]? {
-        switch plugin {
-        case .fileSearch: [LocalNameSearch.tool]
-        case .browser: BrowserTurn.tools
-        case .shortcut: [ShortcutChoice.tool]
-        case .cua: DesktopPlugin.tools(.cua)
-        case .commander: DesktopPlugin.tools(.commander)
-        default: nil
-        }
-    }
-    var exposesDirectTool: Bool { plugin == .fileSearch }
-
     func validate() throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TaskIssue("Enter a server name.") }
         guard available else { throw TaskIssue("Plugin disabled.") }
@@ -66,8 +52,7 @@ struct MCPTool: Identifiable {
     let schema: String
     let readOnly: Bool
     var taskSupport: String?
-    var returnsRun = false
-    var acceptsRunID = false
+    var runRole: RunIDAdapter.Role = .none
     var requiresConfirmation = false
     var repeatableObservation = false
     var id: String { name }
@@ -89,112 +74,15 @@ final class MCPClient {
     let server: MCPServer
     private let session: URLSession?
     private var process: AgentPipe?
-    private var browser: BrowserTurn?
-    private var snapshot: WindowSnapshot?
     var activity: PluginActivity?
-    private var scopedDesktop: DesktopPlugin?
-    private var projectRoot: FolderSource?
-
-    // Resolve local references before the common review, never from model-supplied paths.
-    @MainActor func prepareAction(_ name:String, _ args:Object, materials:[Material] = []) throws -> String? {
-        if server.plugin == .fileSearch {
-            _ = try LocalNameSearch.term(args)
-            return String(localized:"Home folder (~) · Share matching file and folder paths only")
-        }
-        try selectScopeIfNeeded(name,args,materials:materials)
-        return reviewTarget(args)
-    }
-
-    @MainActor private func selectScopeIfNeeded(_ name:String, _ args:Object, materials:[Material] = []) throws {
-        guard let kind = server.plugin, var desktop = server.desktop else { return }
-        if kind == .cua {
-            if name == "list_windows" || name == "launch_app" {
-                if let app = args["app"] as? String, args.count == 1 {
-                    desktop.scope = try desktop.resolveApp(app)
-                } else if name == "list_windows", args.isEmpty {
-                    desktop.scope = scopedDesktop?.scope ?? desktop.scope
-                } else { throw ToolFailure("Specify only the app name or bundle ID.") }
-                snapshot = nil
-            } else {
-                desktop.scope = scopedDesktop?.scope ?? desktop.scope
-            }
-            guard !desktop.scope.isEmpty, try desktop.permits(URL(fileURLWithPath:desktop.scope)) else {
-                throw ToolFailure("Use list_windows with an app name or bundle ID first. Check access in Plugins.")
-            }
-        } else {
-            guard scopedDesktop == nil else { return }
-            if !desktop.scope.isEmpty {
-                projectRoot = try FolderSource(URL(fileURLWithPath:desktop.scope))
-                scopedDesktop = desktop
-                return
-            }
-            let projects = materials.filter { $0.directory != nil }
-            if projects.count == 1, let project = projects.first, let url = project.directory {
-                guard project.folder?.matches(url) == true else { throw ToolFailure("Project changed.") }
-                desktop.scope = try DesktopPlugin.scopePath(kind,url)
-            } else {
-                guard let url = DesktopPlugin.chooseTarget(kind) else { throw ToolFailure("Target selection cancelled.") }
-                desktop.scope = try DesktopPlugin.scopePath(kind,url)
-            }
-            projectRoot = try FolderSource(URL(fileURLWithPath:desktop.scope))
-        }
-        scopedDesktop = desktop
-    }
-
-    // Each adapter resolves opaque references locally. Unknown controls require manual review.
-    func reviewTarget(_ arguments:Object) -> String? {
-        if let browser {
-            if let url = arguments["url"] as? String { return url }
-            guard let ref = arguments["ref"] as? String else { return browser.host }
-            guard let label = browser.target(ref), label.contains(" ") else { return nil }
-            return browser.host + " · " + label
-        }
-        if let desktop = scopedDesktop ?? server.desktop {
-            let name = (desktop.scope as NSString).lastPathComponent
-            guard let token = arguments["element_token"] as? String else { return name }
-            guard let label = snapshot?.label(token) else { return nil }
-            return name + " · " + label
-        }
-        return ""
-    }
-    // Only host adapters can propose additional exact operations. No remote
-    // schema, tool name or read-only hint alone can opt a server in.
-    @MainActor func relatedRead(_ tool:MCPTool,_ arguments:Object) -> (MCPTool,Object)? {
-        guard server.plugin == .cua, tool.name == "list_windows",
-              let desktop = scopedDesktop ?? server.desktop,
-              let id = desktop.singleWindow(arguments),
-              let read = tools.first(where:{ $0.name == "get_window_state" }) else { return nil }
-        return (read,["window_id":id])
-    }
-
-    // Only locally constrained observations can request a grant.
-    // Server annotations never create this capability.
-    @MainActor func observationScope(_ tool:MCPTool,_ arguments:Object) async -> String? {
-        guard tool.repeatableObservation else { return nil }
-        switch server.plugin {
-        case .browser:
-            guard arguments.isEmpty, let browser else { return nil }
-            return await browser.pageIdentity()
-        case .cua:
-            guard tool.name == "get_window_state" else { return nil }
-            return (scopedDesktop ?? server.desktop)?.windowIdentity(arguments)
-        case .commander:
-            guard tool.name == "read_file", let desktop = scopedDesktop ?? server.desktop,
-                  let checked = try? desktop.fileArguments(tool.name,arguments),
-                  let path = checked["path"] as? String,
-                  let attrs = try? FileManager.default.attributesOfItem(atPath:path),
-                  let device = attrs[.systemNumber], let file = attrs[.systemFileNumber],
-                  let modified = attrs[.modificationDate] as? Date, let size = attrs[.size] else { return nil }
-            return "\(path):\(device):\(file):\(modified.timeIntervalSince1970):\(size)"
-        default: return nil
-        }
-    }
+    var pluginState = PluginState()
 
     private var sessionID: String?
     private var version: String?
     private var token: String?
     private var sequence = 0
     private var supportsTasks = false
+    var finishedJobs = [String:String]()
     private(set) var tools: [MCPTool] = []
     private let tokens:MCPTokenStore
     init(_ server:MCPServer, tokens:MCPTokenStore = .shared) {
@@ -253,23 +141,21 @@ final class MCPClient {
         _ = try await rpc("notifications/initialized", [:], notify: true)
         var params: Object = [:]
         var found: [MCPTool] = []
+        var names = Set<String>()
         for _ in 0..<20 {
             let page = try await rpc("tools/list", params)
             guard let rows = page["tools"] as? [Object] else { throw TaskIssue("Invalid tools/list response.") }
             for row in rows {
                 guard let name = row["name"] as? String, !name.isEmpty, name.utf8.count <= 256,
-                      let schema = row["inputSchema"] as? Object, !found.contains(where: { $0.name == name }),
+                      let schema = row["inputSchema"] as? Object, names.insert(name).inserted,
                       found.count < 500 else { throw TaskIssue("Invalid or oversized MCP catalog.") }
-                let output = (row["outputSchema"] as? Object)?["properties"] as? Object
-                let input = schema["properties"] as? Object
                 found.append(MCPTool(name: name, hint: row["description"] as? String ?? "", schema: try Self.json(schema),
                     readOnly: MCPTool.declaresReadOnly(row["annotations"] as? Object),
                     taskSupport: (row["execution"] as? Object)?["taskSupport"] as? String,
-                    returnsRun:output?["run_id"] != nil && output?["status"] != nil,
-                    acceptsRunID:input?.count == 1 && input?["run_id"] != nil))
+                    runRole:RunIDAdapter.role(row,name:name)))
             }
             guard let cursor = page["nextCursor"] as? String, !cursor.isEmpty else {
-                return server.plugin == .web ? found.filter { PluginKind.webNames.contains($0.name) } : found
+                return server.adaptCatalog(found)
             }
             params["cursor"] = cursor
         }
@@ -280,96 +166,30 @@ final class MCPClient {
         try Self.content(await begin(name, arguments: arguments, allowTask: false))
     }
 
+    private func connectIfNeeded(_ launch: () throws -> AgentPipe) async throws {
+        guard process == nil else { return }
+        process = try launch()
+        do {
+            let names = Set(try await handshake().map(\.name))
+            guard tools.allSatisfy({ names.contains($0.name) }) else {
+                throw ToolFailure(String(localized:"Incompatible local plugin. Check the installed version."))
+            }
+        } catch { process = nil; throw error }
+    }
+
     func begin(_ name: String, arguments: String, allowTask: Bool = true) async throws -> Object {
         guard let tool = tools.first(where: { $0.name == name }) else { throw TaskIssue("Unknown MCP tool.") }
         let args = try Self.arguments(arguments)
-        switch server.plugin {
-        case .fileSearch:
-            let result = try await LocalNameSearch.run(args)
-            return ["content":[["type":"text","text":result]]]
-        case .browser:
-            if name == "open_in_chrome" {
-                let receipt = try await BrowserTurn.openInChrome(args)
-                return ["content":[["type":"text","text":receipt]]]
-            }
-            if browser == nil, name == "inspect_page", let url = args["url"] as? String {
-                browser = try BrowserTurn(host:PluginKind.publicHost(url))
-            }
-            guard let browser else { throw ToolFailure("Open the public page first.") }
-            let result = try await browser.perform(name,args)
-            return ["content":[["type":"text","text":result]]]
-        case .shortcut:
-            let result = try await ShortcutChoice.run(server,text:args["text"] as? String ?? "")
-            return ["content":[["type":"text","text":result]]]
-        case .web:
-            if name == "web_fetch" {
-                guard let urls = args["urls"] as? [String], (1...4).contains(urls.count) else { throw ToolFailure("Read one to four URLs.") }
-                for url in urls { _ = try PluginKind.publicHost(url) }
-            }
-        case .cua, .commander:
-            guard let desktop = scopedDesktop ?? server.desktop, !desktop.scope.isEmpty else { throw ToolFailure("Missing desktop scope.") }
-            if server.plugin == .cua {
-                try await desktop.validateApp(name,args:args)
-                if name == "launch_app" { return try await desktop.launchApp() }
-            }
-            if process == nil {
-                process = try desktop.launch(server)
-                do {
-                    let names = Set(try await handshake().map(\.name))
-                    guard tools.allSatisfy({ names.contains($0.name) }) else {
-                        throw ToolFailure(String(localized:"Incompatible local plugin. Check the installed version."))
-                    }
-                } catch { process = nil; throw error }
-            }
-            if let projectRoot, !projectRoot.matches(URL(fileURLWithPath:desktop.scope)) {
-                throw ToolFailure("Project changed.")
-            }
-            let scoped = server.plugin == .cua ? try await desktop.windowArguments(name,args) : try desktop.fileArguments(name,args)
-            if server.plugin == .cua {
-                if name == "click" || name == "set_value" {
-                    guard snapshot?.matches(scoped, args["window_id"] as? UInt32) == true else {
-                        throw ToolFailure(String(localized:"Open the selected app and inspect its window again."))
-                    }
-                }
-                snapshot = nil
-            }
-            let result = try await rpc("tools/call", ["name":name,"arguments":scoped])
-            if name == "get_window_state" {
-                snapshot = WindowSnapshot(scoped, result)
-                if var tree = result["structuredContent"] as? Object, result["isError"] as? Bool != true {
-                    if let reason = tree["degraded_reason"] as? String, reason.contains("kAXErrorAPIDisabled") {
-                        throw ToolFailure(String(localized:"Allow Accessibility for Richer in System Settings, then retry."))
-                    }
-                    tree.removeValue(forKey:"timings_ms")
-                    if let rows = tree["elements"] as? [Object] {
-                        tree["elements"] = rows.map { row in
-                            row.filter { !["frame","actions","depth"].contains($0.key) }
-                        }
-                    }
-                    return ["structuredContent":tree]
-                }
-            }
+        if server.plugin != nil, let result = try await performPluginAction(name, args,
+            connectIfNeeded:connectIfNeeded, send:{ try await self.rpc("tools/call",$0) }) {
             return result
-        case nil: break
         }
         var params: Object = ["name": name, "arguments": args]
         if allowTask && supportsTasks && ["required", "optional"].contains(tool.taskSupport ?? "") {
             params["task"] = Object()
         }
         let reply = try await rpc("tools/call", params)
-        guard server.plugin == .web, reply["isError"] as? Bool != true else { return reply }
-        // Avoid passing duplicate markdown, request IDs and large service metadata into the model.
-        let rows = (reply["structuredContent"] as? Object)?["results"] as? [Object]
-        guard let rows, !rows.isEmpty else { return reply }
-        let compact = rows.prefix(8).compactMap { row -> String? in
-            guard let url = row["url"] as? String else { return nil }
-            let title = row["title"] as? String ?? ""
-            let date = row["publish_date"] as? String ?? ""
-            let text = row["full_content"] as? String ?? (row["excerpts"] as? [String])?.joined(separator:"\n") ?? ""
-            return "\(title) \(date)\n\(url)\n" + AgentContext.excerpt(text,bytes:name == "web_search" ? 2200 : 16000)
-        }
-        guard !compact.isEmpty else { return reply }
-        return ["content":[["type":"text","text":compact.joined(separator:"\n\n")]]]
+        return pluginResult(name,reply)
     }
 
     func task(_ id: String, result: Bool) async throws -> Object {
@@ -377,9 +197,13 @@ final class MCPClient {
     }
 
     static func content(_ reply: Object) throws -> String {
-        let blocks = reply["content"] as? [Object] ?? []
-        var text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
-        if let structured = reply["structuredContent"] as? Object { text = try Self.json(structured) }
+        let text: String
+        if let structured = reply["structuredContent"] as? Object {
+            text = try Self.json(structured)
+        } else {
+            let blocks = reply["content"] as? [Object] ?? []
+            text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
+        }
         if reply["isError"] as? Bool == true { throw ToolFailure(String((text.isEmpty ? "MCP tool failed." : text).prefix(1000))) }
         guard !text.isEmpty else { throw TaskIssue(String(localized: "This tool returned no text or JSON.")) }
         return text

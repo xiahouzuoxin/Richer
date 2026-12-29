@@ -2,6 +2,13 @@ import SwiftUI
 import Charts
 
 struct InlineChart: Decodable {
+    static let instructions = """
+    For a data chart use one ```chart fenced block with compact JSON only, e.g.
+    {"type":"line","title":"Daily conversion (%)","unit":"%","labels":["Mon","Tue"],"values":[1.3,1.5]}
+    Use real data only, 1–64 unique labels, matching numeric values, type line or bar.
+    Give a brief takeaway. Avoid SVG unless explicitly requested or a custom drawing is needed.
+    """
+
     let title: String
     let unit: String
     let labels: [String]

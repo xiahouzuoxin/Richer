@@ -1595,6 +1595,12 @@ extension AgentTests {
         SelectableSheet.dismantleNSView(wrapper,coordinator:())
         precondition(other.takeDocument() == nil && cache.takeDocument() === document)
         precondition(document.selectedRange().length == 0 && cache.takeDocument() == nil)
+        let markdown = "|item|qty|\n|---|---|\n|pear|1|"
+        precondition(cache.parsedBlocks(markdown) == AnswerTable.blocks(markdown))
+        precondition(cache.parsedBlocks(markdown + "x") == AnswerTable.blocks(markdown + "x"))
+        cache.recycle(document)
+        cache.purge()
+        precondition(cache.takeDocument() == nil && cache.lookup("text 24",size:16) == nil)
         print("PASS: transcript layout bounds, session isolation, text size and TextKit reuse")
     }
 
@@ -2602,6 +2608,17 @@ extension AgentTests {
         precondition(imageRequest.exchanges.map(\.call.id) == ["a","b","c"])
         precondition(imageRequest.exchanges.last?.output == evidence && imageRequest.exchanges.first!.output.count < 100)
         precondition(!"é".hasBytePrefix("e\u{301}"))
+        var alternating = LLMRequest(model:"test",messages:[])
+        for i in 0..<8 {
+            let call = FunctionCall(id:String(i), name:i.isMultiple(of:2) ? "first" : "second", arguments:"{}")
+            AgentContext.append(evidence,for:call,to:&alternating)
+        }
+        precondition(alternating.exchanges.suffix(2).allSatisfy { $0.output == evidence })
+        precondition(alternating.exchanges.dropLast(2).allSatisfy { $0.output.contains("2 calls ahead") })
+        alternating.exchanges[7].failed = true
+        AgentContext.append(evidence,for:.init(id:"8",name:"second",arguments:"{}"),to:&alternating)
+        precondition(alternating.exchanges[7].output == evidence)
+        print("PASS: interleaved duplicate results retain distinct functions, failures and newest evidence")
         print("PASS: image wire parity across four providers, exact UTF8 prefixes and duplicate tool evidence")
         let runtime = plan.runtime!
         let discovery = AgentLoop(runtime:runtime,session:session,destination:"offline",reviewer:ApprovalFixture(reply:"ALLOW"))
@@ -2678,7 +2695,7 @@ extension AgentTests {
             precondition(entry.contains("apple") && grants == 5)
             print("PASS: native offline dictionary lookup through approved tool")
         }
-        host.captionController.show(coordinator:host,startImmediately:false)
+        host.captionController.prepare(coordinator:host,startImmediately:false)
         defer { host.captionController.close() }
         host.captionController.viewModel!.commitPhrase(String(repeating:"x",count:900) + " recent")
         let locale = try await invoke(captions,"set_language",["locale":"zh-CN"])

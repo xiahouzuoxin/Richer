@@ -14,6 +14,13 @@ final class CaptionWindowController {
             close()
             return
         }
+        prepare(coordinator:coordinator,startImmediately:startImmediately)
+        panel?.orderFrontRegardless()
+        installKeyMonitor()
+    }
+
+    func prepare(coordinator: Coordinator, startImmediately: Bool) {
+        guard panel == nil else { return }
         let vm = CaptionViewModel(startImmediately:startImmediately)
         self.viewModel = vm
 
@@ -55,10 +62,7 @@ final class CaptionWindowController {
         // generous bottom margin so it doesn't collide with the Dock.
         let origin = bottomCenter(for: panel.frame.size)
         panel.setFrameOrigin(origin)
-        panel.orderFrontRegardless()
-
         self.panel = panel
-        installKeyMonitor()
     }
 
     func close() {

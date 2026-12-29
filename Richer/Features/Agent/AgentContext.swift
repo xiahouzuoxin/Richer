@@ -46,20 +46,26 @@ enum AgentContext {
         return result.reversed()
     }
 
-    // Only collapse consecutive byte-identical evidence from the same function.
+    // Keep the latest complete evidence. Bound the search even for long tool loops.
     // Preserve both call IDs, all arguments, error records and the latest value.
     static func append(_ value:String, for call:FunctionCall, to request:inout LLMRequest) {
-        if (512...32000).contains(value.utf8.count), let i = request.exchanges.indices.last,
-           !request.exchanges[i].failed, request.exchanges[i].call.name == call.name,
-           request.exchanges[i].output.utf8.elementsEqual(value.utf8) {
-            request.exchanges[i].output = "Same output as the following call."
+        if (512...32000).contains(value.utf8.count) {
+            for i in request.exchanges.indices.suffix(8).reversed() {
+                let old = request.exchanges[i]
+                guard !old.failed, old.call.name == call.name, old.output.utf8.count == value.utf8.count,
+                      old.output.utf8.elementsEqual(value.utf8) else { continue }
+                let distance = request.exchanges.count - i
+                request.exchanges[i].output = distance == 1 ? "Same as next result." :
+                    "Same result as \(distance) calls ahead."
+                break
+            }
         }
         request.exchanges.append(.init(call:call,output:excerpt(value)))
     }
 
     static func fit(_ request: inout LLMRequest, protected: Int) throws {
         let limit = budget(request.model) - (request.maxTokens ?? 2048) - request.images.count * 1024
-        var used = request.messages.reduce(0) { $0 + estimate($1.content) }
+        var used = request.messages.reduce(0) { $0 + ($1.utf8Count + 2) / 3 + 6 }
         used += request.tools.reduce(0) { $0 + estimate($1.schema) + estimate($1.hint) }
         used += request.exchanges.reduce(0) { $0 + estimate($1.call.arguments) + estimate($1.output) }
         guard used > limit else { return }
@@ -71,7 +77,7 @@ enum AgentContext {
         }
         var end = protected
         while used > limit && end + 1 < request.messages.count {
-            used -= estimate(request.messages[end].content)
+            used -= (request.messages[end].utf8Count + 2) / 3 + 6
             end += 1
         }
         if end > protected { request.messages.removeSubrange(protected..<end) }

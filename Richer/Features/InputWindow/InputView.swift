@@ -59,6 +59,7 @@ struct InputView: View {
             if (viewModel.standard || !completing) && (hasResult || session.retry != nil) {
                 TaskResultView(session: session, store: viewModel.providerStore)
                     .environment(\.chatTextSize,size)
+                    .environment(\.compactTranscript,compact)
                     .environment(\.automaticAnswer,markdown)
                 if !viewModel.standard { Divider() }
             } else if viewModel.standard {
@@ -99,7 +100,7 @@ struct InputView: View {
         }
         .padding(.horizontal,compact ? 15 : 21).padding(.top,compact ? 6 : 8).padding(.bottom,compact ? 10 : 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background { if !viewModel.standard { RicherSurface() } }.richerTheme()
+        .richerTheme()
         .ignoresSafeArea(.container, edges: .top)
         .overlay {
             if dropping {
@@ -237,6 +238,7 @@ struct InputView: View {
     private func refreshCompletion(browse: Bool = false) {
         guard !session.running || !nativeAgent else { composer.dismiss(); return }
         let text = viewModel.inputText
+        guard browse || !text.isEmpty else { composer.dismiss(); return }
         let editor = composer.editor
         guard editor?.hasMarkedText() != true else { return }
         let range = editor?.string == text ? editor?.selectedRange() : nil

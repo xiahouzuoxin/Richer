@@ -45,6 +45,8 @@ struct ResponseFrame: Sendable {
                             frame.text += VisualAnswer.marker
                             frame.pictures.append(image)
                         }
+                        // Model-only metadata is carried by the next cumulative frame.
+                        if delta.text.isEmpty && delta.image == nil { continue }
                         if first == nil && !delta.text.isEmpty { first = .now }
                         frame.text += delta.text
                         if frame.embedded { continue }

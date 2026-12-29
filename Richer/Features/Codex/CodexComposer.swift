@@ -102,7 +102,7 @@ struct CodexSuggestion: Identifiable {
     }
 
     func update(_ text: String, selection: NSRange, folder: Material?, engine:AgentEngine = .codex,
-                skills:[Skill] = [], servers: @autoclosure () -> [MCPServer] = [], browse:Bool = false) {
+                skills: @autoclosure () -> [Skill] = [], servers: @autoclosure () -> [MCPServer] = [], browse:Bool = false) {
         let parsed = browse ? CodexToken(marker:"/",query:"",range:NSRange(location:selection.location,length:0))
                             : CodexToken.parse(text,selection:selection)
         guard let next = parsed, !(engine == .richer && next.marker == "@") else { dismiss(); return }
@@ -118,7 +118,7 @@ struct CodexSuggestion: Identifiable {
         }
         if next.marker != "@" {
             if next.marker == "$", query.first?.isNumber == true && query.allSatisfy({ $0.isNumber || "., ".contains($0) }) { dismiss(); return }
-            rows = CodexSuggestion.plugins(next,skills:skills,servers:servers())
+            rows = CodexSuggestion.plugins(next,skills:skills(),servers:servers())
             if next.marker == "/" && engine != .richer {
                 let commands = CodexSuggestion.commands.filter { row in
                     (query.isEmpty || row.title.dropFirst().hasPrefix(query.lowercased())) &&

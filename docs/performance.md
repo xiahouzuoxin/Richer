@@ -312,3 +312,37 @@ The two builds each ran three foreground replays of four real sessions, alternat
 Resize CPU improved consistently. There is still a small memory difference after resizing. Reopen times ranged from 355 to 563 ms before and 530 to 598 ms after. These samples cannot establish a change in reopen or switching performance.
 
 All 198 checks passed on the unlocked Mac, including Settings focus, IME composition, simulated fullscreen transition protection and restoration of the final frame across window modes. The signed Apple Silicon Release was installed and restarted normally. Its single process settled at 14.3 MiB. A ten-second idle sample reported 0.0% CPU and zero idle wakeups. The installed executable matched the build, SQLite quick_check succeeded and both binaries verified as arm64.
+
+## Floating panel readiness and sidebar focus
+
+The first input is a release priority. Run `bash tools/tests/run-native-bench.sh <Release-products-directory> --prepare-only` on an idle Mac. This runs a prohibited-activation AppKit process with synthetic data. Each sample lays out a hidden panel, assigns its editor as first responder and checks that the first character reaches the model. The runner checks the warm and first-character P95 independently against an 8 ms budget. Repeat on an idle machine before investigating a budget miss.
+
+This covers application work inside the controller. The initial sample includes view model creation after store setup. It excludes process startup, the shortcut callback, selection capture, history discovery, actual key-window handoff and compositing. The existing foreground benchmark covers visible presentation when the desktop can be used. No Raycast comparison was measured.
+
+Baseline 932c3e6 and candidate, arm64 -Osize, same harness and allocator. Medians of five interleaved runs per version. Each run includes 100 warm preparations, 10 rebuilds and 111 first characters.
+
+| Hidden panel | Before | After |
+| --- | ---: | ---: |
+| Initial preparation, ms | 148.24 | 117.66 |
+| Warm P50, ms | 4.22 | 4.23 |
+| Warm P95, ms | 4.75 | 4.78 |
+| First character P95, ms | 3.23 | 3.20 |
+| Rebuild P50, ms | 26.42 | 35.44 |
+| Released footprint, KiB | 15840 | 15824 |
+
+Six more alternating runs per build with only panel work gave initial times of 126.57 and 111.56 ms, warm P95 of 4.99 and 4.88 ms, and rebuild P50 of 32.77 and 31.83 ms. Median batch maxima for rebuild rose from 37.68 to 42.92 ms. Two candidate batches peaked at 206 and 221 ms. Rebuild tail latency needs further profiling. All 1,221 first characters per version arrived. No persistent prewarmed window was added.
+
+Twenty additional alternating runs per build isolated short workload variance. Process energy comes from ri_energy_nj. System power and battery life were not measured.
+
+| Median per batch | Before | After |
+| --- | ---: | ---: |
+| 20 streamed tables, CPU ms | 38.67 | 28.56 |
+| Streamed tables, mJ | 134.85 | 100.91 |
+| Streamed tables, incremental peak KiB | 544 | 656 |
+| Five document excerpts, CPU ms | 4.62 | 4.55 |
+| Document excerpts, mJ | 27.46 | 27.49 |
+| Document excerpts, incremental peak KiB | 688 | 720 |
+
+In the five mixed runs, ten pages of 1,000 and 10,000 synthetic chats took 23.79 to 25.00 and 57.49 to 50.81 ms CPU respectively. The catalog went from 755 to 741 bytes and eight identical tool results from 9,513 to 9,415 bytes. These are payload bytes. No provider usage or billing was sampled. Permission checks still run for each invocation.
+
+The headless suite passed 169 checks, including exact session identity, rapid selection and native arrow-key navigation. The sidebar test programmatically selects a row and sends keys to the actual responder. Visible lifecycle, menu and full-screen IME checks were excluded to avoid taking focus. The signed Apple Silicon app remained 6,728 KiB on disk. After background restart the single app process measured 11.7 MiB with 0.0% CPU and zero idle wakeups in a ten-second sample.

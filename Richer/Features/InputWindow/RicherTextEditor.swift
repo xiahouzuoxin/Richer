@@ -41,9 +41,7 @@ struct RicherTextEditor: NSViewRepresentable {
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
-        textView.string = text
-
-        context.coordinator.textView = textView
+        if !text.isEmpty { textView.string = text }
 
         return scrollView
     }
@@ -66,7 +64,6 @@ struct RicherTextEditor: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: RicherTextEditor
-        weak var textView: NSTextView?
 
         init(_ parent: RicherTextEditor) {
             self.parent = parent
@@ -80,9 +77,10 @@ struct RicherTextEditor: NSViewRepresentable {
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
-            guard parent.onCaret != nil, let view = notification.object as? NSTextView else { return }
+            guard parent.onCaret != nil, let view = notification.object as? NSTextView,
+                  view.window?.firstResponder === view, !view.hasMarkedText() else { return }
             DispatchQueue.main.async { [weak self, weak view] in
-                guard let self, let view, !view.hasMarkedText(), self.parent.text == view.string else { return }
+                guard let self, let view, view.window?.firstResponder === view, !view.hasMarkedText(), self.parent.text == view.string else { return }
                 self.parent.onCaret?(view)
             }
         }

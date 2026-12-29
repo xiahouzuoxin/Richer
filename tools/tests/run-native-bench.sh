@@ -13,4 +13,19 @@ cp "$products/Richer.app/Contents/MacOS/RicherOCR" "$temp/"
 if [[ "$(plutil -extract LSEnvironment.MallocSpaceEfficient raw "$products/Richer.app/Contents/Info.plist" 2>/dev/null || true)" == 1 ]]; then
     export MallocSpaceEfficient=1
 fi
-"$temp/NativeBench" "${@:2}"
+if [[ "${2:-}" == --prepare-only ]]; then
+    set -o pipefail
+    "$temp/NativeBench" "${@:2}" | tee "$temp/wake.log"
+    # Hidden panels measure editor readiness. Keep visible wake budgets separate.
+    awk '
+        $1=="warm" && $2==100 && $5=="p95_ms" { warm = $6 }
+        $1=="first_char" && $2==111 && $5=="p95_ms" { key = $6 }
+        END {
+            if (warm > 0 && warm <= 8 && key > 0 && key <= 8) exit 0
+            print "Missing samples or P95 above 8 ms for warm preparation or first input" > "/dev/stderr"
+            exit 1
+        }
+    ' "$temp/wake.log"
+else
+    "$temp/NativeBench" "${@:2}"
+fi

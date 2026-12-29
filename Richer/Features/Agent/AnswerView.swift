@@ -58,11 +58,19 @@ struct AnswerView: View {
     var streaming = false
     @Environment(\.automaticAnswer) private var automatic
 
+    @Environment(\.transcriptLayout) private var layout
+
+    private var completedBlocks: [AnswerTable.Block]? {
+        guard automatic else { return nil }
+        if let layout { return layout.parsedBlocks(source) }
+        return AnswerTable.blocks(source)
+    }
+
     var body: some View {
         if streaming && automatic {
             LiveAnswer(source:source)
         } else {
-            AnswerBlocks(source:source, streaming:streaming, blocks:automatic ? AnswerTable.blocks(source) : nil)
+            AnswerBlocks(source:source, streaming:streaming, blocks:completedBlocks)
         }
     }
 }

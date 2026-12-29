@@ -3,6 +3,7 @@ import SwiftUI
 // One transcript owns a small reuse pool for virtualized rows. The live answer
 // bypasses it. Nothing here observes scroll events or schedules background work.
 @MainActor final class TranscriptLayout {
+    static let pressure = Notification.Name("Richer.transcriptPressure")
     // One detached TextKit document, with no window, scroll view or selection.
     private var spare: SelectableSheet.View?
     func takeDocument() -> SelectableSheet.View? {
@@ -25,7 +26,33 @@ import SwiftUI
         }
     }
     private var formats = [FormatKey: AnswerFormat]()
+    private var order = [FormatKey]()
     private var bytes = 0
+    private var blocks = [(String, [AnswerTable.Block])]()
+
+    func parsedBlocks(_ source: String) -> [AnswerTable.Block]? {
+        guard source.utf8.count <= 65536 else { return AnswerTable.blocks(source) }
+        guard source.utf8.contains(124) else { return nil }
+        if let hit = blocks.first(where: { $0.0.utf8.elementsEqual(source.utf8) }) { return hit.1 }
+        guard let result = AnswerTable.blocks(source) else { return nil }
+        // Do not pin arbitrarily many tiny cells behind a small source string.
+        var cells = 0
+        for case .table(let table) in result { cells += (table.rows.count + 1) * table.headers.count }
+        if cells <= 1200 && result.count <= 32 {
+            if blocks.count == 2 { blocks.removeFirst() }
+            blocks.append((source,result))
+        }
+        return result
+    }
+
+    func purge() {
+        spare = nil
+        formats = [:]
+        order = []
+        bytes = 0
+        sheets = []
+        blocks = []
+    }
     private var sheets = [(AnswerTable, Int, TabularText)]()
 
     func lookup(_ source: String, size: Int) -> AnswerFormat? {
@@ -47,10 +74,12 @@ import SwiftUI
         guard source.utf8.count <= 8192 else { return }
         let key = FormatKey(source: source, size: size)
         if formats[key] != nil { return }
-        if formats.count >= 24 || bytes + source.utf8.count > 32768 {
-            formats.removeAll(keepingCapacity: true)
-            bytes = 0
+        while order.count >= 24 || bytes + source.utf8.count > 32768 {
+            let victim = order.removeFirst()
+            formats[victim] = nil
+            bytes -= victim.source.utf8.count
         }
+        order.append(key)
         formats[key] = format
         bytes += source.utf8.count
     }
@@ -71,5 +100,6 @@ import SwiftUI
 }
 
 extension EnvironmentValues {
+    @Entry var compactTranscript = false
     @Entry var transcriptLayout: TranscriptLayout?
 }

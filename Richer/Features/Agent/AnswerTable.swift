@@ -19,7 +19,7 @@ struct AnswerTable: Equatable {
     }
     let headers: [String]
     let rules: [String]
-    let rows: [[String]]
+    private(set) var rows: [[String]]
 
     // A pipe escaped by the author or inside a code span belongs to the cell.
     private static func cells(_ line: String) -> [String]? {
@@ -147,29 +147,41 @@ struct AnswerTable: Equatable {
     // non-row or ambiguous newline is handled by the full Markdown parser.
     final class Stream {
         private var prefix = ""
-        private var parsed: [Block]?
+        // Store the last table outside the enum so appending a complete
+        // row can reuse the buffer when the previous frame was released.
+        private var leading = [Block]()
+        private var current: AnswerTable?
+        private var snapshot: [Block]? {
+            guard let current else { return nil }
+            var result = leading
+            result.append(.table(current))
+            return result
+        }
 
         func blocks(_ source: String) -> [Block]? {
-            guard source.utf8.count <= 256_000 else { prefix = ""; parsed = nil; return nil }
-            if let parsed, case .table(let last) = parsed.last,
-               source.hasBytePrefix(prefix) {
-                let tail = String(decoding:source.utf8.dropFirst(prefix.utf8.count), as:UTF8.self)
-                if tail.isEmpty { return parsed }
+            guard source.utf8.count <= 256_000 else { prefix = ""; current = nil; leading = []; return nil }
+            if current != nil, source.hasBytePrefix(prefix) {
+                let suffix = source.utf8.dropFirst(prefix.utf8.count)
+                if suffix.isEmpty { return snapshot }
+                // No complete row yet. Avoid allocating a String and an array
+                // for each token. Other Unicode line separators use lines().
+                if suffix.first == 124 && !suffix.contains(where: {
+                    $0 == 10 || $0 == 13 || $0 == 11 || $0 == 12 || $0 == 0xc2 || $0 == 0xe2
+                }) { return snapshot }
+                let tail = String(decoding:suffix, as:UTF8.self)
                 let lines = AnswerTable.lines(tail)
                 if let partial = lines.last, partial.isEmpty || partial.hasPrefix("|") {
-                    if lines.count == 1 { return parsed }
-                    var rows = last.rows
+                    if lines.count == 1 { return snapshot }
                     for line in lines.dropLast() {
-                        guard line.hasPrefix("|"), let row = cells(line), row.count == last.headers.count else {
+                        guard line.hasPrefix("|"), let row = cells(line), row.count == current?.headers.count else {
                             return restart(source)
                         }
-                        rows.append(row)
+                        current?.rows.append(row)
                     }
-                    self.parsed?[parsed.count-1] = .table(AnswerTable(headers:last.headers, rules:last.rules, rows:rows))
                     prefix = partial.isEmpty ? source : String(source.dropLast(partial.count))
                     // Only an LF boundary is stable when the next chunk arrives.
                     if !prefix.hasSuffix("\n") { return restart(source) }
-                    return self.parsed
+                    return snapshot
                 }
             }
             return restart(source)
@@ -177,19 +189,22 @@ struct AnswerTable: Equatable {
 
         private func restart(_ source: String) -> [Block]? {
             prefix = ""
-            parsed = nil
+            current = nil
+            leading = []
             let result = AnswerTable.blocks(source, streaming:true)
-            if case .table = result?.last, let end = source.lastIndex(of:"\n"),
+            if let result, case .table(let last) = result.last, let end = source.lastIndex(of:"\n"),
                source[..<end].last == "|" {
                 let tail = source[source.index(after:end)...]
                 if tail.isEmpty {
                     prefix = source
-                    parsed = result
+                    current = last
+                    leading = Array(result.dropLast())
                 } else if tail.hasPrefix("|"), !tail.contains(where:\.isNewline) {
                     let stable = String(source[...end])
                     if AnswerTable.blocks(stable, streaming:true) == result {
                         prefix = stable
-                        parsed = result
+                        current = last
+                        leading = Array(result.dropLast())
                     }
                 }
             }

@@ -118,6 +118,7 @@ struct SessionSidebar: View {
     @Environment(\.openSettings) private var settings
     @AppStorage("richer.groupByAgent") private var agents = true
     @State private var selection: Task<Void, Never>?
+    @State private var pendingID: UUID?
     @State private var rows = [SessionSummary]()
     @State private var query = ""
     @AppStorage("richer.compact") private var compact = false
@@ -146,7 +147,7 @@ struct SessionSidebar: View {
                     }
                 } label: { Image(systemName:"line.3.horizontal.decrease.circle") }
                 .menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden).help("Group by")
-            }.buttonStyle(.borderless).padding(.horizontal,14).padding(.vertical,12)
+            }.buttonStyle(.borderless).padding(.horizontal,14).padding(.vertical,compact ? 8 : 12)
             HStack(spacing:5) {
                 Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search chats",text:$query).textFieldStyle(.plain).focused($focused)
@@ -159,7 +160,12 @@ struct SessionSidebar: View {
                     Button { query = "" } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain)
                 }
             }.padding(7).background(Color.primary.opacity(0.055),in:.rect(cornerRadius:8)).padding(.horizontal,10)
-            List {
+            // Native single selection keeps arrows, type selection, and scrolling
+            // in the sidebar even while a large transcript is being decoded.
+            List(selection: Binding<UUID?>(
+                get: { pendingID ?? state.selected },
+                set: { if let id = $0 { select(id) } }
+            )) {
                 let live = query.isEmpty ? coordinator.liveSessions.filter(\.inProgress) : []
                 if query.isEmpty {
                     liveGroup("Needs approval", live.filter(\.awaitingApproval))
@@ -174,14 +180,15 @@ struct SessionSidebar: View {
                     } header: { Text(verbatim:key).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
                 }
                 if loadedQuery == query && rows.count > limit {
-                    Button("Load more chats") { limit += 30 }.buttonStyle(.link)
+                    Button("Load more chats") { limit += 30 }.buttonStyle(.link).selectionDisabled()
                 } else if loadedQuery == query && rows.isEmpty && (live.isEmpty || !query.isEmpty) {
                     Text(query.isEmpty ? "No history yet" : "No matching chats").foregroundStyle(.secondary)
                 }
             }.listStyle(.sidebar).scrollContentBackground(.hidden)
+                .environment(\.defaultMinListRowHeight,compact ? 25 : 31)
             Button { SettingsNavigator.shared.show(nil,using:settings) } label: {
                 Label("Settings…",systemImage:"gearshape").frame(maxWidth:.infinity,alignment:.leading)
-            }.buttonStyle(.plain).padding(14)
+            }.buttonStyle(.plain).padding(.horizontal,14).padding(.vertical,compact ? 9 : 14)
         }
         .background(Color.primary.opacity(0.036)).richerTheme()
         .task(id:state.searchRequest) {
@@ -195,8 +202,9 @@ struct SessionSidebar: View {
             state.searchRequest = 0
             focused = true
         }
-        .onDisappear { selection?.cancel() }
+        .onDisappear { selection?.cancel(); pendingID = nil }
         .onChange(of:query) { _,new in
+            selection?.cancel(); pendingID = nil
             limit = 30
             if submittedQuery != new { submittedQuery = nil }
         }
@@ -269,12 +277,9 @@ struct SessionSidebar: View {
         if !chats.isEmpty {
             Section {
                 ForEach(chats,id:\.session.chat.id) { vm in
-                    Button { select(vm.session.chat.id) } label: {
-                        LiveChatLabel(vm:vm)
-                            .padding(.horizontal,6).padding(.vertical,5)
-                            .background(state.selected == vm.session.chat.id ? Color.accentColor.opacity(0.13) : .clear,
-                                        in:.rect(cornerRadius:7))
-                    }.buttonStyle(.plain)
+                    LiveChatLabel(vm:vm)
+                        .padding(.vertical,compact ? 2 : 4)
+                        .tag(vm.session.chat.id)
                 }
             } header: { Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
         }
@@ -282,8 +287,9 @@ struct SessionSidebar: View {
 
     private func select(_ id: UUID) {
         selection?.cancel()
-        focused = false
+        pendingID = id
         selection = Task { @MainActor in
+            defer { if !Task.isCancelled { pendingID = nil } }
             guard !Task.isCancelled else { return }
             do { try await coordinator.selectSession(id,context:context) }
             catch is CancellationError {} catch { failure = error.localizedDescription }
@@ -298,13 +304,10 @@ struct SessionSidebar: View {
         } catch { failure = error.localizedDescription }
     }
     private func item(_ row: SessionSummary) -> some View {
-        Button { select(row.id) } label: {
-            Text(verbatim:row.title).lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
-                .padding(.vertical,compact ? 3 : 6).padding(.horizontal,7)
-                .background(state.selected == row.id ? Color.accentColor.opacity(0.13) : .clear,in:.rect(cornerRadius:7))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).foregroundStyle(.primary).help((AgentEngine(rawValue:row.agent)?.title ?? "Richer") + " · " + row.title)
+        Text(verbatim:row.title).lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
+            .padding(.vertical,compact ? 2 : 4)
+            .contentShape(Rectangle()).tag(row.id)
+        .help((AgentEngine(rawValue:row.agent)?.title ?? "Richer") + " · " + row.title)
         .contextMenu {
             Button("Rename chat") { title = row.title; rename = row.id }
             Button(row.pinned ? "Unpin" : "Pin") { edit(row.id) { $0.pinnedAt = row.pinned ? nil : Date() } }

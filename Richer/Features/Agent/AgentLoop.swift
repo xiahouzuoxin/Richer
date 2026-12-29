@@ -109,7 +109,7 @@ struct ToolRecovery {
         }
         // The actual functions are already supplied in the next tools array.
         if tools.count > start { recovery.progress() }
-        return tools.count == start ? "No functions available." : "Available: t\(start)_ through t\(tools.count-1)_ in tools."
+        return tools.count == start ? "No tools." : "Tools t\(start)_ to t\(tools.count-1)_."
     }
 
     func toolName(_ index: Int?) -> String {
@@ -188,12 +188,27 @@ struct ToolRecovery {
             guard !indices.isEmpty else { return nil }
             let menu = indices.map { "\($0) " + servers[$0].capability.prefix(128).split(whereSeparator:\.isNewline).joined(separator:" ") }
             let choices = indices.map(String.init).joined(separator:",")
-            return FunctionSpec(name:"list_tools_\(base)",hint:"Discover tools by service index:\n" + menu.joined(separator:"\n"),
+            return FunctionSpec(name:"list_tools_\(base)",hint:"Services by index:\n" + menu.joined(separator:"\n"),
                 schema:#"{"type":"object","properties":{"index":{"type":"integer","enum":[\#(choices)]}},"required":["index"],"additionalProperties":false}"#)
         }
     }
 
+    // Only immutable wire descriptions are reusable. Verify permissions and
+    // dispatch afresh on every invocation, including when this cache hits.
+    private struct MenuKey: Equatable {
+        let inspected: Int
+        let count: Int
+        let loaded: Bool
+        let paused: String?
+        let declined: Set<UUID>
+    }
+    private var menuSnapshot: (MenuKey,[FunctionSpec])?
+
     private func capabilities() -> [FunctionSpec] {
+        // Both collections are append-only within a turn.
+        let key = MenuKey(inspected:discovered.count,count:tools.count,loaded:loadedPlugin,
+                          paused:recovery.paused,declined:executor.declined)
+        if let snapshot = menuSnapshot, snapshot.0 == key { return snapshot.1 }
         var specs = Self.discoverySpecs(runtime.servers, remaining:remaining)
         if !loadedPlugin && !runtime.candidates.isEmpty {
             specs.append(FunctionSpec(name:"load_plugin",hint:"Optional task instructions by index. " + runtime.catalog,
@@ -201,6 +216,7 @@ struct ToolRecovery {
         }
         specs.append(contentsOf:runtime.attachments.map(\.spec))
         for entry in tools where available(entry) { specs.append(entry.2) }
+        menuSnapshot = (key,specs)
         return specs
     }
 

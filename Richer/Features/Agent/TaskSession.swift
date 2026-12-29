@@ -701,6 +701,12 @@ final class TaskSession {
                         do {
                             let automatic = UserDefaults.standard.object(forKey: "richer.markdown") as? Bool ?? true
                             let measuring = CommandLine.arguments.contains("--measure-streams")
+                            if measuring && request.reportUsage == nil {
+                                let round = request.exchanges.count
+                                request.reportUsage = { input,output,cached in
+                                    NSLog("[Richer] Model exchanges=%ld input=%ld output=%ld cached=%ld",round,input,output,cached)
+                                }
+                            }
                             var maxLag = Duration.zero
                             var frames = 0
                             for try await frame in ResponseFrame.stream(client.stream(request), automatic: automatic) {

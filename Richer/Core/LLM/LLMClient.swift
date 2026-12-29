@@ -24,6 +24,9 @@ struct ChatMessage: Sendable, Equatable {
         excerpt = Excerpt(bytes)
     }
 
+    // Budget document slices without first allocating their complete prompt.
+    var utf8Count: Int { text.utf8.count + (excerpt?.bytes.count ?? 0) }
+
     var content: String {
         guard let excerpt else { return text }
         return text + String(decoding: excerpt.bytes, as: UTF8.self)

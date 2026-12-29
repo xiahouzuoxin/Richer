@@ -209,6 +209,7 @@ private struct ChatTranscript: View {
 
 // Geometry changes resize the viewport without rebuilding the message tree.
 private struct TranscriptScroll: View, Equatable {
+    @Environment(\.compactTranscript) private var compact
     let session: TaskSession
     let store: ProviderStore
     @State private var nearEnd = true
@@ -235,13 +236,13 @@ private struct TranscriptScroll: View, Equatable {
     var body: some View {
         ScrollViewReader { scroll in
             let transcript = ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: compact ? 12 : 18) {
                     let turns = session.chat.turns
                     // Keep nearby short turns ready for wheel reversals. A single
                     // large answer can already fill several screens.
                     let tail = Self.liveTail(turns)
                     if turns.count > tail {
-                        LazyVStack(alignment: .leading, spacing: 16) {
+                        LazyVStack(alignment: .leading, spacing: compact ? 12 : 18) {
                             ForEach(turns.dropLast(tail)) { turn in ChatExchange(turn: turn) }
                         }
                     }
@@ -287,6 +288,8 @@ private struct TranscriptScroll: View, Equatable {
                     }
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for: TranscriptLayout.pressure)) { _ in layout.purge() }
+            .onDisappear { layout.purge() }
             .onChange(of: session.chat.latestID) { _, id in
                 guard id != nil else { return }
                 nearEnd = true
@@ -375,6 +378,7 @@ enum OriginalAttachment {
 }
 
 private struct QuestionBubble: View {
+    @Environment(\.compactTranscript) private var compact
     @Environment(\.chatTextSize) private var size
     let turn: ChatSession.Turn
 
@@ -412,7 +416,7 @@ private struct QuestionBubble: View {
                 Text(verbatim: turn.question).font(.system(size: CGFloat(size))).textSelection(.enabled)
             }
         }
-        .padding(.horizontal, 13).padding(.vertical, 9)
+        .padding(.horizontal, compact ? 10 : 13).padding(.vertical, compact ? 6 : 9)
         .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 15, style:.continuous))
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
         .contextMenu {

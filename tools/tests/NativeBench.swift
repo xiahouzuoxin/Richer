@@ -25,7 +25,7 @@ private struct StreamFixture: LLMClient {
         unsetenv("MallocSpaceEfficient")
         let app = NSApplication.shared
         let delegate = NativeBench()
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(CommandLine.arguments.contains("--prepare-only") ? .prohibited : .accessory)
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }
@@ -199,6 +199,47 @@ private struct StreamFixture: LLMClient {
         }
     }
 
+    // Measure app work through editor readiness without ordering any window.
+    // The visible benchmark separately measures WindowServer and key handoff.
+    func prepareOnly(_ store:ProviderStore, _ preferences:UserDefaults, _ db:ModelContainer) async throws {
+        let controller = InputWindowController()
+        let library = SkillLibrary(defaults:preferences)
+        let start = now()
+        let vm = InputViewModel(providerStore:store,library:library)
+        var warm = [Double](), retired = [Double](), typing = [Double]()
+        for i in 0...110 {
+            let recycle = i > 0 && i % 11 == 0
+            if recycle { controller.retireIfHidden() }
+            let begin = now()
+            if i > 0 { vm.resetForFreshInput() }
+            controller.prepare(viewModel:vm,modelContainer:db,onOpenHistory:{})
+            guard let panel = controller.panel, !panel.isVisible else { throw TaskIssue("Unexpected presentation") }
+            panel.contentView?.layoutSubtreeIfNeeded()
+            guard let editor = panel.initialFirstResponder as? RicherInputTextView,
+                  panel.makeFirstResponder(editor), panel.firstResponder === editor,
+                  editor.string.isEmpty else { throw TaskIssue("Editor not ready") }
+            if i == 0 { print("initial_ms",now()-start,"footprint_KiB",footprint()) }
+            else if recycle { retired.append(now()-begin) }
+            else { warm.append(now()-begin) }
+            let input = now()
+            editor.insertText("x",replacementRange:NSRange(location:0,length:0))
+            panel.contentView?.layoutSubtreeIfNeeded()
+            guard vm.inputText == "x" else { throw TaskIssue("Lost first input") }
+            typing.append(now()-input)
+            editor.string = ""
+            vm.inputText = ""
+            panel.makeFirstResponder(nil)
+            try await Task.sleep(for:.milliseconds(12))
+        }
+        for (name,values) in [("warm",warm),("rebuilt",retired),("first_char",typing)] {
+            let v = values.sorted()
+            print(name,v.count,"p50_ms",v[v.count/2],"p95_ms",v[(v.count*95+99)/100-1])
+        }
+        controller.retireIfHidden()
+        try await Task.sleep(for:.milliseconds(800))
+        print("released_KiB",footprint())
+    }
+
     func run() async throws {
         if CommandLine.arguments.contains("--pipeline") { try await pipeline(); return }
         if CommandLine.arguments.contains("--workloads") { try workloads(); return }
@@ -213,6 +254,10 @@ private struct StreamFixture: LLMClient {
                 keychainKeyId: nil))
         let container = try ModelContainer(
             for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        if CommandLine.arguments.contains("--prepare-only") {
+            try await prepareOnly(store,preferences,container)
+            return
+        }
         if let i = CommandLine.arguments.firstIndex(of:"--local-history"), i+1 < CommandLine.arguments.count {
             try await localHistory(CommandLine.arguments[i+1],store,preferences,container)
             return

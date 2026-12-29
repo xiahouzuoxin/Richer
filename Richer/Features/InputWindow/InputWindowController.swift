@@ -18,7 +18,8 @@ enum FloatingPlacement {
     @MainActor static func place(_ panel:NSPanel, at point:NSPoint, minimum:NSSize) {
         guard let screen = NSScreen.screens.first(where:{ $0.frame.contains(point) }) ?? NSScreen.main else { return }
         let rect = frame(at:point,size:panel.frame.size,in:screen.visibleFrame)
-        panel.minSize = NSSize(width:min(minimum.width,rect.width),height:min(minimum.height,rect.height))
+        let size = NSSize(width:min(minimum.width,rect.width),height:min(minimum.height,rect.height))
+        if panel.minSize != size { panel.minSize = size }
         if panel.frame != rect { panel.setFrame(rect,display:false) }
     }
 }
@@ -109,13 +110,17 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     private var isPinned: Bool = false
     var onCloseTasks: () -> Void = {}
 
-    func show(viewModel: InputViewModel, modelContainer: ModelContainer, onOpenHistory: @escaping @MainActor () -> Void)
+    func show(viewModel: InputViewModel, modelContainer: ModelContainer, updateDetail: Bool = false, onOpenHistory: @escaping @MainActor () -> Void)
     {
         // A regular app (including one with the Dock icon enabled) cannot host
         // this overlay's text-input UI reliably in another app's full-screen Space.
         // Temporarily act as a utility; restore the Dock preference on dismissal.
+        let editing = window?.firstResponder is RicherInputTextView
         prepare(viewModel: viewModel, modelContainer: modelContainer, onOpenHistory: onOpenHistory)
-        present()
+        if !updateDetail || window == nil { present() }
+        else if editing, let window, window.isKeyWindow, let editor = window.initialFirstResponder {
+            window.makeFirstResponder(editor)
+        }
     }
 
     private func present() {
@@ -192,7 +197,12 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         hosting.sizingOptions = []
         browser.current = viewModel
         if let workspace, let window {
-            window.makeFirstResponder(nil)
+            // A sidebar selection replaces only the detail. Never resign the
+            // list or its search field when asynchronous restoration finishes.
+            if let old = host, let responder = window.firstResponder as? NSView,
+               responder === old || responder.isDescendant(of:old) {
+                window.makeFirstResponder(nil)
+            }
             window.initialFirstResponder = nil
             if let host { host.removeFromSuperview() }
             host = hosting
@@ -295,8 +305,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     }
 
     func toggleMode(presentPanel: Bool = true) {
-        guard let vm = viewModel, let host, let coordinator,
-              let container = coordinator.modelContainer,
+        guard let vm = viewModel, host != nil, coordinator?.modelContainer != nil,
               panel?.attachedSheet == nil, window?.attachedSheet == nil else { return }
         if let window {
             if window.styleMask.contains(.fullScreen) {
@@ -322,37 +331,44 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             panel = nil
             // Create the document window only after leaving accessory mode.
             if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
-            vm.standard = true
-            let win = ChatWindow(contentRect: NSRect(x:0,y:0,width:1000,height:720))
-            win.level = .normal
-            win.owner = self
-            win.title = "Richer"
-            win.isReleasedWhenClosed = false
-            win.collectionBehavior = [.managed, .participatesInCycle, .fullScreenPrimary]
-            win.contentMinSize = NSSize(width:810,height:440)
-            win.center()
-            // Use the existing AppKit record without enabling a write on every
-            // intermediate size. The standard window is also closed on app quit.
-            win.setFrameUsingName(Self.workspaceFrame)
-            win.restoreVisibleFrame()
-            let list = NSHostingView(rootView: SessionSidebar(state:browser).environment(coordinator).modelContainer(container))
-            list.sizingOptions = []
-            let split = ChatSplitView(frame:win.contentView!.bounds)
-            split.isVertical = true
-            split.dividerStyle = .thin
-            split.addSubview(list)
-            host.frame = split.bounds
-            split.addSubview(host)
-            win.contentView = split
-            workspace = split
-            sidebar = list
-            split.delegate = self
-            layoutPanes(split)
-            window = win
-            win.delegate = self
-            host.layoutSubtreeIfNeeded()
+            attachWorkspace()
         }
         present()
+    }
+
+    /// Build the split view without changing activation or keyboard focus.
+    func attachWorkspace() {
+        guard window == nil, panel == nil, let vm = viewModel, let host,
+              let coordinator, let container = coordinator.modelContainer else { return }
+        vm.standard = true
+        let win = ChatWindow(contentRect: NSRect(x:0,y:0,width:1000,height:720))
+        win.level = .normal
+        win.owner = self
+        win.title = "Richer"
+        win.isReleasedWhenClosed = false
+        win.collectionBehavior = [.managed, .participatesInCycle, .fullScreenPrimary]
+        win.contentMinSize = NSSize(width:810,height:440)
+        win.center()
+        // Use the existing AppKit record without enabling a write on every
+        // intermediate size. The standard window is also closed on app quit.
+        win.setFrameUsingName(Self.workspaceFrame)
+        win.restoreVisibleFrame()
+        let list = NSHostingView(rootView: SessionSidebar(state:browser).environment(coordinator).modelContainer(container))
+        list.sizingOptions = []
+        let split = ChatSplitView(frame:win.contentView!.bounds)
+        split.isVertical = true
+        split.dividerStyle = .thin
+        split.addSubview(list)
+        host.frame = split.bounds
+        split.addSubview(host)
+        win.contentView = split
+        workspace = split
+        sidebar = list
+        split.delegate = self
+        layoutPanes(split)
+        window = win
+        win.delegate = self
+        host.layoutSubtreeIfNeeded()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

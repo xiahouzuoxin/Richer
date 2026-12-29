@@ -78,6 +78,9 @@ struct ChatSession {
         let name: String
         var runID: String?
         var status: String
+        // Ephemeral host URLs must never be restored from imported history.
+        var outputFolder: URL?
+        enum CodingKeys: String, CodingKey { case name, runID, status }
     }
 
     struct InputPicture: Codable {

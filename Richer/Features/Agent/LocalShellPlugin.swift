@@ -64,38 +64,47 @@ extension LocalShell {
 
     struct Session {
         private var workspace:LocalShell?
-        private var isolated:LocalShell?
+        private var scratch:LocalShell?
+        var temporaryOutput:URL? { scratch?.directory }
 
-        // The planner sees both modes. Review only the resolved capabilities.
-        func reviewTool(_ tool:MCPTool) -> MCPTool {
-            guard tool.name == LocalShell.tools[0].name, workspace != nil else { return tool }
+        func reviewTool(_ tool:MCPTool, _ args:AgentObject) -> MCPTool {
+            guard let action = try? Action(tool.name,args) else { return tool }
             var resolved = tool
-            resolved.hint = "Read-only Bash in one attached or user-chosen folder. Use find, grep, git, Python etc. No network. Use pwd for absolute paths. 30s, bounded output."
+            if action.folder != nil || action.workspace == true || (!action.write && action.workspace == nil && workspace != nil) {
+                resolved.requiresConfirmation = action.write || action.folder != nil
+                resolved.hint = action.write ? "Read and write in the named folder. No network." :
+                    "Read-only Bash in one attached or user-chosen folder. Use find, grep, git, Python etc. No network. Use pwd for absolute paths. 30s, bounded output."
+            } else {
+                resolved.requiresConfirmation = false
+                resolved.hint = action.write ? "Bash in a private temporary directory. No user folder or network." : "Read-only Bash. No user folder or network."
+            }
             return resolved
         }
 
         @MainActor mutating func prepare(_ name:String,_ args:AgentObject,materials:[Material]) throws -> String? {
             if name == Documents.tool.name {
                 if workspace == nil && materials.contains(where:{ $0.directory != nil }) {
-                    workspace = try LocalShell.choose(materials)
+                    workspace = try LocalShell.attached(materials)
                 }
                 _ = try documents(args)
-                // Exact home paths without a bound workspace require manual review.
                 guard let workspace else { return nil }
                 return String(localized:"Read documents and share text with the model") + " · " + workspace.directory.path
             }
             let action = try Action(name,args)
-            if !action.needsFolder, workspace == nil, !materials.contains(where:{ $0.directory != nil }) {
-                let path = "/private/var/empty"
-                let shell = try isolated ?? LocalShell(URL(fileURLWithPath:path,isDirectory:true))
-                guard shell.directory.path == path else { throw ToolFailure("Unavailable system sandbox.") }
-                try shell.verify()
-                isolated = shell
-                return String(localized:"System only · Read only · No network · No user folder")
+            if let path = action.folder {
+                let access = action.write ? String(localized:"Read and write · No network") : String(localized:"Read only · No network")
+                return access + "\n" + path
             }
-            let selected = try workspace ?? LocalShell.choose(materials)
-            workspace = selected
-            return try selected.target(action)
+            if action.workspace == true || (!action.write && action.workspace == nil &&
+                (workspace != nil || materials.contains(where:{ $0.directory != nil }))) {
+                let selected = try workspace ?? LocalShell.attached(materials)
+                workspace = selected
+                return try selected.target(action)
+            }
+            if action.write && scratch == nil { scratch = try LocalShell.scratch() }
+            try scratch?.verify()
+            return action.write ? String(localized:"Temporary files only · No user folder or network") :
+                String(localized:"System only · Read only · No network · No user folder")
         }
 
         private func documents(_ args:AgentObject) throws -> Documents {
@@ -111,11 +120,23 @@ extension LocalShell {
                 return text
             }
             let action = try Action(name,args)
-            if workspace == nil, !action.needsFolder, let isolated {
-                return "[No user folder. For files request workspace:true.]\n" + (try await isolated.run(action))
+            if let path = action.folder {
+                let shell = try LocalShell(RequestedFolder.open(path))
+                guard shell.directory.path == path else { throw ToolFailure("Folder changed.") }
+                return try await shell.run(action)
             }
-            guard let workspace else { throw ToolFailure("Choose a working folder first.") }
-            return try await workspace.run(action)
+            if action.workspace == true || (!action.write && action.workspace == nil && workspace != nil) {
+                guard let workspace else { throw ToolFailure("No attached folder.") }
+                return try await workspace.run(action)
+            }
+            if let scratch {
+                return "[Temporary folder: \(scratch.directory.path)]\n" + (try await scratch.run(action,temporary:true))
+            }
+            guard !action.write else { throw ToolFailure("Temporary folder not prepared.") }
+            let path = "/private/var/empty"
+            let shell = try LocalShell(URL(fileURLWithPath:path,isDirectory:true))
+            guard shell.directory.path == path else { throw ToolFailure("Unavailable system sandbox.") }
+            return "[No user folder. Use folder for a specific path.]\n" + (try await shell.run(action))
         }
     }
 }

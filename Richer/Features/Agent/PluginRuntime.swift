@@ -32,7 +32,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     }
     var summary: String {
         switch self {
-        case .shell: String(localized:"Search files, read documents and run commands in one folder. No network. Writes always ask.")
+        case .shell: String(localized:"Run offline commands. New files are temporary by default. Changes to your files require confirmation.")
         case .web: String(localized:"Parallel · Search public information and read pages. Queries and URLs go to Parallel.")
         case .browser: String(localized:"Open visible Chrome tabs or interact with one site in a separate private session.")
         case .cua: String(localized:"Open apps, inspect windows and edit controls. Requires Accessibility access.")

@@ -207,6 +207,11 @@ private struct NoNetwork: LLMClient {
         var dynamic = dc
         dynamic.desktop?.scope = ""
         let auto = MCPClient(dynamic)
+        let proposed:AgentObject = ["path":"test","project":"~/Synthetic-No-Access"]
+        let inline = try auto.prepareAction("read_file",proposed)
+        precondition(inline?.contains("/Synthetic-No-Access") == true)
+        precondition(auto.reviewTool(DesktopPlugin.tools(.commander)[1],proposed).requiresConfirmation)
+        precondition((try? auto.prepareAction("read_file",["path":"test"])) == nil)
         let folder = Material(name:"Fixture",source:.file(root),folder:try FolderSource(root))
         let target = try auto.prepareAction("read_file",["path":"mock.py"],materials:[folder])
         precondition(target == root.lastPathComponent)
@@ -456,13 +461,34 @@ extension PluginTests {
             precondition((try? LocalShell.Action("shell",["command":"ls","workspace":invalid])) == nil)
         }
         let request = try LocalShell.Action("shell",["command":"ls","workspace":true])
-        precondition(request.needsFolder)
+        precondition(request.workspace == true)
+        let proposal:AgentObject = ["folder":"~/Synthetic-No-Access","command":"ls"]
+        let scope = try isolated.prepare("shell",proposal,materials:[])
+        precondition(scope?.contains(NSHomeDirectory()+"/Synthetic-No-Access") == true)
+        precondition(isolated.reviewTool(tools[0],proposal).requiresConfirmation)
+        for path in ["~","/","~/Library","~/Documents/../Library","~/.ssh","~/a\nb","~/Desktop/*"] {
+            precondition((try? RequestedFolder.path(path)) == nil)
+        }
+        precondition((try? isolated.prepare("shell",["workspace":true,"command":"ls"],materials:[])) == nil)
+        let generated:AgentObject = ["command":"echo synthetic > result.txt; pwd"]
+        _ = try isolated.prepare("shell_write",generated,materials:[])
+        precondition(!isolated.reviewTool(tools[1],generated).requiresConfirmation)
+        let created = try await isolated.run("shell_write",generated)
+        let temporary = URL(fileURLWithPath:String(created.split(separator:"\n").last!))
+        let systemTemp = try FolderSource(fm.temporaryDirectory)
+        precondition(temporary.lastPathComponent.hasPrefix("Richer-") && systemTemp.matches(temporary.deletingLastPathComponent()),created)
+        defer { try? fm.removeItem(at:temporary) }
+        let reread = try await isolated.run("shell",["command":"cat result.txt"])
+        precondition(reread.contains("synthetic"))
+        let escape = try? await isolated.run("shell_write",["command":"echo overwritten > '\(outside.path)'"])
+        precondition(escape == nil)
+        print("PASS: scratch output, reuse, user folder boundaries and explicit path approval")
         print("PASS: isolated disk query with no folder prompt or user file access")
         let folder = Material(name:"Fixture",source:.file(root),folder:try FolderSource(root))
         let scoped = try isolated.prepare("shell",["command":"ls","workspace":true],materials:[folder])
         precondition(scoped?.contains(root.path) == true)
-        precondition(isolated.reviewTool(tools[0]).hint.contains("user-chosen folder"))
-        precondition(isolated.reviewTool(tools[1]).requiresConfirmation)
+        precondition(isolated.reviewTool(tools[0],["command":"ls"]).hint.contains("user-chosen folder"))
+        precondition(isolated.reviewTool(tools[1],["command":"pwd","workspace":true]).requiresConfirmation)
         let args = ["command":"find . -name sample.txt; cat sample.txt | wc -c"]
         let target = try client.prepareAction("shell",args,materials:[folder])
         precondition(target?.contains(root.path) == true)
@@ -474,6 +500,17 @@ extension PluginTests {
             Task { @MainActor in vm?.session.skipPlugin(grant.id) }
         }
         defer { vm.session.grantChanged = nil }
+        let denied = ToolExecutor(reviewer:ShellReviewer())
+        let deniedTask = Task { @MainActor in
+            try await denied.invoke(tools[0],client:client,arguments:proposal,session:vm.session,destination:"Offline",runtime:runtime)
+        }
+        do {
+            _ = try await deniedTask.value
+            fatalError("Unexpected access to an unapproved folder")
+        } catch is ToolFailure {}
+        precondition(prompts == 1)
+        prompts = 0
+        print("PASS: explicit folder reaches inline approval before any lookup or model review")
         let executor = ToolExecutor(reviewer:ShellReviewer())
         let output = try await executor.invoke(tools[0],client:client,arguments:args,session:vm.session,destination:"Offline",runtime:runtime)
         precondition(output.contains("sample.txt") && output.contains("6") && prompts == 0,output)
@@ -484,7 +521,7 @@ extension PluginTests {
         }
         print("PASS: shared workspace and independent review for relative document paths, no traversal")
         do {
-            _ = try await executor.invoke(tools[1],client:client,arguments:["command":"echo oops > denied"],session:vm.session,destination:"Offline",runtime:runtime)
+            _ = try await executor.invoke(tools[1],client:client,arguments:["command":"echo oops > denied","workspace":true],session:vm.session,destination:"Offline",runtime:runtime)
             fatalError("Expected manual denial")
         } catch is ToolFailure {}
         precondition(prompts == 1 && !fm.fileExists(atPath:root.appendingPathComponent("denied").path))

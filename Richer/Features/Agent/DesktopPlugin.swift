@@ -148,7 +148,8 @@ struct DesktopPlugin: Codable, Equatable {
     // Only expose tools whose entire argument surface we can constrain.
     static func tools(_ kind:PluginKind) -> [MCPTool] {
         func spec(_ name:String,_ hint:String,_ fields:[String:String],_ required:[String]) -> MCPTool {
-            let properties = fields.mapValues { ["type":$0] }
+            var properties = fields.mapValues { ["type":$0] }
+            if kind == .commander { properties["project"] = ["type":"string","description":"Exact ~/… folder if no project attached. Ask if unclear."] }
             let schema:AgentObject = ["type":"object","properties":properties,"required":required,"additionalProperties":false]
             return MCPTool(name:name,hint:hint,schema:try! MCPClient.json(schema),readOnly:false,
                            repeatableObservation:["list_windows","get_window_state","list_directory","read_file"].contains(name))

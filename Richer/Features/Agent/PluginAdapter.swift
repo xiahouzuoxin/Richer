@@ -34,14 +34,34 @@ struct PluginState {
 }
 
 extension MCPClient {
-    @MainActor func reviewTool(_ tool:MCPTool) -> MCPTool {
-        server.plugin == .shell ? pluginState.shell.reviewTool(tool) : tool
+    func outputFolder(_ tool:MCPTool,_ args:Object) -> URL? {
+        guard server.plugin == .shell, let action = try? LocalShell.Action(tool.name,args),
+              action.write, action.folder == nil, action.workspace != true else { return nil }
+        return pluginState.shell.temporaryOutput
+    }
+
+    @MainActor func reviewTool(_ tool:MCPTool, _ args:Object) -> MCPTool {
+        if server.plugin == .shell { return pluginState.shell.reviewTool(tool,args) }
+        if server.plugin == .commander, args["project"] != nil {
+            var scoped = tool
+            scoped.requiresConfirmation = true
+            return scoped
+        }
+        return tool
     }
 
     // Resolve local references before the common review, never from model-supplied paths.
     @MainActor func prepareAction(_ name:String, _ args:Object, materials:[Material] = []) throws -> String? {
         if server.plugin == .shell {
             return try pluginState.shell.prepare(name,args,materials:materials)
+        }
+        if server.plugin == .commander, let project = args["project"] {
+            guard server.desktop?.scope.isEmpty == true, pluginState.scopedDesktop == nil else {
+                throw ToolFailure("Use relative paths in the existing project.")
+            }
+            let path = try RequestedFolder.path(project)
+            let access = name == "edit_block" ? String(localized:"Edit a file in this folder") : String(localized:"Read from this folder")
+            return access + "\n" + path
         }
         if server.plugin == .cua, name == "click" || name == "set_value" {
             guard let token = args["element_token"] as? String, let snapshot = pluginState.snapshot,
@@ -81,8 +101,7 @@ extension MCPClient {
                 guard project.folder?.matches(url) == true else { throw ToolFailure("Project changed.") }
                 desktop.scope = try DesktopPlugin.scopePath(kind,url)
             } else {
-                guard let url = DesktopPlugin.chooseTarget(kind) else { throw ToolFailure("Target selection cancelled.") }
-                desktop.scope = try DesktopPlugin.scopePath(kind,url)
+                throw ToolFailure("Provide the project folder in project or ask the user which folder in chat.")
             }
             pluginState.projectRoot = try FolderSource(URL(fileURLWithPath:desktop.scope))
         }
@@ -165,7 +184,13 @@ extension MCPClient {
                 for url in urls { _ = try PluginKind.publicHost(url) }
             }
         case .cua, .commander:
-            guard let desktop = pluginState.scopedDesktop ?? server.desktop, !desktop.scope.isEmpty else { throw ToolFailure("Missing desktop scope.") }
+            guard var desktop = pluginState.scopedDesktop ?? server.desktop else { throw ToolFailure("Missing desktop scope.") }
+            var args = args
+            if server.plugin == .commander, let project = args.removeValue(forKey:"project") {
+                guard desktop.scope.isEmpty else { throw ToolFailure("Project already bound.") }
+                desktop.scope = try RequestedFolder.open(RequestedFolder.path(project)).path
+            }
+            guard !desktop.scope.isEmpty else { throw ToolFailure("Missing desktop scope.") }
             if server.plugin == .cua {
                 try await desktop.validateApp(name,args:args)
                 if name == "launch_app" { return try await desktop.launchApp() }

@@ -1,33 +1,33 @@
-import AppKit
+import Foundation
 import Darwin
 
-/// One host-selected working directory per connection. Never accept a scope,
-/// executable, sandbox profile or environment from an agent.
+/// Proposed paths are data. Only the host binds a directory after approval.
 struct LocalShell {
     static let binary = "/usr/bin/sandbox-exec"
-    static let tools = [spec("shell", "Read-only Bash. System queries need no folder. For file operations set workspace:true to use an attached or user-selected folder. No network, 30s, bounded output.", write:false),
-                        spec("shell_write", "Bash with folder writes. Requires explicit confirmation. No network. 30s, bounded output.", write:true)]
+    static let tools = [spec("shell", "Read-only Bash. System queries need no folder. Defaults to attached folder or scratch. No network, 30s.", write:false),
+                        spec("shell_write", "Bash. Default: create temporary files using relative paths in private scratch. Report filenames. Richer reveals the folder. User folder writes require confirmation. No network, 30s.", write:true)]
     private static func spec(_ name:String, _ hint:String, write:Bool) -> MCPTool {
-        let option = write ? "" : #","workspace":{"type":"boolean"}"#
-        return MCPTool(name:name,hint:hint,
-            schema:#"{"type":"object","properties":{"command":{"type":"string","maxLength":4096}\#(option)},"required":["command"],"additionalProperties":false}"#,
+        return MCPTool(name:name,hint:hint + " Use workspace:true for an attachment, false for scratch, or folder for a specific ~/… directory. Ask if unclear.",
+            schema:#"{"type":"object","properties":{"command":{"type":"string","maxLength":4096},"workspace":{"type":"boolean"},"folder":{"type":"string","maxLength":2048}},"required":["command"],"additionalProperties":false}"#,
             readOnly:!write, requiresConfirmation:write)
     }
 
     struct Action {
         let command:String
         let write:Bool
-        let needsFolder:Bool
+        let workspace:Bool?
+        let folder:String?
         init(_ name:String, _ args:AgentObject) throws {
-            guard let spec = tools.first(where:{ $0.name == name }), args.count == (args["workspace"] == nil ? 1 : 2),
-                  args["workspace"] == nil || (spec.readOnly && CFGetTypeID(args["workspace"] as CFTypeRef) == CFBooleanGetTypeID()),
+            guard let spec = tools.first(where:{ $0.name == name }), args.keys.allSatisfy({ ["command","workspace","folder"].contains($0) }),
+                  args["workspace"] == nil || (args["folder"] == nil && CFGetTypeID(args["workspace"] as CFTypeRef) == CFBooleanGetTypeID()),
                   let text = args["command"] as? String, text.utf8.count <= 4096,
                   !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
                   !text.unicodeScalars.contains(where:{ ($0.properties.generalCategory == .control && $0 != "\n" && $0 != "\t") || $0.properties.isBidiControl })
             else { throw ToolFailure("Supply one plain command up to 4096 bytes.") }
             command = text
             write = !spec.readOnly
-            needsFolder = write || args["workspace"] as? Bool == true
+            workspace = args["workspace"] as? Bool
+            folder = try args["folder"].map { try RequestedFolder.path($0) }
         }
     }
 
@@ -49,19 +49,20 @@ struct LocalShell {
         pin = try FolderSource(directory)
     }
 
-    @MainActor static func choose(_ materials:[Material]) throws -> Self {
+    static func attached(_ materials:[Material]) throws -> Self {
         let folders = materials.filter { $0.directory != nil }
-        if folders.count == 1, let item = folders.first, let url = item.directory {
-            let selected = try Self(url)
-            guard item.folder?.matches(selected.directory) == true else { throw ToolFailure("Folder changed.") }
-            return selected
+        guard folders.count == 1, let item = folders.first, let url = item.directory else {
+            throw ToolFailure("No unique attachment. Use folder for an exact user directory or ask the user which folder in chat.")
         }
-        let panel = NSOpenPanel()
-        panel.title = PluginKind.shell.title
-        panel.message = String(localized:"Choose the folder for this task. Commands can read its files. Writes require confirmation.")
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        guard panel.runModal() == .OK, let url = panel.url else { throw ToolFailure("Folder selection cancelled.") }
+        let selected = try Self(url)
+        guard item.folder?.matches(selected.directory) == true else { throw ToolFailure("Folder changed.") }
+        return selected
+    }
+
+    static func scratch() throws -> Self {
+        let fm = FileManager.default
+        let url = fm.temporaryDirectory.appendingPathComponent("Richer-"+UUID().uuidString,isDirectory:true)
+        try fm.createDirectory(at:url,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         return try Self(url)
     }
 
@@ -106,7 +107,7 @@ struct LocalShell {
     (deny file-read-data file-write-data file-write-unlink file-write-create (regex #"/(\.(ssh|aws|gnupg|config|kube|codex|claude|netrc|env[^/]*)|id_(rsa|ed25519)|credentials|auth\.json|[^/]+\.(pem|key|p12|pfx))(/|$)"))
     """#
 
-    func run(_ action:Action, timeout:Duration = .seconds(30)) async throws -> String {
+    func run(_ action:Action, temporary:Bool = false, timeout:Duration = .seconds(30)) async throws -> String {
         try Task.checkCancellation()
         _ = try target(action)
         let task = Process()
@@ -118,6 +119,7 @@ struct LocalShell {
         task.environment = ["PATH":"/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin",
                             "HOME":"/var/empty","LANG":"en_US.UTF-8","PYTHONDONTWRITEBYTECODE":"1",
                             "GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":"/dev/null","GIT_TERMINAL_PROMPT":"0","GIT_OPTIONAL_LOCKS":"0"]
+        if temporary { task.environment?["TMPDIR"] = directory.path }
         task.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         task.standardOutput = pipe
@@ -175,5 +177,30 @@ private final class ShellOutput: @unchecked Sendable {
     func result() -> (String,Bool) {
         lock.lock(); defer { lock.unlock() }
         return (String(decoding:data.prefix(limit),as:UTF8.self),data.count > limit)
+    }
+}
+
+/// No filesystem lookup (including symlink resolution) before inline consent.
+enum RequestedFolder {
+    static func path(_ value:Any) throws -> String {
+        let invalid = ToolFailure("Specify one exact folder under ~/ outside Library. If unclear, ask in chat.")
+        guard let raw = value as? String else { throw invalid }
+        let home = NSHomeDirectory()
+        let path = raw.hasPrefix("~/") ? home + raw.dropFirst() : raw
+        guard path.hasPrefix(home+"/"), path.utf8.count <= 2048,
+              path.rangeOfCharacter(from:.controlCharacters) == nil,
+              !path.unicodeScalars.contains(where:{ $0.properties.isBidiControl }),
+              !path.contains("\\"), !path.contains("*"), !path.contains("?") else { throw invalid }
+        let parts = path.dropFirst(home.count+1).split(separator:"/",omittingEmptySubsequences:false)
+        guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && $0.lowercased() != "library" }) else { throw invalid }
+        return String(path)
+    }
+
+    static func open(_ path:String) throws -> URL {
+        let url = URL(fileURLWithPath:path,isDirectory:true)
+        guard let resolved = realpath(path,nil) else { throw ToolFailure("Folder unavailable.") }
+        defer { free(resolved) }
+        guard String(cString:resolved) == path else { throw ToolFailure("Use the actual folder, not a link.") }
+        return url
     }
 }

@@ -74,7 +74,8 @@ struct ToolFailure: LocalizedError {
         let turn = session.chat.latestID
         var reused = false
         let skill = session.lastSkill?.id ?? session.skill.id
-        if !tool.requiresConfirmation && runtime.automaticApprovals && server.trustReadOnly != false, let target = reviewScope {
+        let resolvedTool = client.reviewTool(tool,arguments)
+        if !resolvedTool.requiresConfirmation && runtime.automaticApprovals && server.trustReadOnly != false, let target = reviewScope {
             let policy = reviewer.flatMap { model in
                 session.lastProvider.map { ActionReview(client:model,model:$0.defaultModel) }
             } ?? bridgeReview?()
@@ -115,7 +116,7 @@ struct ToolFailure: LocalizedError {
                         try runtime.verify()
                         candidate = prior
                     }
-                    let verdict = await policy.evaluate(session:session,server:server,tool:client.reviewTool(tool),
+                    let verdict = await policy.evaluate(session:session,server:server,tool:resolvedTool,
                         arguments:arguments,target:target,destination:destination,canPoll:key != nil,verification:candidate?.proposal,
                         taskRead:key == nil ? taskRead?.proposal : ["sameCall":true])
                     try runtime.verify()
@@ -191,7 +192,10 @@ struct ToolFailure: LocalizedError {
             try runtime.verify()
             grant = ObservationGrant(read.key,singleUse:true)
         }
-        if session.toolRecords.indices.contains(record) { session.toolRecords[record].status = "completed" }
+        if session.toolRecords.indices.contains(record) {
+            session.toolRecords[record].status = "completed"
+            session.toolRecords[record].outputFolder = client.outputFolder(tool,arguments)
+        }
         if reused { NSLog("[Richer] Approval reused for scoped observation") }
         return result
     }

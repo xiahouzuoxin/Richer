@@ -446,6 +446,13 @@ private struct ChatExchange: View {
             }
             AnswerContent(answer:turn.answer, images:turn.pictures ?? [],
                           parts:turn.textParts, streaming:false).lineSpacing(4)
+            if let folder = turn.tools?.last(where:{ $0.outputFolder != nil })?.outputFolder {
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([folder])
+                } label: {
+                    Label("Show temporary folder in Finder",systemImage:"folder")
+                }.buttonStyle(.link).font(.callout)
+            }
             AnswerActions(answer:turn.answer,turn:turn)
         }
     }

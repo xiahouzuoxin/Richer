@@ -140,6 +140,7 @@ private struct AnswerParagraph: View {
             }
         }
         .font(.system(size: CGFloat(size)))
+        .frame(maxWidth: 820, alignment:.leading)
         .environment(\.openURL, OpenURLAction { url in
             ["http", "https"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
         })

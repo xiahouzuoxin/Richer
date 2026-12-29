@@ -314,7 +314,7 @@ struct SkillEditor: View {
                 if library.list.contains(where: { $0.id == item.id }) {
                     ShortcutRecorder(name: item.shortcut, label: "Shortcut", library: library).id(item.id)
                 }
-            }.formStyle(.grouped).toggleStyle(SettingsSwitch()).tint(.blue).id(item.id)
+            }.formStyle(.grouped).toggleStyle(SettingsSwitch()).id(item.id)
             Divider()
             HStack {
                 if item.id != "dictionary", let initial = Skill.defaults.first(where: { $0.id == item.id }) {

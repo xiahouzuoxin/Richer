@@ -32,11 +32,11 @@ enum FloatingPlacement {
 /// Draw only the separator. AppKit keeps its wider hit area and resize cursor.
 private final class ChatSplitView: NSSplitView {
     override func drawDivider(in rect: NSRect) {
-        // Both blur views stop at the divider. Without a base the desktop
+        // Both pane backgrounds stop at the divider. Without a base the desktop
         // shows through this one-point gap, making it black on dark wallpaper.
         NSColor.windowBackgroundColor.withAlphaComponent(1).setFill()
         rect.fill()
-        NSColor.labelColor.withAlphaComponent(0.14).setFill()
+        NSColor.labelColor.withAlphaComponent(0.085).setFill()
         rect.fill()
     }
 }
@@ -59,6 +59,7 @@ extension NSWindow {
 
 final class ChatWindow: NSWindow, ChatEditorWindow {
     weak var owner: InputWindowController?
+    weak var commandAnchor: CommandAnchor?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased()
@@ -67,6 +68,7 @@ final class ChatWindow: NSWindow, ChatEditorWindow {
                 if !event.isARepeat { owner.showStandard(search: true) }
                 return true
             }
+            if commandAnchor?.handle(event) == true { return true }
             if flags == .command && key == "n" { owner?.viewModel?.newTask?(); return true }
             if flags == .command && key == "w" { performClose(nil); return true }
             if flags == .command && key == "m" { miniaturize(nil); return true }
@@ -322,8 +324,9 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             win.level = .normal
             win.owner = self
             win.title = "Richer"
+            // The paper is supplied by AppKit once, below both panes.
             win.isOpaque = false
-            win.backgroundColor = .clear
+            win.backgroundColor = AppAppearance.paper
             win.isReleasedWhenClosed = false
             win.collectionBehavior = [.managed, .participatesInCycle, .fullScreenPrimary]
             win.contentMinSize = NSSize(width:810,height:440)

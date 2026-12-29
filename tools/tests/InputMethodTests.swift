@@ -1,4 +1,4 @@
-// Offline AppKit regressions. Compile with InputPanel.swift and RicherTextEditor.swift.
+@testable import Richer
 import AppKit
 import SwiftUI
 

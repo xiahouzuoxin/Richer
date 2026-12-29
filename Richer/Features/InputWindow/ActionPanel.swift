@@ -9,12 +9,13 @@ import SwiftUI
   private weak var previousKey: NSWindow?
   private var outside: Any?
   private var local: Any?
+  private var navigate: ((UInt16) -> Bool)?
   private var spaceObserver: NSObjectProtocol?
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }
 
   static func toggle<Content: View>(
-    at view: NSView, status: Bool = false,
+    at view: NSView, status: Bool = false, navigate: ((UInt16) -> Bool)? = nil,
     @ViewBuilder content: (_ close: @escaping () -> Void) -> Content
   ) {
     let same = active?.anchor === view
@@ -24,10 +25,14 @@ import SwiftUI
     let point = status ? NSEvent.mouseLocation : NSPoint(x: rect.midX, y: rect.midY)
     guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? owner.screen
     else { return }
+    // A document window already owns activation. Let its child participate in
+    // normal key-window handoff instead of taking nonactivating panel focus.
+    let document = owner is ChatWindow
     let panel = ActionPanel(
-      contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+      contentRect: .zero, styleMask: document ? [.borderless] : [.borderless, .nonactivatingPanel],
       backing: .buffered, defer: false)
     panel.anchor = view
+    panel.navigate = navigate
     panel.previousKey = NSApp.keyWindow
     panel.isReleasedWhenClosed = false
     panel.hidesOnDeactivate = false
@@ -35,7 +40,7 @@ import SwiftUI
     panel.isOpaque = false
     panel.backgroundColor = .clear
     panel.animationBehavior = .none
-    panel.collectionBehavior = [
+    panel.collectionBehavior = document ? [.fullScreenAuxiliary,.transient,.ignoresCycle] : [
       .canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .transient, .ignoresCycle,
     ]
     let area = screen.visibleFrame.insetBy(dx: 5, dy: 5)
@@ -61,8 +66,8 @@ import SwiftUI
     active = panel
     if !status { owner.addChildWindow(panel, ordered: .above) }
     panel.level = .popUpMenu
-    panel.orderFrontRegardless()
-    panel.makeKey()
+    if document { panel.makeKeyAndOrderFront(nil) }
+    else { panel.orderFrontRegardless(); panel.makeKey() }
     panel.watch()
   }
 
@@ -74,7 +79,11 @@ import SwiftUI
       [weak self] event in
       guard let self else { return event }
       if event.type == .keyDown {
-        if event.keyCode == 53 {
+        guard event.window === self else { return event }
+        if (self.firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
+        if event.modifierFlags.intersection([.command,.option,.shift,.control]).isEmpty,
+           self.navigate?(event.keyCode) == true { return nil }
+        if event.keyCode == 53 || (event.keyCode == 40 && event.modifierFlags.intersection([.command,.option,.shift,.control]) == .command) {
           self.dismiss()
           return nil
         }
@@ -90,7 +99,16 @@ import SwiftUI
     }
     spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
-    ) { [weak self] _ in MainActor.assumeIsolated { self?.dismiss() } }
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        // A delayed Space notification can arrive after switching from the
+        // accessory panel to a regular window on the already active desktop.
+        guard let self else { return }
+        if let owner = self.parent as? ChatWindow, owner.isOnActiveSpace,
+           self.isKeyWindow, NSApp.isActive { return }
+        self.dismiss()
+      }
+    }
   }
 
   override func resignKey() {
@@ -116,40 +134,157 @@ import SwiftUI
   }
 }
 
-struct ActionButton<Content: View>: View {
-  @ViewBuilder let content: (_ close: @escaping () -> Void) -> Content
-  @State private var anchor = Anchor()
-  private final class Anchor { weak var view: NSView? }
-  private struct Location: NSViewRepresentable {
-    let anchor: Anchor
-    func makeNSView(context: Context) -> NSView { NSView() }
-    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
-  }
-  var body: some View {
-    Button {
-      guard let view = anchor.view else { return }
-      ActionPanel.toggle(at: view) { close in
-        VStack(alignment: .leading, spacing: 2) { content(close) }
-          .buttonStyle(ActionRowStyle()).padding(6).frame(width: 238)
-      }
-    } label: {
-      Image(systemName: "ellipsis.circle").font(.system(size: 14, weight: .medium))
-        .foregroundStyle(.secondary).frame(width: 26, height: 26).contentShape(Rectangle())
-    }.buttonStyle(.plain).background(Location(anchor: anchor))
-      .help("More actions").accessibilityLabel("More actions")
-  }
+struct ChatAction {
+    let name: String
+    let icon: String
+    let enabled: Bool
+    let destructive: Bool
+    let perform: () -> Void
+    init(_ name: String, _ icon: String, enabled: Bool = true, destructive: Bool = false,
+         perform: @escaping () -> Void) {
+        self.name = name
+        self.icon = icon
+        self.enabled = enabled
+        self.destructive = destructive
+        self.perform = perform
+    }
+}
+
+/// Registered only on the hosting chat window. No global key monitor.
+final class CommandAnchor: NSView {
+    var actions: ((Bool) -> [ChatAction])?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        (window as? ChatWindow)?.commandAnchor = self
+        (window as? InputPanel)?.commandAnchor = self
+    }
+    func present(search: Bool) {
+        guard window?.isVisible == true, let actions else { return }
+        let choices = ActionChoices(actions(search), search:search)
+        ActionPanel.toggle(at:self, navigate:{ key in search && choices.navigate(key) }) { close in
+            ActionList(choices:choices,search:search,close:close)
+        }
+    }
+    func handle(_ event:NSEvent) -> Bool {
+        guard let window, window.isKeyWindow, window.attachedSheet == nil,
+              event.modifierFlags.intersection([.command,.control,.shift,.option]) == .command,
+              event.charactersIgnoringModifiers?.lowercased() == "k",
+              (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+        if !event.isARepeat { present(search:true) }
+        return true
+    }
+}
+
+struct ActionButton: View {
+    let actions: (Bool) -> [ChatAction]
+    @State private var anchor = Anchor()
+    private final class Anchor { weak var view: CommandAnchor? }
+    private struct Location: NSViewRepresentable {
+        let anchor: Anchor
+        let actions: (Bool) -> [ChatAction]
+        func makeNSView(context: Context) -> CommandAnchor { CommandAnchor() }
+        func updateNSView(_ view: CommandAnchor, context: Context) {
+            anchor.view = view
+            view.actions = actions
+        }
+    }
+    var body: some View {
+        Button { anchor.view?.present(search:false) } label: {
+            Image(systemName:"ellipsis.circle").font(.system(size:14,weight:.medium))
+                .foregroundStyle(.secondary).frame(width:26,height:26).contentShape(Rectangle())
+        }.buttonStyle(.plain).background(Location(anchor:anchor,actions:actions))
+            .help("More actions (⌘K)").accessibilityLabel("More actions")
+    }
+}
+
+@MainActor @Observable private final class ActionChoices {
+    let actions: [ChatAction]
+    var query = "" { didSet { if oldValue != query { index = 0 } } }
+    var index = 0
+    init(_ actions:[ChatAction], search:Bool) {
+        self.actions = search ? actions.filter(\.enabled) : actions
+    }
+    var items: [ChatAction] {
+        query.isEmpty ? actions : actions.filter { $0.name.localizedStandardContains(query) }
+    }
+    // Field editors normally consume arrow keys before SwiftUI receives them.
+    func navigate(_ key:UInt16) -> Bool {
+        guard key == 125 || key == 126 else { return false }
+        let count = items.count
+        if count > 0 { index = (index + (key == 126 ? -1 : 1) + count) % count }
+        return true
+    }
+}
+
+private struct ActionList: View {
+    @Bindable var choices: ActionChoices
+    let search: Bool
+    let close: () -> Void
+    @FocusState private var focused: Bool
+
+    private func run(_ item:ChatAction) {
+        guard item.enabled else { return }
+        close()
+        item.perform()
+    }
+
+    var body: some View {
+        let items = choices.items
+        let index = choices.index
+        VStack(alignment:.leading,spacing:2) {
+            if search {
+                HStack {
+                    Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search actions",text:$choices.query).textFieldStyle(.plain)
+                        .focused($focused).onAppear { focused = true }
+                        .onSubmit {
+                            let matches = choices.items
+                            if matches.indices.contains(choices.index) { run(matches[choices.index]) }
+                        }
+                    Text("⌘K").font(.caption).foregroundStyle(.secondary)
+                }.padding(9)
+                Divider()
+            }
+            let rows = VStack(alignment:.leading,spacing:2) {
+                if items.isEmpty { Text("No matching actions").foregroundStyle(.secondary).padding(10) }
+                ForEach(items.indices,id:\.self) { i in
+                    let item = items[i]
+                    Button(role:item.destructive ? .destructive : nil) { run(item) } label: {
+                        HStack {
+                            Label(item.name,systemImage:item.icon)
+                            Spacer()
+                            if search && index == i { Image(systemName:"return").font(.caption) }
+                        }
+                    }.buttonStyle(ActionRowStyle(highlighted:search ? index == i : nil))
+                        .onHover { inside in
+                            if search, inside, choices.index != i { choices.index = i }
+                        }
+                        .disabled(!item.enabled).id(i)
+                }
+            }
+            if search {
+                ScrollViewReader { proxy in
+                    ScrollView { rows }.frame(height:260)
+                        .onChange(of:index) { proxy.scrollTo(index) }
+                        .onChange(of:choices.query) { proxy.scrollTo(0,anchor:.top) }
+                }
+            } else { rows }
+        }.padding(6).frame(width:search ? 324 : 242)
+    }
 }
 
 struct ActionRowStyle: ButtonStyle {
+  var highlighted: Bool? = nil
   func makeBody(configuration: Configuration) -> some View {
-    Row(configuration: configuration)
+    Row(configuration: configuration, highlighted:highlighted)
   }
   private struct Row: View {
     let configuration: ButtonStyle.Configuration
+    let highlighted: Bool?
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
     var body: some View {
-      let selected = enabled && (hovering || configuration.isPressed)
+      let selected = enabled && ((highlighted ?? hovering) || configuration.isPressed)
       configuration.label
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 9).padding(.vertical, 5)
@@ -158,7 +293,7 @@ struct ActionRowStyle: ButtonStyle {
         )
         .background(selected ? Color.accentColor : .clear, in: .rect(cornerRadius: 7))
         .contentShape(Rectangle()).opacity(enabled ? 1 : 0.45)
-        .onHover { hovering = $0 }
+        .onHover { if highlighted == nil { hovering = $0 } }
     }
   }
 }

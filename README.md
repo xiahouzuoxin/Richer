@@ -102,6 +102,10 @@ See [Connections, file limits and permissions](docs/connections.md) for provider
 
 Customize these in **Settings → Hotkeys**. Other apps keep their usual **⌘P** shortcut. In the standard window, **⇧⌘S** toggles the sidebar and **⌃⌘F** toggles full screen.
 
+In either chat window, press **⌘K** to search available actions. Use **↑ / ↓** to choose, **Return** to run, or **Esc** to return to the draft.
+
+**Settings → Appearance** follows macOS by default. Choose an accent, switch to a compact layout, or adjust chat text size. Captions have separate color and transparency options.
+
 ## Privacy
 
 - **What gets sent** — pressing Run sends the request and selected material to the chosen agent or provider. A cloud model can receive document text, images, folder excerpts and tool results. Check the destination before sending.

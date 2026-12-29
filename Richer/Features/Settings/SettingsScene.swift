@@ -67,15 +67,14 @@ struct SettingsScene: View {
                         .listRowSeparator(.hidden)
                 }
             }
-            .listStyle(.inset)
+            .listStyle(.inset).scrollContentBackground(.hidden)
             .frame(width: 173)
             .padding(.vertical, 8)
-            Divider()
+            .background(Color.primary.opacity(0.032))
             detail.navigationTitle((pane ?? .general).title)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(minWidth: 830, idealWidth: 960, maxWidth: .infinity, minHeight: 460, idealHeight: 660, maxHeight: .infinity)
-        .tint(.blue)
         .richerSurface()
         .background(SettingsChrome())
         .onChange(of:navigator.pending?.id, initial:true) { _, id in
@@ -123,10 +122,10 @@ extension View {
         self.frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8).padding(.vertical, 6)
             .foregroundStyle(selected ? Color.white : .primary)
-            .tint(selected ? .white : .blue)
+            .tint(selected ? .white : .accentColor)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: 7).fill(Color.blue)
+                    RoundedRectangle(cornerRadius: 7).fill(Color.accentColor)
                         .padding(.horizontal, -8).padding(.vertical, -1)
                 }
             }
@@ -172,7 +171,7 @@ struct SettingsSwitch: ToggleStyle {
                     configuration.label
                     Spacer(minLength: 2)
                 }
-                Capsule().fill(configuration.isOn ? Color.blue : Color.secondary.opacity(0.32))
+                Capsule().fill(configuration.isOn ? Color.accentColor : Color.secondary.opacity(0.32))
                     .frame(width: width, height: height)
                     .overlay(alignment: configuration.isOn ? .leading : .trailing) {
                         if differentiate {

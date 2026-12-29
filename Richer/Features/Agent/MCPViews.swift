@@ -95,7 +95,9 @@ struct PluginSettings: View {
         HStack(spacing:10) {
             Button(action:open) {
                 HStack(spacing:10) {
-                    Image(systemName:icon).font(.title3).frame(width:24).foregroundStyle(.tint)
+                    Image(systemName:icon).font(.system(size:14,weight:.medium))
+                        .foregroundStyle(.tint).frame(width:28,height:28)
+                        .background(Color.accentColor.opacity(0.09),in:.rect(cornerRadius:8))
                     VStack(alignment:.leading,spacing:3) {
                         Text(verbatim:title).fontWeight(.medium).lineLimit(1)
                         if let summary, !summary.isEmpty {
@@ -211,7 +213,7 @@ struct PluginSettings: View {
                     }
                 }
                 if !error.isEmpty { Text(verbatim:error).foregroundStyle(.red).textSelection(.enabled) }
-            }.formStyle(.grouped).toggleStyle(SettingsSwitch()).tint(.blue)
+            }.formStyle(.grouped).toggleStyle(SettingsSwitch())
         }
     }
 
@@ -434,7 +436,7 @@ struct PluginSettings: View {
                 }
             }
             if !error.isEmpty { Text(verbatim:error).foregroundStyle(.red).textSelection(.enabled) }
-        }.formStyle(.grouped).tint(.blue)
+        }.formStyle(.grouped)
     }
 }
 

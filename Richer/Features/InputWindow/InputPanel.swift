@@ -33,7 +33,9 @@ final class InputPanel: NSPanel {
         self.isReleasedWhenClosed = false
     }
 
+    weak var commandAnchor: CommandAnchor?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if commandAnchor?.handle(event) == true { return true }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "v",
            attachedSheet == nil, let editor = initialFirstResponder as? RicherInputTextView {

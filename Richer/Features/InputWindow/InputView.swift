@@ -14,6 +14,7 @@ struct InputView: View {
 
     @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     @AppStorage("richer.markdown") private var markdown = true
+    @AppStorage("richer.compact") private var compact = false
     @State private var confirmDiscard = false
     @State private var showCodex = false
     @State private var composer = CodexComposer()
@@ -43,7 +44,7 @@ struct InputView: View {
             return min(520, 182 + editorHeight + (hasFiles ? 44 : 0) + CGFloat(count * 38))
         }
         if hasResult || session.retry != nil { return 520 }
-        var height = 124 + editorHeight
+        var height = (compact ? 110 : 124) + editorHeight
         if hasFiles { height += 44 }
         if session.materials.notice != nil { height += 38 }
         if session.materials.items.contains(where: { $0.error != nil || ($0.ready && !$0.usable) }) { height += 28 }
@@ -53,7 +54,7 @@ struct InputView: View {
 
     var body: some View {
         @Bindable var session = session
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: compact ? 4 : 7) {
             topToolbar
             if (viewModel.standard || !completing) && (hasResult || session.retry != nil) {
                 TaskResultView(session: session, store: viewModel.providerStore)
@@ -66,7 +67,7 @@ struct InputView: View {
             if viewModel.standard {
                 completions.frame(maxHeight: 215)
             }
-            VStack(alignment:.leading, spacing: 10) {
+            VStack(alignment:.leading, spacing: compact ? 6 : 10) {
                 if !session.agentInput.unconfirmed.isEmpty || !session.agentInput.pending.isEmpty { agentMessages }
                 if !viewModel.followUps.isEmpty { followUpQueue }
                 inputBlock
@@ -84,21 +85,21 @@ struct InputView: View {
                 }
                 actionRow
             }
-            .padding(viewModel.standard ? 14 : 0)
+            .padding(viewModel.standard ? (compact ? 10 : 14) : 0)
             .background {
                 if viewModel.standard {
                     RoundedRectangle(cornerRadius:20, style:.continuous)
                         .fill(Color(nsColor:.textBackgroundColor).opacity(0.65))
-                        .strokeBorder(.separator, lineWidth:0.5)
+                        .strokeBorder(Color.primary.opacity(0.15), lineWidth:0.5)
                 }
             }
             .frame(maxWidth:viewModel.standard ? 960 : .infinity)
             .frame(maxWidth:.infinity)
             .layoutPriority(1)
         }
-        .padding(.horizontal, 21).padding(.top, 8).padding(.bottom, 16)
+        .padding(.horizontal,compact ? 15 : 21).padding(.top,compact ? 6 : 8).padding(.bottom,compact ? 10 : 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(RicherSurface())
+        .background { if !viewModel.standard { RicherSurface() } }.richerTheme()
         .ignoresSafeArea(.container, edges: .top)
         .overlay {
             if dropping {
@@ -439,9 +440,9 @@ struct InputView: View {
 
     private var skillMenu: some View {
         Button { choosingSkill = true } label: {
-            AccentMenuLabel(title: skillTitle, limit: 138)
-                .padding(.horizontal, 10).frame(height: 30)
-                .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 8))
+            PickerCaption(title: skillTitle, limit: 138)
+                .padding(.horizontal, 7).frame(height: 30)
+                .background(Color.primary.opacity(0.045), in: .rect(cornerRadius: 8))
         }.buttonStyle(.plain)
         .windowPopover(isPresented: $choosingSkill, arrowEdge: .bottom) { skillPicker }
     }
@@ -518,11 +519,9 @@ struct InputView: View {
         return HStack(spacing: 8) {
             if viewModel.standard {
                 iconButton(systemName: "sidebar.left", help: "Toggle sidebar", action: viewModel.toggleSidebar)
-            } else {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 28, height: 28)
             }
             Text(hasResult ? session.lastSkill?.displayName ?? "Richer" : "Richer")
-                .font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                .font(.system(size: 14, weight: .semibold)).lineLimit(1)
             if HistoryWriter.offline {
                 Label("History unavailable. Temporary chat", systemImage:"exclamationmark.triangle")
                     .font(.caption).help("Quit and reopen Richer to retry opening history.")
@@ -584,7 +583,7 @@ struct InputView: View {
                 iconButton(systemName: "chevron.right", help: "Next task", enabled: viewModel.nextTask != nil) {
                     viewModel.nextTask?()
                 }
-            }.disabled(pendingDrops > 0 || viewModel.isRecording)
+            }.fixedSize().disabled(pendingDrops > 0 || viewModel.isRecording)
             iconButton(systemName: viewModel.standard ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                        help: viewModel.standard ? "Switch to floating window" : "Open standard window",
                        enabled: pendingDrops == 0, action: viewModel.switchWindow)
@@ -595,44 +594,54 @@ struct InputView: View {
                     onPinChanged(viewModel.pinned)
                 }
             }
-            ActionButton { close in
-                if session.temporary && !session.chat.turns.isEmpty {
-                    Button(role: .destructive) { close(); confirmDiscard = true } label: {
-                        Label("Discard temporary chat", systemImage: "trash")
-                    }.disabled(viewModel.executing || session.savingTemporary || viewModel.isRecording || pendingDrops > 0)
-                    Divider()
-                }
-                if !session.running && session.chat.turns.isEmpty &&
-                    session.pending == nil && session.retry == nil && session.lastInput.isEmpty {
-                    Button { close(); session.temporary.toggle() } label: {
-                        HStack {
-                            Label("Temporary chat", systemImage:"eye.slash")
-                            Spacer()
-                            if session.temporary { Image(systemName:"checkmark") }
-                        }
-                    }.accessibilityAddTraits(session.temporary ? .isSelected : [])
-                } else {
-                    Button { close(); viewModel.newTemporary() } label: { Label("New temporary chat", systemImage: "eye.slash") }
-                }
-                Button { close(); viewModel.onCaptions() } label: { Label("Captions", systemImage:"captions.bubble") }
-                Button { close(); saveSkill() } label: { Label("Save as plugin…",systemImage:"sparkles") }
-                if !viewModel.inputText.isEmpty {
-                    Divider()
-                    Button { close(); SpeechSynthesizer.shared.toggle(viewModel.inputText) } label: {
-                        Label("Read aloud",systemImage:"speaker.wave.2")
-                    }
-                    Button {
-                        close()
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(viewModel.inputText, forType: .string)
-                    } label: { Label("Copy input",systemImage:"doc.on.doc") }
-                }
-                Divider()
-                Button { close(); SettingsNavigator.shared.show(nil,using:openSettings) } label: {
-                    Label("Settings…",systemImage:"gearshape")
-                }
-            }
+            ActionButton(actions:chatActions).fixedSize()
         }
+    }
+
+    // Evaluate availability only when a menu opens. Both entry points share commands.
+    private func chatActions(search:Bool) -> [ChatAction] {
+        var items = [ChatAction]()
+        if search {
+            if pendingDrops == 0 && !viewModel.isRecording {
+                items.append(.init(String(localized:"New task"),"square.and.pencil") {
+                    if let newTask = viewModel.newTask { newTask() } else { viewModel.resetForFreshInput() }
+                })
+                if let previous = viewModel.previousTask { items.append(.init(String(localized:"Previous task"),"chevron.left",perform:previous)) }
+                if let next = viewModel.nextTask { items.append(.init(String(localized:"Next task"),"chevron.right",perform:next)) }
+            }
+            items.append(.init(String(localized:"Attach files or folders"),"paperclip",perform:attachFiles))
+            items.append(.init(String(localized:"Attach screenshot"),"camera.viewfinder",enabled:!session.running,perform:viewModel.onScreenshot))
+            items.append(.init(String(localized:"Manage plugins…"),"puzzlepiece.extension") {
+                SettingsNavigator.shared.show(.init(pane:.plugins),using:openSettings)
+            })
+            if hasResult && !session.running && !session.chat.turns.isEmpty {
+                items.append(.init(markdown ? String(localized:"Show source") : String(localized:"Automatic"),"text.alignleft") { markdown.toggle() })
+            }
+            items.append(.init(viewModel.standard ? String(localized:"Switch to floating window") : String(localized:"Open standard window"),
+                               "arrow.up.left.and.arrow.down.right",enabled:pendingDrops == 0,perform:viewModel.switchWindow))
+        }
+        if !session.running && session.chat.turns.isEmpty && session.pending == nil && session.retry == nil && session.lastInput.isEmpty {
+            items.append(.init(String(localized:"Temporary chat"),session.temporary ? "checkmark.circle.fill" : "eye.slash") { session.temporary.toggle() })
+        } else {
+            items.append(.init(String(localized:"New temporary chat"),"eye.slash",perform:viewModel.newTemporary))
+        }
+        items.append(.init(String(localized:"Captions"),"captions.bubble",perform:viewModel.onCaptions))
+        items.append(.init(String(localized:"Save as plugin…"),"sparkles",perform:saveSkill))
+        if !viewModel.inputText.isEmpty {
+            items.append(.init(String(localized:"Read aloud"),"speaker.wave.2") { SpeechSynthesizer.shared.toggle(viewModel.inputText) })
+            items.append(.init(String(localized:"Copy input"),"doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(viewModel.inputText,forType:.string)
+            })
+        }
+        items.append(.init(String(localized:"Settings…"),"gearshape") { SettingsNavigator.shared.show(nil,using:openSettings) })
+        if session.temporary && !session.chat.turns.isEmpty {
+            items.append(.init(String(localized:"Discard temporary chat"),"trash",
+                enabled:!viewModel.executing && !session.savingTemporary && !viewModel.isRecording && pendingDrops == 0,destructive:true) {
+                confirmDiscard = true
+            })
+        }
+        return items
     }
 
     /// Microphone label shown in the listening status line. If the user pinned a
@@ -818,7 +827,7 @@ struct InputView: View {
     }
 
     private var actionRow: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: compact ? 7 : 10) {
             attachButton
             iconButton(systemName: "camera.viewfinder", help: "Attach screenshot", action: viewModel.onScreenshot)
                 .disabled(session.running)
@@ -848,34 +857,33 @@ struct InputView: View {
                 iconButton(systemName:"stop.circle", help:"Stop") {
                     session.stop()
                 }
-                iconButton(systemName:"arrow.up.circle.fill", help:session.agentInput.active == nil ? "Queue follow-up" : "Send to agent",
-                           enabled:canSubmit, action:submit)
-            } else {
-                Button(action: submit) {
-                    HStack {
-                        Text(viewModel.isRecording ? "Finish" : "Run")
-                        Image(systemName: "return")
-                    }.font(.body.weight(.medium)).padding(.horizontal, 14).frame(height: 31)
-                        .foregroundStyle(.white).background(Color.accentColor, in: Capsule())
-                }.buttonStyle(.plain).disabled(!canSubmit).opacity(canSubmit ? 1 : 0.48)
             }
+            let sendLabel: LocalizedStringKey = viewModel.isRecording ? "Finish" :
+                session.running ? (session.agentInput.active == nil ? "Queue follow-up" : "Send to agent") : "Run"
+            Button(action: submit) {
+                Image(systemName:viewModel.isRecording ? "checkmark" : "arrow.up")
+                    .font(.system(size:16,weight:.semibold)).frame(width:31,height:31)
+                    .foregroundStyle(canSubmit ? Color.white : .secondary)
+                    .background(canSubmit ? Color.accentColor : Color.primary.opacity(0.085), in:Circle())
+            }.buttonStyle(.plain).disabled(!canSubmit).help(sendLabel).accessibilityLabel(sendLabel)
         }
     }
 
     private var attachButton: some View {
-        iconButton(systemName: "plus", help: "Attach files or folders") {
-            guard let window = NSApp.keyWindow else { return }
-            let panel = NSOpenPanel()
-            panel.canChooseFiles = true
-            panel.canChooseDirectories = true
-            panel.allowsMultipleSelection = true
-            let task = session.chat.id
-            panel.beginSheetModal(for: window) { result in
-                if result == .OK && task == session.chat.id { session.materials.add(Material.files(panel.urls)) }
-            }
+        iconButton(systemName:"plus",help:"Attach files or folders",action:attachFiles)
+            .frame(width:30,height:30).background(Color.primary.opacity(0.055),in:Circle())
+    }
+
+    private func attachFiles() {
+        guard let window = NSApp.keyWindow else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        let task = session.chat.id
+        panel.beginSheetModal(for: window) { result in
+            if result == .OK && task == session.chat.id { session.materials.add(Material.files(panel.urls)) }
         }
-            .frame(width: 30, height: 30)
-            .background(Color.primary.opacity(0.065), in: Circle())
     }
 
     // MARK: - Language row
@@ -934,9 +942,9 @@ struct InputView: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(active ? Color.blue : Color.secondary)
+                .foregroundStyle(active ? Color.accentColor : Color.secondary)
                 .frame(width: 26, height: 26)
-                .background(active ? Color.blue.opacity(0.13) : .clear, in: .rect(cornerRadius: 7))
+                .background(active ? Color.accentColor.opacity(0.13) : .clear, in: .rect(cornerRadius: 7))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.35)

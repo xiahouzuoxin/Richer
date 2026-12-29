@@ -2,7 +2,8 @@ import SwiftUI
 
 struct AppearanceSettingsView: View {
     @AppStorage("richer.theme") private var theme = "system"
-    @AppStorage("richer.transparency") private var transparency = 0.8
+    @AppStorage("richer.accent") private var accent = AccentChoice.system
+    @AppStorage("richer.compact") private var compact = false
     @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     @Environment(\.accessibilityReduceTransparency) private var reduced
     private var caption = CaptionStyle()
@@ -10,32 +11,24 @@ struct AppearanceSettingsView: View {
     var body: some View {
         Form {
             Section("Appearance") {
-                LabeledContent("Theme") {
-                    HStack(spacing: 2) {
-                        ForEach(["system", "light", "dark"], id: \.self) { value in
-                            let label: LocalizedStringKey = value == "system" ? "Follow System" : value == "light" ? "Light" : "Dark"
-                            Button { theme = value } label: {
-                                Text(label).frame(minWidth: 58).padding(.horizontal, 6).frame(height: 24)
-                                    .foregroundStyle(theme == value ? Color.white : .primary)
-                                    .background(theme == value ? Color.blue : .clear, in: .rect(cornerRadius: 6))
-                                    .contentShape(Rectangle())
-                            }.buttonStyle(.plain).accessibilityAddTraits(theme == value ? .isSelected : [])
-                        }
-                    }.padding(2).background(.quaternary, in: .rect(cornerRadius: 8))
-                        .onChange(of: theme) { _, value in AppAppearance.apply(value) }
+                Picker("Theme",selection:$theme) {
+                    Text("Follow System").tag("system")
+                    Text("Light").tag("light")
+                    Text("Dark").tag("dark")
+                }.pickerStyle(.segmented)
+                    .onChange(of:theme) { _, value in AppAppearance.apply(value) }
+                Picker("Accent color", selection:$accent) {
+                    ForEach(AccentChoice.allCases,id:\.self) { choice in
+                        Text(choice.title).tag(choice)
+                    }
                 }
-                LabeledContent("Background transparency") {
-                    Slider(value: $transparency, in: 0...1, step: 0.05)
-                        .frame(maxWidth: 180).disabled(reduced).accessibilityLabel("Background transparency")
-                    Text((reduced ? 0 : transparency).formatted(.percent.precision(.fractionLength(0))))
-                        .monospacedDigit().frame(width: 48, alignment: .trailing)
-                }
-                if reduced { Text("Reduce Transparency is enabled in macOS.").font(.caption).foregroundStyle(.secondary) }
+                Toggle("Compact chat layout",isOn:$compact)
                 Stepper("Input and output text size · \(size) pt", value: $size, in: 13...22)
             }
             Section("Captions") {
                 Toggle("Use the app’s appearance for captions", isOn: caption.$follows)
                 if !caption.follows {
+                    if reduced { Text("Reduce Transparency is enabled in macOS.").font(.caption).foregroundStyle(.secondary) }
                     LabeledContent("Background transparency") {
                         Slider(value: caption.$amount, in: 0...1, step: 0.05)
                             .frame(maxWidth: 180).disabled(reduced).accessibilityLabel("Background transparency")
@@ -53,7 +46,7 @@ struct AppearanceSettingsView: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
                     .background(caption.surface).clipShape(.rect(cornerRadius: 12))
             }
-        }.formStyle(.grouped).toggleStyle(SettingsSwitch()).tint(.blue)
+        }.formStyle(.grouped).toggleStyle(SettingsSwitch())
     }
 }
 

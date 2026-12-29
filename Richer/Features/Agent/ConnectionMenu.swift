@@ -32,7 +32,7 @@ struct ConnectionMenu: View {
             customID = nil
             choosing = true
         } label: {
-            AccentMenuLabel(title: title, limit: 210)
+            PickerCaption(title: title, limit: 210)
         }.buttonStyle(.plain)
             .windowPopover(isPresented: $choosing, arrowEdge: .bottom) {
                 pickerContent
@@ -342,15 +342,17 @@ struct ConnectionMenu: View {
     }
 }
 
-struct AccentMenuLabel: View {
+struct PickerCaption: View {
     let title: String
     let limit: CGFloat
+    @State private var hovered = false
     var body: some View {
         HStack(spacing: 5) {
             Text(title).lineLimit(1).truncationMode(.middle)
             Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
         }
-        .foregroundStyle(Color.accentColor).frame(height: 30)
+        .foregroundStyle(hovered ? Color.primary : .secondary).frame(height: 30)
+        .onHover { hovered = $0 }
         .frame(maxWidth: limit, alignment: .leading).fixedSize(horizontal: true, vertical: false)
         .contentShape(.rect)
     }

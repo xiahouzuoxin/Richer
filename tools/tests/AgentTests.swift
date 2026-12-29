@@ -1014,6 +1014,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let standard = coordinator.inputController.window!
             precondition(standard.styleMask.contains(.resizable) && standard.styleMask.contains(.miniaturizable))
             precondition(editorHost.window === standard && coordinator.inputController.panel == nil && draftVM.standard)
+            // Do not inherit the shrinking saved frame from the preceding test run.
+            standard.setContentSize(NSSize(width:1000,height:720))
             let workspaceBody = standard.contentView!
             workspaceBody.layoutSubtreeIfNeeded()
             precondition(editorHost.bounds.width > 540 && editorHost.bounds.height > 300)
@@ -1094,7 +1096,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             print("PASS: standard window action restores composer focus and reuses the active draft")
             draftVM.toggleSidebar()
             try await Task.sleep(for:.milliseconds(100))
-            precondition(editorHost.bounds.width > 900, "Collapsed sidebar")
+            precondition(split.subviews.count == 1 && abs(editorHost.bounds.width - split.bounds.width) < 1, "Collapsed sidebar should fill workspace")
             draftVM.toggleSidebar()
             precondition(abs(split.subviews[0].frame.width - target) < 2, "Restored divider")
             var finalFrame = standard.frame
@@ -1304,6 +1306,14 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
                 dark: true)
             try await snapshot("darksettings", SettingsScene(initial: .appearance).defaultAppStorage(uiDefaults), 930, 640, dark: true)
             try await snapshot("appearance", SettingsScene(initial: .appearance).defaultAppStorage(uiDefaults), 930, 640)
+            uiDefaults.set(true,forKey:"richer.compact")
+            uiDefaults.set("violet",forKey:"richer.accent")
+            let compactVM = InputViewModel(providerStore:fixture,library:SkillLibrary())
+            compactVM.inputText = "Summarize this note"
+            try await snapshot("compact", InputView(viewModel:compactVM,onPinChanged:{ _ in },onOpenHistory:{})
+                .defaultAppStorage(uiDefaults),560,170,dark:true)
+            uiDefaults.removeObject(forKey:"richer.compact")
+            uiDefaults.removeObject(forKey:"richer.accent")
             uiDefaults.set(false, forKey: "richer.caption.follows")
             uiDefaults.set(0x061531, forKey: "richer.caption.background")
             uiDefaults.set(0xFFDE96, forKey: "richer.caption.text")

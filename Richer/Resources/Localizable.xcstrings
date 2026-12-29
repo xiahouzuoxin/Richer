@@ -1,6 +1,14 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Search actions": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索操作"}}}},
+    "No matching actions": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "没有匹配的操作"}}}},
+    "More actions (⌘K)": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "更多操作 (⌘K)"}}}},
+    "Accent color": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "强调色"}}}},
+    "Blue": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "蓝色"}}}},
+    "Indigo": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "靛蓝色"}}}},
+    "Teal": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "青绿色"}}}},
+    "Compact chat layout": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "紧凑聊天布局"}}}},
     "Authenticated": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已认证"}}}},
     "Token saved · not verified": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已保存令牌，尚未验证"}}}},
     "Sign-in required": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "需要登录"}}}},

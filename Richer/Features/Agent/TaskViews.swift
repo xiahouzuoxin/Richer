@@ -160,15 +160,21 @@ private struct ChatTranscript: View {
     var body: some View {
         GeometryReader { bounds in
             TranscriptScroll(session: session, store: store).equatable()
-                .frame(width: layoutWidth ?? bounds.size.width, height: bounds.size.height)
-                .task(id:bounds.size.width) {
-                    let width = bounds.size.width
+                .frame(width: layoutWidth ?? min(1040,bounds.size.width), height: bounds.size.height)
+                .offset(x:max(0,(bounds.size.width - 1040) / 2))
+                .task(id:min(1040,bounds.size.width)) {
+                    let width = min(1040,bounds.size.width)
                     guard width > 0 else { return }
                     // Keep the editor and window live. Coalesce expensive reflow
                     // in the transcript only, with immediate large jumps (fullscreen).
+                    if let layoutWidth, width == layoutWidth { return }
                     if let layoutWidth, abs(layoutWidth - width) < 180 {
-                        do { try await Task.sleep(for:.milliseconds(75)) } catch { return }
+                        // Allow the main thread to finish slow frames before committing
+                        // a costly intermediate layout. A superseded task may have
+                        // resumed just before cancellation.
+                        do { try await Task.sleep(for:.milliseconds(120)) } catch { return }
                     }
+                    guard !Task.isCancelled else { return }
                     layoutWidth = width
                 }
         }.clipped()
@@ -381,7 +387,7 @@ private struct QuestionBubble: View {
             }
         }
         .padding(.horizontal, 13).padding(.vertical, 9)
-        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+        .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 15, style:.continuous))
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
         .contextMenu {
             if !turn.question.isEmpty {

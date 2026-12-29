@@ -156,7 +156,7 @@ private struct LocalModel: LLMClient {
     }
     try await checkIME()
     // Coordinates refer to the test window only, with English labels.
-    let pt = NSPoint(x: panel.frame.width - 34, y: panel.frame.height - 32)
+    let pt = NSPoint(x: panel.frame.width - 34, y: panel.frame.height - 21)
     func click(_ pt: NSPoint, in target: NSWindow? = nil) {
       for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
         let event = NSEvent.mouseEvent(
@@ -178,7 +178,7 @@ private struct LocalModel: LLMClient {
     click(pt)
     try await Task.sleep(for: .milliseconds(240))
     guard !more.isVisible else { throw TaskIssue("More did not close") }
-    click(NSPoint(x: 140, y: pt.y)) // Save chat in the header
+    click(NSPoint(x: 108, y: pt.y)) // Save chat in the header
     try await Task.sleep(for: .milliseconds(350))
     guard vm.pinned, !session.temporary, !more.isVisible,
       try d.fetchCount(FetchDescriptor<HistoryEntry>()) == 1
@@ -204,7 +204,7 @@ private struct LocalModel: LLMClient {
     AppAppearance.apply("light")
     try await Task.sleep(for: .milliseconds(450))
     try await checkIME()
-    for x in [150, 250, 150, 250, 150, 250] {
+    for x in [114, 202, 114, 202, 114, 202] {
       click(NSPoint(x: x, y: 31))
       try await Task.sleep(for: .milliseconds(420))
       guard let pop = visibleMenu() else { throw TaskIssue("Picker x=\(x) hidden, host active=\(NSWorkspace.shared.frontmostApplication?.processIdentifier == host.processIdentifier)") }

@@ -26,6 +26,6 @@ else
   cp "$lib/RicherOCR" "$temp/"
   "$temp/agent-tests"
 fi
-swiftc -parse-as-library Richer/Features/InputWindow/InputPanel.swift Richer/Features/InputWindow/RicherTextEditor.swift \
+swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
   tools/tests/InputMethodTests.swift -o "$temp/ime-tests"
 "$temp/ime-tests"

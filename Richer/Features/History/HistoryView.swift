@@ -120,6 +120,7 @@ struct SessionSidebar: View {
     @State private var selection: Task<Void, Never>?
     @State private var rows = [SessionSummary]()
     @State private var query = ""
+    @AppStorage("richer.compact") private var compact = false
     @State private var loadedRevision = -1
     @State private var loadedQuery: String?
     @State private var submittedQuery: String?
@@ -145,7 +146,7 @@ struct SessionSidebar: View {
                     }
                 } label: { Image(systemName:"line.3.horizontal.decrease.circle") }
                 .menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden).help("Group by")
-            }.buttonStyle(.borderless).padding(14)
+            }.buttonStyle(.borderless).padding(.horizontal,14).padding(.vertical,12)
             HStack(spacing:5) {
                 Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search chats",text:$query).textFieldStyle(.plain).focused($focused)
@@ -157,7 +158,7 @@ struct SessionSidebar: View {
                 if !query.isEmpty {
                     Button { query = "" } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain)
                 }
-            }.padding(7).background(.quaternary,in:.rect(cornerRadius:8)).padding(.horizontal,10)
+            }.padding(7).background(Color.primary.opacity(0.055),in:.rect(cornerRadius:8)).padding(.horizontal,10)
             List {
                 let live = query.isEmpty ? coordinator.liveSessions.filter(\.inProgress) : []
                 if query.isEmpty {
@@ -170,7 +171,7 @@ struct SessionSidebar: View {
                 ForEach(orderedGroups(groups),id:\.self) { key in
                     Section(isExpanded:expanded(key)) {
                         ForEach(groups[key] ?? []) { row in item(row) }
-                    } header: { Text(verbatim:key) }
+                    } header: { Text(verbatim:key).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
                 }
                 if loadedQuery == query && rows.count > limit {
                     Button("Load more chats") { limit += 30 }.buttonStyle(.link)
@@ -178,12 +179,11 @@ struct SessionSidebar: View {
                     Text(query.isEmpty ? "No history yet" : "No matching chats").foregroundStyle(.secondary)
                 }
             }.listStyle(.sidebar).scrollContentBackground(.hidden)
-            Divider()
             Button { SettingsNavigator.shared.show(nil,using:settings) } label: {
                 Label("Settings…",systemImage:"gearshape").frame(maxWidth:.infinity,alignment:.leading)
             }.buttonStyle(.plain).padding(14)
         }
-        .background { RicherSurface().overlay(Color.primary.opacity(0.035)) }
+        .background(Color.primary.opacity(0.036)).richerTheme()
         .onChange(of:state.searchRequest, initial:true) { _,value in
             if value > 0 { query = ""; focused = true }
         }
@@ -264,11 +264,11 @@ struct SessionSidebar: View {
                     Button { select(vm.session.chat.id) } label: {
                         LiveChatLabel(vm:vm)
                             .padding(.horizontal,6).padding(.vertical,5)
-                            .background(state.selected == vm.session.chat.id ? Color.accentColor.opacity(0.18) : .clear,
+                            .background(state.selected == vm.session.chat.id ? Color.accentColor.opacity(0.13) : .clear,
                                         in:.rect(cornerRadius:7))
                     }.buttonStyle(.plain)
                 }
-            } header: { Text(title) }
+            } header: { Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
         }
     }
 
@@ -292,11 +292,11 @@ struct SessionSidebar: View {
     private func item(_ row: SessionSummary) -> some View {
         Button { select(row.id) } label: {
             Text(verbatim:row.title).lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
-                .padding(.vertical,5).padding(.horizontal,6)
-                .background(state.selected == row.id ? Color.accentColor.opacity(0.18) : .clear,in:.rect(cornerRadius:7))
+                .padding(.vertical,compact ? 3 : 6).padding(.horizontal,7)
+                .background(state.selected == row.id ? Color.accentColor.opacity(0.13) : .clear,in:.rect(cornerRadius:7))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).foregroundStyle(.primary).help(row.title)
+        .buttonStyle(.plain).foregroundStyle(.primary).help((AgentEngine(rawValue:row.agent)?.title ?? "Richer") + " · " + row.title)
         .contextMenu {
             Button("Rename chat") { title = row.title; rename = row.id }
             Button(row.pinned ? "Unpin" : "Pin") { edit(row.id) { $0.pinnedAt = row.pinned ? nil : Date() } }

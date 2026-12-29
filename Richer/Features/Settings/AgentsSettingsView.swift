@@ -190,7 +190,7 @@ struct AgentsSettingsView: View {
                     Text("These agents are installed but cannot run tasks in Richer yet.")
                 }
             }
-        }.formStyle(.grouped).tint(.blue)
+        }.formStyle(.grouped)
             .task(id:revision) {
                 let found = await LocalAgent.scan()
                 if !Task.isCancelled { detected = found }

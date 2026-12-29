@@ -462,6 +462,8 @@ extension PluginTests {
         let params = try MCPClient.json(["paths":paths])
         try await readPlan.loop!.advance([.init(id:"docs",name:readSpec.name,arguments:params)],request:&readRequest)
         precondition(prompts == 1 && readRequest.exchanges.last?.failed == true && vm.session.toolRecords.isEmpty)
+        precondition(!readRequest.tools.contains { $0.name == readSpec.name || $0.name.hasSuffix("_shell") })
+        precondition(readRequest.tools.contains { $0.name == "inspect_service_1" })
         print("PASS: one explicit document batch prompt, denial before file access, stale click rejected before review")
         guard let loop = ready.loop else { fatalError("Missing search loop") }
         precondition(loop.isEmpty && !ready.requests[0].tools.contains { $0.name.hasSuffix("_read_documents") })
@@ -476,6 +478,19 @@ extension PluginTests {
         precondition(request.messages[0].content == instructions && vm.session.toolRecords.isEmpty)
         precondition(request.tools.contains { $0.name.hasSuffix("_shell") })
         print("PASS: unverified refusal expands local capabilities once with no execution or prompt changes")
+        let recovery = AgentLoop(runtime:plan.runtime!,session:vm.session,destination:"Offline",reviewer:ShellReviewer())
+        var recoveryRequest = plan.requests[0]
+        vm.session.lastInput = "Check sample.txt"
+        try recovery.configure(&recoveryRequest)
+        try await recovery.advance([.init(id:"catalog",name:"inspect_service_0",arguments:"{}")],request:&recoveryRequest)
+        let command = recoveryRequest.tools.first { $0.name.hasSuffix("_shell") }!.name
+        for (id,script) in [("failure","printf 'sample.txt unavailable'; exit 1"),("corrected","printf sample.txt")] {
+            let json = try MCPClient.json(["command":script])
+            try await recovery.advance([.init(id:id,name:command,arguments:json)],request:&recoveryRequest)
+        }
+        precondition(recoveryRequest.exchanges.suffix(2).map(\.failed) == [true,false])
+        precondition(recoveryRequest.exchanges.last?.output.hasSuffix("\nsample.txt") == true && recovery.recovery.guidance.isEmpty)
+        print("PASS: sandboxed process failure followed by a separately reviewed corrected call")
         let fixture = try PluginProcess.directory()
         defer { try? FileManager.default.removeItem(at:fixture) }
         try await testShell(shell,fixture,vm,plan.runtime!)

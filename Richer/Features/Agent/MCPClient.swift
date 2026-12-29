@@ -224,7 +224,7 @@ final class MCPClient {
             let blocks = reply["content"] as? [Object] ?? []
             text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
         }
-        if reply["isError"] as? Bool == true { throw ToolFailure(String((text.isEmpty ? "MCP tool failed." : text).prefix(1000))) }
+        if reply["isError"] as? Bool == true { throw ToolFailure(text.isEmpty ? "MCP tool failed." : text) }
         guard !text.isEmpty else { throw TaskIssue(String(localized: "This tool returned no text or JSON.")) }
         return text
     }
@@ -260,7 +260,9 @@ final class MCPClient {
             throw TaskIssue("Mismatched MCP response.")
         }
         if let error = response["error"] as? Object {
-            throw TaskIssue(String((error["message"] as? String ?? "MCP request failed.").prefix(1000)))
+            let message = error["message"] as? String ?? "MCP request failed."
+            if method == "tools/call" { throw ToolFailure(message) }
+            throw TaskIssue(String(message.prefix(1000)))
         }
         guard let result = response["result"] as? Object else { throw TaskIssue("Invalid MCP response.") }
         return result

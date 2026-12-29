@@ -2,14 +2,17 @@ import Foundation
 
 struct ToolFailure: LocalizedError {
     let errorDescription: String?
-    init(_ message: String) { errorDescription = message }
+    init(_ message: String) {
+        // Bound diagnostics before they enter any provider or CLI transcript.
+        errorDescription = AgentContext.excerpt(message, bytes: 512)
+    }
 }
 
 /// Per-turn execution policy shared by the built-in loop and the CLI bridge.
 @MainActor final class ToolExecutor {
     typealias Object = MCPClient.Object
     private var calls = Set<String>()
-    private var declined = Set<UUID>()
+    private(set) var declined = Set<UUID>()
     private var attempts = 0
     private var grant: ObservationGrant?
     private var cache = TaskApprovalCache()

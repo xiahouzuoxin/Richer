@@ -53,7 +53,7 @@ struct InputView: View {
 
     var body: some View {
         @Bindable var session = session
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 7) {
             topToolbar
             if (viewModel.standard || !completing) && (hasResult || session.retry != nil) {
                 TaskResultView(session: session, store: viewModel.providerStore)
@@ -96,7 +96,7 @@ struct InputView: View {
             .frame(maxWidth:.infinity)
             .layoutPriority(1)
         }
-        .padding(.horizontal, 21).padding(.vertical, 16)
+        .padding(.horizontal, 21).padding(.top, 8).padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(RicherSurface())
         .ignoresSafeArea(.container, edges: .top)
@@ -519,7 +519,7 @@ struct InputView: View {
             if viewModel.standard {
                 iconButton(systemName: "sidebar.left", help: "Toggle sidebar", action: viewModel.toggleSidebar)
             } else {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 28, height: 28)
             }
             Text(hasResult ? session.lastSkill?.displayName ?? "Richer" : "Richer")
                 .font(.system(size: 16, weight: .semibold)).lineLimit(1)

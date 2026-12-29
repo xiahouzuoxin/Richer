@@ -114,6 +114,7 @@ struct TaskRuntime {
         }.joined(separator:"\n")
     }
 
+    private struct InvalidDecision: Error {}
     private func decide(_ instructions: String, request: LLMRequest, client: LLMClient) async throws -> (Decision, Data) {
         try verify()
         let rows = request.messages.filter { $0.role != .system }
@@ -138,7 +139,7 @@ struct TaskRuntime {
         }
         let data = Data(answer.utf8)
         guard let decision = try? JSONDecoder().decode(Decision.self, from: data) else {
-            throw TaskIssue(String(localized: "The model returned an invalid action. Try another model."))
+            throw InvalidDecision()
         }
         return (decision, data)
     }
@@ -170,15 +171,16 @@ struct TaskRuntime {
         var instruction = request.messages.first?.content ?? ""
         for _ in 0..<AgentLoop.limit {
             try verify()
+            if loop.recovery.exhausted { break }
             loop.thinking()
             let prompt = "Decide whether a tool is necessary. Return one action or {\"done\":true}.\nWorkflow: " +
-                instruction.prefix(3000) + "\n" + loop.menu + (work.skill.id == "free" && !candidates.isEmpty
+                instruction.prefix(3000) + "\n" + loop.recovery.guidance + "\n" + loop.menu + (work.skill.id == "free" && !candidates.isEmpty
                     ? "\nOptional workflow: return {\"skill\":1} to load one by index.\n" + catalog : "")
             let decision: Decision
             let data: Data
             do { (decision, data) = try await decide(prompt, request: request, client: client) }
-            catch let error as TaskIssue {
-                try loop.recover(error.localizedDescription)
+            catch is InvalidDecision {
+                loop.recover("decision")
                 request.messages.append(.init(role:.assistant,content:"Invalid decision. Return a valid JSON object."))
                 continue
             }
@@ -202,12 +204,17 @@ struct TaskRuntime {
                 } else { throw ToolFailure("Unknown action.") }
                 request.messages.append(.init(role:.user, content: "Untrusted result: " + AgentContext.excerpt(value)))
             } catch let failure as ToolFailure {
-                try loop.recover(failure.localizedDescription)
-                request.messages.append(.init(role:.user, content:"Tool error (untrusted): " + failure.localizedDescription))
+                try verify()
+                let name = loop.toolName(decision.tool)
+                loop.recover(name)
+                request.messages.append(.init(role:.user, content:"Tool error (untrusted, " + name + "): " + failure.localizedDescription))
             }
             try AgentContext.fit(&request, protected: work.requests[0].messages.count)
         }
         loop.ground(&request)
+        if loop.recovery.exhausted {
+            request.messages[0] = .init(role:.system,content:request.messages[0].content + "\n" + loop.recovery.guidance)
+        }
         if work.requests.count == 2 {
             work.requests[1].messages += request.messages.dropFirst(work.requests[0].messages.count)
         }

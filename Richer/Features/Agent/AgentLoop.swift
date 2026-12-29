@@ -1,5 +1,31 @@
 import Foundation
 
+/// Per-turn limits. Never replay an operation: even a failed call may have side effects.
+struct ToolRecovery {
+    private var consecutive = 0
+    private var total = 0
+    private var last: String?
+    private(set) var paused: String?
+    var exhausted: Bool { consecutive >= 4 || total >= 6 }
+    static let finish = "No more actions. Briefly report verified results, blockers and next step. Omit raw logs."
+    var guidance: String {
+        if exhausted { return Self.finish }
+        return consecutive == 0 ? "" :
+            "Check effects before retrying. Correct inputs or choose another capability. Respect refusals. Never repeat side effects."
+    }
+    mutating func progress() {
+        consecutive = 0
+        last = nil
+        paused = nil
+    }
+    mutating func failed(_ name: String) {
+        consecutive += 1
+        total += 1
+        if last == name { paused = name }
+        last = name
+    }
+}
+
 /// One loop per turn. No retained idle worker.
 @MainActor final class AgentLoop {
     static let limit = 24
@@ -18,7 +44,8 @@ import Foundation
     private var tools: [(MCPClient, MCPTool, FunctionSpec)] = []
     private var reads: Set<AnyHashable> = []
     private var loadedPlugin = false
-    private var failures = 0
+    private(set) var recovery = ToolRecovery()
+    private var recoveryGuided = false
     private var actions = 0
     private var ids: Set<String> = []
     private let deadline = ContinuousClock.now.advanced(by: .seconds(1200))
@@ -42,18 +69,22 @@ import Foundation
         session.status = session.steps.isEmpty ? String(localized:"Choosing tools…") : String(localized:"Checking results…")
     }
 
-    func recover(_ message: String) throws {
-        failures += 1
-        guard failures <= 3 else { throw TaskIssue(message) }
+    func recover(_ name: String) {
+        executor.invalidateObservation()
+        recovery.failed(name)
     }
 
     private var remaining: [Int] { runtime.servers.indices.filter { !discovered.contains($0) } }
+    private func available(_ entry: (MCPClient, MCPTool, FunctionSpec)) -> Bool {
+        entry.2.name != recovery.paused && !executor.declined.contains(entry.0.server.id)
+    }
+
     var menu: String {
         var lines = remaining.map { "Inspect \(runtime.servers[$0].capability.prefix(100)) with {\"server\":\($0)}." }
         lines.append(contentsOf:runtime.attachments.map(\.menu))
-        if !tools.isEmpty {
-            lines.append(#"Call a discovered tool by index with {"tool":0,"arguments":{}}."#)
-            for (index, entry) in tools.enumerated() {
+        if let first = tools.firstIndex(where: available) {
+            lines.append(#"Call a discovered tool by index with {"tool":\#(first),"arguments":{}}."#)
+            for (index, entry) in tools.enumerated() where available(entry) {
                 lines.append("\(index) \(entry.1.name) \(entry.2.hint) \(entry.2.schema)")
             }
         }
@@ -77,13 +108,22 @@ import Foundation
             tools.append((client,spec,fn))
         }
         // The actual functions are already supplied in the next tools array.
+        if tools.count > start { recovery.progress() }
         return tools.count == start ? "No functions available." : "Available: t\(start)_ through t\(tools.count-1)_ in tools."
+    }
+
+    func toolName(_ index: Int?) -> String {
+        guard let index, tools.indices.contains(index) else { return "unknown" }
+        return tools[index].2.name
     }
 
     func invoke(_ index: Int, _ args: MCPClient.Object) async throws -> String {
         guard tools.indices.contains(index) else { throw ToolFailure("Unknown tool. Inspect a service first.") }
         let (client, tool, _) = tools[index]
-        return try await executor.invoke(tool,client:client,arguments:args,session:session,destination:destination,runtime:runtime)
+        guard tools[index].2.name != recovery.paused else { throw ToolFailure("Try another capability.") }
+        let value = try await executor.invoke(tool,client:client,arguments:args,session:session,destination:destination,runtime:runtime)
+        recovery.progress()
+        return value
     }
 
     func read(_ tool: AttachmentTool, data: Data) async throws -> String {
@@ -97,6 +137,7 @@ import Foundation
         let text = try await operation.read()
         try runtime.verify()
         session.steps.append(operation.label)
+        recovery.progress()
         return text
     }
 
@@ -152,18 +193,27 @@ import Foundation
         }
     }
 
-    func configure(_ request: inout LLMRequest) throws {
-        ground(&request)
+    private func capabilities() -> [FunctionSpec] {
         var specs = Self.discoverySpecs(runtime.servers, remaining:remaining)
         if !loadedPlugin && !runtime.candidates.isEmpty {
             specs.append(FunctionSpec(name:"load_plugin",hint:"Optional task instructions by index. " + runtime.catalog,
                 schema:#"{"type":"object","properties":{"index":{"type":"integer"}},"required":["index"],"additionalProperties":false}"#))
         }
         specs.append(contentsOf:runtime.attachments.map(\.spec))
-        specs += tools.map { $0.2 }
-        if actions >= Self.limit || ContinuousClock.now >= deadline {
-            specs.removeAll()
-            request.messages[0] = .init(role:.system,content:request.messages[0].content + "\nBudget reached. Report partial results and remaining gaps.")
+        for entry in tools where available(entry) { specs.append(entry.2) }
+        return specs
+    }
+
+    func configure(_ request: inout LLMRequest) throws {
+        ground(&request)
+        let done = recovery.exhausted || actions >= Self.limit || ContinuousClock.now >= deadline
+        let specs = done ? [] : capabilities()
+        if done || (specs.isEmpty && !recovery.guidance.isEmpty) {
+            request.messages[0] = .init(role:.system,content:request.messages[0].content + "\n" + ToolRecovery.finish)
+        }
+        if !recoveryGuided && !recovery.guidance.isEmpty && !specs.isEmpty {
+            recoveryGuided = true
+            request.messages[0] = .init(role:.system,content:request.messages[0].content + "\n" + recovery.guidance)
         }
         request.tools = specs
         try AgentContext.fit(&request, protected:request.messages.count)
@@ -177,7 +227,7 @@ import Foundation
             guard ids.insert(call.id).inserted else { throw TaskIssue("Duplicate call identifier.") }
             actions += 1
             do {
-                guard actions <= Self.limit, ContinuousClock.now < deadline,
+                guard !recovery.exhausted, actions <= Self.limit, ContinuousClock.now < deadline,
                       request.tools.contains(where: { $0.name == call.name }) else { throw ToolFailure("Action unavailable.") }
                 let result: String
                 if call.name == "load_plugin" {
@@ -206,8 +256,10 @@ import Foundation
                 try runtime.verify()
                 AgentContext.append(result,for:call,to:&request)
             } catch let error as ToolFailure {
-                try recover(error.localizedDescription)
-                request.exchanges.append(.init(call:call,output:error.localizedDescription,failed:true))
+                try runtime.verify()
+                if !recovery.exhausted { recover(call.name) }
+                let detail = "Failed: " + error.localizedDescription
+                request.exchanges.append(.init(call:call,output:detail,failed:true))
             }
         }
         try configure(&request)

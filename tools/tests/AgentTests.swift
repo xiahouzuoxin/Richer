@@ -2602,6 +2602,31 @@ extension AgentTests {
         let index = runtime.servers.firstIndex(of:captions)!
         try await discovery.advance([.init(id:"valid",name:"list_tools_0",arguments:"{\"index\":\(index)}")],request:&catalogRequest)
         precondition(catalogRequest.tools.contains { $0.name.hasSuffix("_get_status") })
+        do {
+            let noise = "exit 1" + String(repeating:"repeated diagnostic line\n", count:500) + "final cause"
+            let compact = ToolFailure(noise).localizedDescription
+            precondition(compact.hasPrefix("exit 1") && compact.hasSuffix("final cause") && compact.utf8.count < 550)
+            precondition(discovery.recovery.guidance.isEmpty)
+            let function = catalogRequest.tools.first { $0.name.hasSuffix("_get_status") }!.name
+            // Malformed arguments fail before the plugin can act. Other capabilities remain available.
+            for n in 0..<2 {
+                try await discovery.advance([.init(id:"bad-args-\(n)",name:function,arguments:"[")],request:&catalogRequest)
+            }
+            precondition(!catalogRequest.tools.contains { $0.name == function })
+            precondition(catalogRequest.tools.contains { $0.name == "list_tools_0" })
+            let other = runtime.servers.indices.first { $0 != index && runtime.servers[$0].localCatalog != nil }!
+            try await discovery.advance([.init(id:"alternative",name:"list_tools_0",arguments:"{\"index\":\(other)}")],request:&catalogRequest)
+            precondition(catalogRequest.exchanges.last?.failed == false && discovery.recovery.guidance.isEmpty)
+            precondition(catalogRequest.tools.contains { $0.name == function })
+            for n in 0..<3 {
+                try await discovery.advance([.init(id:"bad-index-\(n)",name:"list_tools_0",arguments:"{}")],request:&catalogRequest)
+            }
+            precondition(catalogRequest.tools.isEmpty && catalogRequest.messages[0].content.contains(ToolRecovery.finish))
+            var streak = ToolRecovery()
+            for n in 0..<4 { streak.failed("test-\(n)") }
+            precondition(streak.exhausted)
+            print("PASS: bounded untrusted errors, paused tool, alternate discovery, progress reset and evidence-only finish")
+        }
         print("PASS: indexed plugin discovery rejects boolean indices and loads requested tools")
         for server in servers {
             let client = runtime.client(server)

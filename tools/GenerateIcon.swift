@@ -2,8 +2,8 @@
 // Run from the repo root:
 //     swift tools/GenerateIcon.swift
 //
-// Design: squircle background with a pink → purple gradient, a tilted "magic wand"
-// stroke, and three 4-pointed sparkle stars sprinkled around it.
+// Design: squircle background with a pink → purple gradient, a wand forming the leg of an R,
+// and a four-pointed star at its tip.
 
 import AppKit
 import CoreGraphics
@@ -38,16 +38,20 @@ func drawIcon(size px: Int) -> Data {
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
     )!
 
-    // Squircle clip (Apple's continuous corner ratio is roughly 22.37% of side).
-    let cornerRadius = s * 0.2237
-    let bgPath = CGPath(
-        roundedRect: CGRect(x: 0, y: 0, width: s, height: s),
-        cornerWidth: cornerRadius, cornerHeight: cornerRadius,
-        transform: nil
-    )
+    // Inset the tile so the shadow and rounded silhouette fit the Dock grid.
+    ctx.scaleBy(x:s/100,y:s/100)
+    let tile = CGPath(roundedRect:CGRect(x:9,y:9,width:82,height:82),
+                      cornerWidth:18.5,cornerHeight:18.5,transform:nil)
     ctx.saveGState()
-    ctx.addPath(bgPath)
+    ctx.setShadow(offset:CGSize(width:0,height:-1.4),blur:3.5,color:CGColor(gray:0,alpha:0.26))
+    ctx.addPath(tile)
+    ctx.fillPath()
+    ctx.restoreGState()
+    ctx.saveGState()
+    ctx.addPath(tile)
     ctx.clip()
+    ctx.translateBy(x:9,y:9)
+    ctx.scaleBy(x:82/s,y:82/s)
 
     // Diagonal pink → purple gradient (top-left lighter, bottom-right deeper).
     let topLeft  = CGColor(red: 1.00, green: 0.45, blue: 0.65, alpha: 1.0)
@@ -71,112 +75,49 @@ func drawIcon(size px: Int) -> Data {
                            end: CGPoint(x: 0, y: s * 0.55),
                            options: [])
 
-    let white = CGColor(red: 1, green: 1, blue: 1, alpha: 1.0)
-    let softWhite = CGColor(red: 1, green: 1, blue: 1, alpha: 0.9)
-    let stroke = max(s * 0.055, 1)
-
-    // Wand shaft: from lower-left to upper-right.
-    let cx = s / 2
-    let cy = s / 2
-    let length = s * 0.55
-    let angle: CGFloat = 38 * .pi / 180
-    let dx = cos(angle) * length / 2
-    let dy = sin(angle) * length / 2
-
-    let tailX = cx - dx
-    let tailY = cy - dy
-    let headX = cx + dx
-    let headY = cy + dy
-
-    ctx.setStrokeColor(white)
-    ctx.setLineWidth(stroke)
-    ctx.setLineCap(.round)
-    ctx.beginPath()
-    ctx.move(to: CGPoint(x: tailX, y: tailY))
-    ctx.addLine(to: CGPoint(x: headX - dx * 0.18, y: headY - dy * 0.18))
-    ctx.strokePath()
-
-    // 4-pointed sparkle "+" with concave diamond fill.
-    func drawSparkle(at p: CGPoint, radius r: CGFloat, color: CGColor) {
-        ctx.saveGState()
-        ctx.setFillColor(color)
-        // Concave 4-pointed star: 4 outer cardinal points pulled in by inner control points.
-        let path = CGMutablePath()
-        let inner = r * 0.22
-        path.move   (to: CGPoint(x: p.x,         y: p.y + r))
-        path.addQuadCurve(to: CGPoint(x: p.x + r, y: p.y),
-                          control: CGPoint(x: p.x + inner, y: p.y + inner))
-        path.addQuadCurve(to: CGPoint(x: p.x,    y: p.y - r),
-                          control: CGPoint(x: p.x + inner, y: p.y - inner))
-        path.addQuadCurve(to: CGPoint(x: p.x - r, y: p.y),
-                          control: CGPoint(x: p.x - inner, y: p.y - inner))
-        path.addQuadCurve(to: CGPoint(x: p.x,    y: p.y + r),
-                          control: CGPoint(x: p.x - inner, y: p.y + inner))
-        path.closeSubpath()
-        ctx.addPath(path)
-        ctx.fillPath()
-        ctx.restoreGState()
-    }
-
-    // Main star at the wand tip.
-    drawSparkle(at: CGPoint(x: headX, y: headY), radius: s * 0.165, color: white)
-
-    // Two small accent sparkles.
-    drawSparkle(at: CGPoint(x: cx + dx * 0.10, y: cy - dy * 0.55),
-                radius: s * 0.07, color: softWhite)
-    drawSparkle(at: CGPoint(x: cx - dx * 0.55, y: cy + dy * 0.55),
-                radius: s * 0.05, color: softWhite)
-
     ctx.restoreGState()
-
-    let cgImage = ctx.makeImage()!
-    let bitmap = NSBitmapImageRep(cgImage: cgImage)
-    return bitmap.representation(using: .png, properties: [:])!
+    ctx.addPath(tile)
+    ctx.setLineWidth(0.8)
+    ctx.setStrokeColor(gray:1,alpha:0.22)
+    ctx.strokePath()
+    ctx.setShadow(offset:CGSize(width:0,height:-0.9),blur:1.5,color:CGColor(gray:0,alpha:0.14))
+    drawWand(ctx, compact:px <= 32)
+    return png(ctx)
 }
 
-// Menu-bar template icon: just the wand glyph in alpha, no squircle background.
-// macOS tints template images automatically based on appearance.
+func png(_ ctx: CGContext) -> Data {
+    NSBitmapImageRep(cgImage:ctx.makeImage()!).representation(using:.png,properties:[:])!
+}
+
 func drawMenuBarIcon(size px: Int) -> Data {
-    let s = CGFloat(px)
-    let cs = CGColorSpaceCreateDeviceRGB()
-    let ctx = CGContext(
-        data: nil,
-        width: px,
-        height: px,
-        bitsPerComponent: 8,
-        bytesPerRow: 0,
-        space: cs,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    )!
+    let ctx = CGContext(data:nil,width:px,height:px,bitsPerComponent:8,bytesPerRow:0,
+                        space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let scale = CGFloat(px)/70
+    ctx.scaleBy(x:scale,y:scale)
+    ctx.translateBy(x:-15,y:-15)
+    drawWand(ctx,compact:true)
+    return png(ctx)
+}
 
-    let opaque = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
-    let stroke = max(s * 0.10, 1.5)
-    ctx.setStrokeColor(opaque)
-    ctx.setLineWidth(stroke)
+// Shared silhouette. Keep the counter open at menu-bar sizes.
+func drawWand(_ ctx: CGContext, compact: Bool) {
+    ctx.setStrokeColor(gray:1,alpha:1)
+    ctx.setFillColor(gray:1,alpha:1)
+    ctx.setLineWidth(compact ? 8 : 7.2)
     ctx.setLineCap(.round)
-    ctx.setFillColor(opaque)
-
-    let cx = s / 2
-    let cy = s / 2
-    let length = s * 0.78
-    let angle: CGFloat = 38 * .pi / 180
-    let dx = cos(angle) * length / 2
-    let dy = sin(angle) * length / 2
-    let tailX = cx - dx
-    let tailY = cy - dy
-    let headX = cx + dx
-    let headY = cy + dy
-
-    // Wand shaft (stop short of the tip; the sparkle covers the gap).
-    ctx.beginPath()
-    ctx.move(to: CGPoint(x: tailX, y: tailY))
-    ctx.addLine(to: CGPoint(x: headX - dx * 0.22, y: headY - dy * 0.22))
+    ctx.setLineJoin(.round)
+    ctx.move(to:CGPoint(x:30,y:27))
+    ctx.addLine(to:CGPoint(x:38,y:72))
+    ctx.addLine(to:CGPoint(x:55,y:72))
+    ctx.addCurve(to:CGPoint(x:66,y:52),control1:CGPoint(x:69,y:72),control2:CGPoint(x:73,y:58))
+    ctx.strokePath()
+    ctx.move(to:CGPoint(x:56,y:38))
+    ctx.addLine(to:CGPoint(x:67,y:27))
     ctx.strokePath()
 
-    // 4-point sparkle helper.
     func sparkle(at p: CGPoint, radius r: CGFloat) {
         let path = CGMutablePath()
-        let inner = r * 0.22
+        let inner = r * 0.25
         path.move(to: CGPoint(x: p.x, y: p.y + r))
         path.addQuadCurve(to: CGPoint(x: p.x + r, y: p.y),
                           control: CGPoint(x: p.x + inner, y: p.y + inner))
@@ -191,12 +132,7 @@ func drawMenuBarIcon(size px: Int) -> Data {
         ctx.fillPath()
     }
 
-    sparkle(at: CGPoint(x: headX, y: headY), radius: s * 0.22)
-    sparkle(at: CGPoint(x: cx - dx * 0.65, y: cy + dy * 0.55), radius: s * 0.10)
-
-    let cgImage = ctx.makeImage()!
-    let bitmap = NSBitmapImageRep(cgImage: cgImage)
-    return bitmap.representation(using: .png, properties: [:])!
+    sparkle(at:CGPoint(x:51,y:48),radius:compact ? 11 : 11.5)
 }
 
 let menuBarDir = "Richer/Resources/Assets.xcassets/MenuBarIcon.imageset"

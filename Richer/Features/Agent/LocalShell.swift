@@ -4,10 +4,10 @@ import Darwin
 /// Proposed paths are data. Only the host binds a directory after approval.
 struct LocalShell {
     static let binary = "/usr/bin/sandbox-exec"
-    static let tools = [spec("shell", "Read-only Bash. System queries need no folder. Defaults to attached folder or scratch. No network, 30s.", write:false),
-                        spec("shell_write", "Bash. Default: create temporary files using relative paths in private scratch. Report filenames. Richer reveals the folder. User folder writes require confirmation. No network, 30s.", write:true)]
+    static let tools = [spec("shell", "Read-only Bash. System queries need no folder. Defaults to attached folder or scratch. 30s.", write:false),
+                        spec("shell_write", "Bash. Default: create temporary files using relative paths in private scratch. Report filenames. Richer reveals the folder. User folder writes require confirmation. 30s.", write:true)]
     private static func spec(_ name:String, _ hint:String, write:Bool) -> MCPTool {
-        return MCPTool(name:name,hint:hint + " Use workspace:true for an attachment, false for scratch, or folder for a specific ~/… directory. Ask if unclear.",
+        return MCPTool(name:name,hint:hint + " Sandbox: no network, GUI or Apple events. Use workspace:true for an attachment, false for scratch, or folder for a specific ~/… directory. Ask if unclear.",
             schema:#"{"type":"object","properties":{"command":{"type":"string","maxLength":4096},"workspace":{"type":"boolean"},"folder":{"type":"string","maxLength":2048}},"required":["command"],"additionalProperties":false}"#,
             readOnly:!write, requiresConfirmation:write)
     }

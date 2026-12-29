@@ -277,8 +277,8 @@ private struct LiveExchange: View {
                 if !session.output.isEmpty || !session.pictures.isEmpty {
                     AnswerContent(answer:session.output,images:session.pictures,
                                   parts:session.textParts,streaming:session.running).lineSpacing(4)
-                    if !session.running && !session.output.isEmpty {
-                        AnswerActions(answer:session.output)
+                    if !session.running {
+                        AnswerActions(answer:session.output,turn:session.chat.pending)
                     }
                 }
             }
@@ -379,35 +379,37 @@ private struct QuestionBubble: View {
 
 struct AnswerActions: View {
     let answer: String
-    var skill: String = ""
-    var model: String = ""
+    var turn: ChatSession.Turn? = nil
     @State private var copied = false
 
     var body: some View {
         HStack(spacing:10) {
-            Button {
-                NSPasteboard.general.clearContents()
-                copied = NSPasteboard.general.setString(answer,forType:.string)
-            } label: {
-                Label(copied ? "Copied" : "Copy result",systemImage:copied ? "checkmark" : "doc.on.doc")
-                    .frame(width:24,height:24).contentShape(Rectangle())
-            }
-            .help(copied ? "Copied" : "Copy result")
-            .overlay {
-                if copied {
-                    Color.clear.allowsHitTesting(false).task {
-                        do { try await Task.sleep(for:.milliseconds(1400)); copied = false } catch {}
+            if !answer.isEmpty {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(answer,forType:.string)
+                } label: {
+                    Label(copied ? "Copied" : "Copy result",systemImage:copied ? "checkmark" : "doc.on.doc")
+                        .frame(width:24,height:24).contentShape(Rectangle())
+                }
+                .help(copied ? "Copied" : "Copy result")
+                .overlay {
+                    if copied {
+                        Color.clear.allowsHitTesting(false).task {
+                            do { try await Task.sleep(for:.milliseconds(1400)); copied = false } catch {}
+                        }
                     }
                 }
+                let playing = SpeechSynthesizer.shared.isPlaying(answer)
+                Button { SpeechSynthesizer.shared.toggle(answer) } label: {
+                    Label(playing ? "Stop reading" : "Read aloud",systemImage:playing ? "stop.fill" : "speaker.wave.2")
+                        .frame(width:24,height:24).contentShape(Rectangle())
+                }.help(playing ? "Stop reading" : "Read aloud")
             }
-            let playing = SpeechSynthesizer.shared.isPlaying(answer)
-            Button { SpeechSynthesizer.shared.toggle(answer) } label: {
-                Label(playing ? "Stop reading" : "Read aloud",systemImage:playing ? "stop.fill" : "speaker.wave.2")
-                    .frame(width:24,height:24).contentShape(Rectangle())
-            }.help(playing ? "Stop reading" : "Read aloud")
-            if !skill.isEmpty || !model.isEmpty {
-                Text(verbatim:[skill, model].filter { !$0.isEmpty }.joined(separator:" · "))
-                    .font(.caption).lineLimit(1).truncationMode(.middle)
+            if let turn {
+                let detail = turn.attribution
+                Text(verbatim: detail).font(.caption).lineLimit(1).truncationMode(.middle)
+                    .help(detail).accessibilityLabel(Text(verbatim: detail))
             }
         }.labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
     }
@@ -444,9 +446,7 @@ private struct ChatExchange: View {
             }
             AnswerContent(answer:turn.answer, images:turn.pictures ?? [],
                           parts:turn.textParts, streaming:false).lineSpacing(4)
-            if !turn.answer.isEmpty {
-                AnswerActions(answer:turn.answer,skill:turn.skill,model:turn.model)
-            }
+            AnswerActions(answer:turn.answer,turn:turn)
         }
     }
 }

@@ -5,6 +5,7 @@ struct GeneralSettingsView: View {
     @AppStorage("richer.showDockIcon") private var showDockIcon: Bool = false
 
     @AppStorage("richer.allowNetworkSpeech") private var networkSpeech = false
+    @AppStorage(HistoryWriter.floatingTemporaryKey) private var floatingTemporary = true
     @AppStorage("richer.blank") private var blank = false
     @AppStorage("richer.markdown") private var automatic = true
     @AppStorage("richer.clipboardOnWake") private var clipboard = false
@@ -20,9 +21,10 @@ struct GeneralSettingsView: View {
                     Text("Automatic").tag(true)
                     Text("Source").tag(false)
                 }
+                Toggle("Start floating windows in temporary chat", isOn: $floatingTemporary)
                 Toggle("Open without selection", isOn: $blank)
                 Toggle("Fill empty tasks from clipboard", isOn: $clipboard)
-                Text("Only when opening Ask Richer without a selection. Nothing is sent until you run the task.")
+                Text("Only when opening Ask without a selection. Nothing is sent until you run the task.")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Include images with recognized text", isOn: $sendImage)
                 Text("Applies to new attachments. Turn off for OCR only, or change each image in its preview.")

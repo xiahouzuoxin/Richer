@@ -72,6 +72,7 @@ struct OpenAICompatibleProvider: LLMClient {
                 parts.append(.init(text: "", image: image))
             }
         }
+        if !parts.isEmpty { parts[0].model = root["model"] as? String }
         return parts
     }
 }

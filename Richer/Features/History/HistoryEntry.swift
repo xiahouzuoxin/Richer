@@ -65,7 +65,7 @@ final class HistoryEntry {
         let question = first?.question ?? originalText
         let fallback = first?.attachments.first ?? modeOrTargetLang
         displayTitle = String((question.isEmpty ? fallback : question).prefix(100)).components(separatedBy: .newlines).first
-        agentKey = turns.last?.agentID ?? AgentEngine.allCases.first(where: { $0.title == providerLabel })?.rawValue ?? "richer"
+        agentKey = turns.last?.engine?.rawValue ?? AgentEngine.allCases.first(where: { $0.title == providerLabel })?.rawValue ?? "richer"
         searchText = prepared ?? Self.index(turns, title:customTitle, provider:providerLabel, original:originalText, result:resultText)
     }
 
@@ -75,7 +75,8 @@ final class HistoryEntry {
         if turns.isEmpty { value += "\n" + original + "\n" + result }
         for turn in turns {
             value += "\n" + turn.question + "\n" + turn.answer
-            value += "\n" + turn.attachments.joined(separator:" ") + "\n" + turn.skill + "\n" + turn.model
+            value += "\n" + turn.attachments.joined(separator:" ") + "\n" + turn.skillLabel + "\n" + turn.model
+            value += "\n" + (turn.engine?.title ?? "") + "\n" + (turn.reportedModel ?? "")
         }
         return value.lowercased()
     }
@@ -83,7 +84,7 @@ final class HistoryEntry {
     func conversation(includeImages:Bool = true) throws -> [ChatSession.Turn] {
         if let transcript { return try Self.decode(transcript, images:includeImages ? imageData : [:]) }
         let skillID = kind == .agent ? modeOrTargetLang : kind.rawValue
-        return [.init(id: id, question: originalText, attachments: [], skill: skillID == "free" ? "Ask Richer" : skillID,
+        return [.init(id: id, question: originalText, attachments: [], skill: skillID == "free" ? "Ask" : skillID,
                       skillID: skillID, model: modelID, target: modeOrTargetLang,
                       notes: replyContext ?? "", answer: resultText)]
     }

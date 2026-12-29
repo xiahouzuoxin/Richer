@@ -24,23 +24,26 @@ struct StreamingClient {
     }
 }
 @main struct ProviderTests {
-    static func run(_ events: [String]) async throws -> String {
+    static func run(_ events: [String], expectedModel: String? = nil) async throws -> String {
         StreamingClient.payloads = events
         var result = ""
+        var reportedModel: String?
         for try await delta in ChatGPTProvider(account: "test-account").stream(LLMRequest(
             model: "account-model", messages: [ChatMessage(role: .system, content: "Translate."),
                 ChatMessage(role: .user, content: "你好")], temperature: 0.7, maxTokens: 64)) {
+            if let model = delta.model { reportedModel = model }
             result += delta.text
         }
+        precondition(reportedModel == expectedModel)
         return result
     }
     static func main() async throws {
         let output = try await run([
-            #"{"type":"response.created"}"#,
+            #"{"type":"response.created","response":{"model":"account-resolved"}}"#,
             #"{"type":"response.output_text.delta","delta":"Hello"}"#,
             #"{"type":"response.output_text.delta","delta":"!"}"#,
             #"{"type":"response.completed"}"#
-        ])
+        ], expectedModel: "account-resolved")
         precondition(output == "Hello!")
         let request = StreamingClient.captured!
         precondition(request.url!.absoluteString == "https://api.openai.com/v1/responses")

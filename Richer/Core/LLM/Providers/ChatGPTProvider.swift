@@ -30,6 +30,9 @@ struct ChatGPTProvider: LLMClient {
                               let bytes = data.data(using: .utf8),
                               let event = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
                               let type = event["type"] as? String else { continue }
+                        if let response = event["response"] as? [String:Any], let model = response["model"] as? String {
+                            continuation.yield(TextDelta(text:"",model:model))
+                        }
                         switch type {
                         case "response.output_text.delta":
                             if let delta = event["delta"] as? String { continuation.yield(TextDelta(text: delta)) }

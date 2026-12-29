@@ -26,7 +26,7 @@ import SwiftUI
         panel.level = .modalPanel
         precondition(textView.windowLevel() == NSWindow.Level.modalPanel.rawValue)
         panel.level = .floating
-        textView.placeholder = "Ask Richer"
+        textView.placeholder = "Ask"
         precondition(textView.showsPlaceholder)
         textView.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0),
                                replacementRange: NSRange(location: NSNotFound, length: 0))

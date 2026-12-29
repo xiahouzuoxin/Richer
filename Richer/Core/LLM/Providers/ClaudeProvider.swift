@@ -23,7 +23,11 @@ struct ClaudeProvider: LLMClient {
                             currentEvent = name
                         case .data(let payload):
                             if !request.tools.isEmpty { try calls.read(Data(payload.utf8), format: .claude) }
-                            if currentEvent == "content_block_delta" {
+                            if currentEvent == "message_start",
+                               let root = try? JSONSerialization.jsonObject(with:Data(payload.utf8)) as? [String:Any],
+                               let message = root["message"] as? [String:Any], let model = message["model"] as? String {
+                                continuation.yield(TextDelta(text:"",model:model))
+                            } else if currentEvent == "content_block_delta" {
                                 if let data = payload.data(using: .utf8),
                                    let evt = try? JSONDecoder().decode(ContentBlockDelta.self, from: data),
                                    let text = evt.delta.text, !text.isEmpty {

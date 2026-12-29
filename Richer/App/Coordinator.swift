@@ -247,7 +247,7 @@ final class Coordinator {
         switch older ? back.last : forward.last {
         case .blank:
             let vm = makeInput()
-            vm.session.temporary = inputController.window == nil
+            vm.session.temporary = inputController.window == nil && HistoryWriter.floatingTemporary
             move(vm)
         case .draft(let vm): move(vm)
         default:
@@ -450,7 +450,7 @@ final class Coordinator {
             return
         }
         let input = makeInput()
-        input.session.temporary = true
+        input.session.temporary = HistoryWriter.floatingTemporary
         input.inputText = text
         let viewModel = PopupViewModel(input: input, intent: intent)
         viewModel.onExpand = { [weak self, weak input] in
@@ -479,7 +479,7 @@ final class Coordinator {
         let base = returning ? inputController.viewModel : beginTask()
         let vm = transferred ?? base ?? makeInput()
         if !returning && transferred == nil {
-            vm.session.temporary = inputController.window == nil
+            vm.session.temporary = inputController.window == nil && HistoryWriter.floatingTemporary
         }
         if let skill { vm.select(skill) }
         if !returning && transferred == nil && (skill == nil || skill?.id == "free"),
@@ -636,9 +636,9 @@ final class Coordinator {
                 if var provider = providerStore.providers.first(where: { HistoryWriter.destination($0) == entry.destinationID }) {
                     provider.defaultModel = last.model
                     vm.session.override = provider
-                } else if let engine = last.agentID.flatMap(AgentEngine.init(rawValue:)) {
+                } else if let engine = last.engine, engine != .richer {
                     vm.session.override = engine.configuration(model:last.model)
-                } else if last.codexThread != nil { vm.session.override = .codex(last.model) }
+                }
                 else { vm.session.error = String(localized:"Check the connection before sending.") }
                 if !last.attachments.isEmpty || last.inputs?.isEmpty == false {
                     vm.session.error = String(localized:"Check the connection and reattach any files you need.")

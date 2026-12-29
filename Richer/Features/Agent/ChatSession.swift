@@ -42,6 +42,19 @@ struct ChatSession {
         var codexThread: String?
         var bindingOwner: UUID?
         var agentID: String?
+        // Keep the requested setting separate. Resuming "automatic" must
+        // not pin the CLI to the concrete model it chose for a previous turn.
+        var reportedModel: String?
+        var engine: AgentEngine? {
+            if codexThread != nil { return .codex }
+            return agentID.flatMap(AgentEngine.init(rawValue:))
+        }
+        var skillLabel: String { skillID == "free" ? String(localized:"Ask") : skill }
+        var attribution: String {
+            let agent = engine?.title ?? String(localized:"Unknown agent")
+            let name = reportedModel ?? (model.isEmpty ? String(localized:"Model not reported") : model)
+            return [agent, name, skillLabel].filter { !$0.isEmpty }.joined(separator:" · ")
+        }
         var agentSession: String?
         var tools: [ToolRecord]?
         var fileReferences: [String]?
@@ -118,11 +131,19 @@ struct ChatSession {
         pending?.question += "\n\n" + text
     }
 
+    mutating func recordModel(_ name: String?, for id: UUID) {
+        guard pending?.id == id, let name, name.utf8.count <= 256 else { return }
+        let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value.rangeOfCharacter(from: .controlCharacters) == nil else { return }
+        pending?.reportedModel = value
+    }
+
     mutating func begin(_ plan: TaskPlan, attachments: [String], inputs: [InputPicture] = [], paths: [String] = []) {
         pending = Turn(id: plan.id, question: plan.input, attachments: attachments,
                        skill: plan.skill.displayName, skillID: plan.skill.id, model: plan.provider.defaultModel,
                        target: plan.target, notes: plan.skill.id == "reply" ? plan.notes : "",
-                       inputs: inputs.isEmpty ? nil : inputs, fileReferences: paths.isEmpty ? nil : paths)
+                       inputs: inputs.isEmpty ? nil : inputs, agentID: (plan.provider.kind.engine ?? .richer).rawValue,
+                       fileReferences: paths.isEmpty ? nil : paths)
     }
 
     mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil, thread: String? = nil, lane: String? = nil, tools: [ToolRecord] = [], files: [Material] = []) {

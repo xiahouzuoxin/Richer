@@ -259,7 +259,7 @@ private struct StreamFixture: LLMClient {
         let table = heading + (1...80).map { "|2026-12-\($0)|\($0)|27.45|43.6%|159|华东地区|0.5|Web|+0.6%|81|" }.joined(separator:"\n")
         let prose = String(repeating:"这是第一个测试。 **Hello** This is a fairly long paragraph to measure resizing. ",count:10)
         let turns = (1...180).map { ChatSession.Turn(id:UUID(),question:"Sample \($0)",attachments:[],
-            skill:"Ask Richer",skillID:"free",model:"Test",target:"",notes:"",answer:$0 % 15 == 0 ? table : prose) }
+            skill:"Ask",skillID:"free",model:"Test",target:"",notes:"",answer:$0 % 15 == 0 ? table : prose) }
         func entry(_ name:String) -> HistoryEntry {
             HistoryEntry(kind:.agent,originalText:name,resultText:table,modeOrTargetLang:"free",providerLabel:"Test",modelID:"Test")
         }

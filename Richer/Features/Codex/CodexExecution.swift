@@ -122,6 +122,7 @@ struct CodexExecution {
               ["user", "auto_review", "guardian_subagent"].contains(reviewer) else {
             throw TaskIssue(String(localized:"Codex did not confirm the requested permissions."))
         }
+        session.recordModel(state["model"] as? String, for: work)
         thread = id
         let request = work.requests[0]
         let text = request.messages.map { message in
@@ -204,6 +205,8 @@ struct CodexExecution {
             let item = data["item"] as? CodexObject ?? [:]
             let itemID = item["id"] as? String ?? ""
             switch method {
+            case "model/rerouted":
+                session.recordModel(data["toModel"] as? String, for: work)
             case "item/started":
                 switch item["type"] as? String {
                 case "commandExecution": step(item["command"] as? String ?? "Terminal")

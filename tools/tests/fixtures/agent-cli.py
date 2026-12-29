@@ -79,7 +79,7 @@ else:
     if 'test-error' in text:
         send(type='result', subtype='success',is_error=True,result='Login needed')
         sys.exit()
-    send(type='system',subtype='init',session_id=session)
+    send(type='system',subtype='init',session_id=session,model='claude-resolved')
     if 'test-live' in text:
         extra = recv()
         assert '--replay-user-messages' in sys.argv

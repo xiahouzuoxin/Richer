@@ -6,7 +6,7 @@ private struct LocalModel: LLMClient {
     var supportsTools: Bool { true }
     func stream(_ request:LLMRequest) -> AsyncThrowingStream<TextDelta,Error> {
         AsyncThrowingStream { sink in
-            sink.yield(TextDelta(text:"Offline answer"))
+            sink.yield(TextDelta(text:"Offline answer",model:"resolved-local"))
             sink.finish()
         }
     }
@@ -32,7 +32,7 @@ private struct LocalModel: LLMClient {
         let png = Data([137,80,78,71,13,10,26,10])
         let ids: [AgentEngine:String] = [.codex:"thread-42", .claudeCode:UUID().uuidString, .openCode:"opencode-42"]
         func turn(_ text:String) -> ChatSession.Turn {
-            .init(id:UUID(), question:text, attachments:[], skill:"Ask Richer", skillID:"free", model:"test",target:"",notes:"",answer:"Reply")
+            .init(id:UUID(), question:text, attachments:[], skill:"Ask", skillID:"free", model:"test",target:"",notes:"",answer:"Reply")
         }
         func save() async -> Bool {
             await HistoryWriter.record(in:context,kind:.agent,original:"First",result:"Reply",modeOrTargetLang:"free",provider:provider,chat:chat)
@@ -66,7 +66,7 @@ private struct LocalModel: LLMClient {
             vm.session.override = engine.configuration(model:"test")
             let plan = try vm.session.makePlan(vm)
             precondition((plan.codex?.resume ?? plan.cli?.resume) == expected)
-            precondition(plan.requests[0].images == [jpeg,png] && vm.session.requiresReview(plan))
+            precondition(plan.requests[0].images == [jpeg,png] && !vm.session.requiresReview(plan))
             let messages = plan.requests[0].messages
             precondition(messages.contains { $0.content.contains("intervening content") })
             precondition(!messages.contains { $0.content == engine.rawValue })
@@ -133,6 +133,7 @@ private struct LocalModel: LLMClient {
         }
         let promoted = try ModelContext(db).fetch(FetchDescriptor<HistoryEntry>())
         let promotedTurns = try promoted[0].conversation()
+        precondition(promotedTurns.allSatisfy { $0.engine == .richer && $0.model == "test" && $0.reportedModel == "resolved-local" })
         precondition(promoted.count == 1 && promoted[0].id == originalID &&
                      promotedTurns.map(\.question) == ["First", "Second", "After saving"])
         print("PASS: saving temporary chat preserves all turns, ID and subsequent writes")
@@ -150,5 +151,11 @@ private struct LocalModel: LLMClient {
         precondition(!SelectionCapture.matchesDocsCopy(board,text:"Google Docs 文本",browser:"com.apple.finder"))
         print("PASS: Docs HTML and plain text must agree before direct execution")
         print("PASS: text preferred over image fallback, ignore invisible selection placeholders")
+        precondition(HistoryWriter.floatingTemporary)
+        UserDefaults.standard.setVolatileDomain([HistoryWriter.floatingTemporaryKey:false],forName:UserDefaults.argumentDomain)
+        precondition(!HistoryWriter.floatingTemporary)
+        UserDefaults.standard.setVolatileDomain([HistoryWriter.floatingTemporaryKey:false,HistoryWriter.enabledKey:false],forName:UserDefaults.argumentDomain)
+        precondition(HistoryWriter.floatingTemporary && !HistoryWriter.savesChats)
+        print("PASS: floating default, persisted chat preference and history opt-out")
     }
 }

@@ -41,11 +41,11 @@ struct LaneRow: View {
                 AgentProgress(session:task)
                 if let error = task.error {
                     Text(verbatim: error).foregroundStyle(.orange).textSelection(.enabled)
-                } else if !task.output.isEmpty {
+                } else if !task.output.isEmpty || !task.pictures.isEmpty {
                     AnswerContent(answer: task.output, images: task.pictures, parts: task.textParts, streaming: task.running)
                         .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                         .font(.system(size: CGFloat(size)))
-                    if !task.running { AnswerActions(answer:task.output) }
+                    if !task.running { AnswerActions(answer:task.output, turn:task.chat.pending ?? task.chat.turns.last) }
                 }
                 if !task.running && task.status == "Stopped" {
                     Label("Stopped",systemImage:"stop.circle").font(.caption).foregroundStyle(.secondary)

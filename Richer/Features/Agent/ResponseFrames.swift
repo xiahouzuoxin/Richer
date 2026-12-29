@@ -3,6 +3,7 @@ import Foundation
 /// A slow window must not queue one main-actor job per token. Each frame is
 /// cumulative, including media and tool calls. Only superseded frames can drop.
 struct ResponseFrame: Sendable {
+    var model: String?
     var text = ""
     var pictures: [Data] = []
     var calls: [FunctionCall] = []
@@ -32,6 +33,7 @@ struct ResponseFrame: Sendable {
                     var inspected = 0
                     for try await delta in source {
                         try Task.checkCancellation()
+                        if let model = delta.model { frame.model = model }
                         if let call = delta.call {
                             guard frame.calls.count < 16, call.arguments.utf8.count < 64000 else {
                                 throw TaskIssue("Tool call too large.")

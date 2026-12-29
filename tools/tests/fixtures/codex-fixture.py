@@ -36,7 +36,7 @@ for line in sys.stdin:
         assert p["sandbox"] in ("read-only","workspace-write")
         writable = p["sandbox"] == "workspace-write"
         ephemeral = p.get("ephemeral",False)
-        send(id=msg["id"],result=dict(thread=dict(id=thread),sandbox=dict(type="workspaceWrite" if writable else "readOnly"),
+        send(id=msg["id"],result=dict(thread=dict(id=thread),model="codex-resolved",sandbox=dict(type="workspaceWrite" if writable else "readOnly"),
                                       approvalPolicy="on-request",approvalsReviewer="user" if resume else "auto_review"))
     elif method == "review/start":
         assert ephemeral and not writable and p["delivery"] == "inline"

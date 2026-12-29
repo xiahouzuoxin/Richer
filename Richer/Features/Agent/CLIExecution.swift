@@ -153,6 +153,9 @@ struct CLIExecution {
                     stream.session.acknowledge(item.id,accepted:true)
                 }
             case "system":
+                if event["subtype"] as? String == "init" {
+                    stream.session.recordModel(event["model"] as? String, for:stream.plan)
+                }
                 if let current = event["session_id"] as? String, UUID(uuidString:current) != nil {
                     guard resume == nil || resume == current else { throw TaskIssue("Unexpected Claude Code session.") }
                     id = current
@@ -172,6 +175,9 @@ struct CLIExecution {
                 }
             case "assistant":
                 let message = event["message"] as? Object
+                if !(event["parent_tool_use_id"] is String) {
+                    stream.session.recordModel(message?["model"] as? String, for:stream.plan)
+                }
                 for block in message?["content"] as? [Object] ?? [] where block["type"] as? String == "tool_use" {
                     stream.step(block["name"] as? String)
                 }
@@ -269,6 +275,11 @@ struct CLIExecution {
         guard let current = id, !current.isEmpty else { throw TaskIssue("Missing OpenCode session.") }
         if !model.isEmpty {
             _ = try await call(3,"session/set_model",["sessionId":current,"modelId":model])
+        } else {
+            let models = metadata["models"] as? Object
+            let options = metadata["configOptions"] as? [Object]
+            let selected = options?.first { $0["category"] as? String == "model" }
+            stream.session.recordModel(models?["currentModelId"] as? String ?? selected?["currentValue"] as? String, for:stream.plan)
         }
         var blocks:[Object] = [["type":"text","text":prompt]]
         for image in images { blocks.append(["type":"image","mimeType":image.chatImageType,"data":image.base64EncodedString()]) }

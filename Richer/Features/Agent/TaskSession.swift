@@ -257,6 +257,9 @@ final class TaskSession {
     }
 
     private(set) var chat = ChatSession()
+    func recordModel(_ name: String?, for plan: TaskPlan) {
+        chat.recordModel(name, for: plan.id)
+    }
     let agentInput = AgentInput()
 
     func acknowledge(_ id:Int, accepted:Bool) {
@@ -316,12 +319,15 @@ final class TaskSession {
         guard let last = turns.last else { return }
         contextSelection = nil
         var connection = vm.providerStore.providers.first { HistoryWriter.destination($0) == entry.destinationID }
-        if let raw = last.agentID, let engine = AgentEngine(rawValue:raw) {
+        if let engine = last.engine, engine != .richer {
             connection = engine.configuration(model:last.model)
         }
-        if last.codexThread != nil { connection = .codex(last.model) }
         if connection?.modelChoices.contains(last.model) == true { connection?.defaultModel = last.model }
-        chat = ChatSession(id: entry.id, turns: turns, provider: connection)
+        var restoredTurns = turns
+        if last.engine == nil, let connection {
+            restoredTurns[restoredTurns.count - 1].agentID = (connection.kind.engine ?? .richer).rawValue
+        }
+        chat = ChatSession(id: entry.id, turns: restoredTurns, provider: connection)
         lastProvider = connection
         override = connection
         routing = TaskRouting()
@@ -391,14 +397,14 @@ final class TaskSession {
         } catch { self.error = error.localizedDescription }
     }
 
-    // History privacy and sending are independent. Run is explicit consent to send the
-    // current inputs. Only forwarding prior turns to another endpoint or batching
-    // multiple requests needs an additional decision.
+    // Run confirms the chosen agent. Keep separate checks for document batches
+    // and changed accounts/endpoints within Richer, including missing connections.
     func requiresReview(_ plan: TaskPlan) -> Bool {
         if plan.batches > 0 { return true }
-        guard plan.skill.id != "dictionary", !chat.turns.isEmpty else {
-            return false
-        }
+        guard plan.skill.id != "dictionary", let last = chat.turns.last else { return false }
+        let next = plan.provider.kind.engine ?? .richer
+        let previous = last.engine ?? chat.provider?.kind.engine
+        if next != .richer || (previous != nil && previous != next) { return false }
         guard let lastProvider = chat.provider else { return true }
         return lastProvider.id != plan.provider.id || lastProvider.kind != plan.provider.kind
             || lastProvider.baseURL != plan.provider.baseURL
@@ -725,6 +731,7 @@ final class TaskSession {
                                 answer = frame.text
                                 if self.pictures.count != frame.pictures.count { self.pictures = frame.pictures }
                                 if frame.complete {
+                                    self.recordModel(frame.model, for: work)
                                     if measuring, !answer.isEmpty {
                                         NSLog("[Richer] Stream frames=\(frames) maxLag=\(maxLag)")
                                     }

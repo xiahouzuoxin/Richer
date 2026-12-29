@@ -85,7 +85,7 @@ struct Skill: Codable, Identifiable, Equatable {
             minItems: 2, format: "Table", symbol: "doc.on.doc"),
     ]
     static let free = Skill(
-        id: "free", name: "Ask Richer",
+        id: "free", name: "Ask",
         instruction: "Help with the user's request. Match their language.")
     static let automatic = Skill(id: "auto-skill", name: "Auto-select skill", symbol: "wand.and.stars")
 

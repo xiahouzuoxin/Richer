@@ -1705,6 +1705,8 @@ extension AgentTests {
             let entry = try db.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first!
             let restored = make()
             restored.session.restore(entry,turns:try entry.conversation(),vm:restored)
+            precondition(restored.session.chat.turns.last?.engine == engine)
+            if engine == .claudeCode { precondition(restored.session.chat.turns.last?.reportedModel == "claude-resolved") }
             restored.inputText = "test-next"
             let plan = try restored.session.makePlan(restored)
             precondition(plan.cli?.resume != nil && plan.cli?.engine == engine && plan.codex == nil && plan.runtime == nil)
@@ -1713,7 +1715,7 @@ extension AgentTests {
             precondition(restored.session.output == "Answer" && restored.session.chat.turns.count == 2)
             restored.session.override = (engine == .openCode ? AgentEngine.claudeCode : .openCode).configuration(model:model)
             let changed = try restored.session.makePlan(restored)
-            precondition(changed.cli?.resume == nil && restored.session.requiresReview(changed))
+            precondition(changed.cli?.resume == nil && !restored.session.requiresReview(changed))
             try await liveInputTest(make(),expected:"first plus")
             try await liveInputTest(make(),expected:"first",reject:true)
             let stopped = make()
@@ -1851,6 +1853,7 @@ extension AgentTests {
         let saved = try db.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first { $0.id == task.chat.id }!
         let next = make()
         next.session.restore(saved,turns:try saved.conversation(),vm:next)
+        precondition(next.session.chat.turns.last?.reportedModel == "codex-resolved" && next.session.chat.turns.last?.engine == .codex)
         next.inputText = "fixture-two"
         let plan = try next.session.makePlan(next)
         precondition(plan.codex?.resume == "richer-fixture" && !plan.requests[0].messages.contains { $0.content.contains("fixture-one") })

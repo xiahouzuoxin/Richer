@@ -37,6 +37,10 @@ enum HistoryWriter {
     }
 
     static var savesChats: Bool { UserDefaults.standard.object(forKey:enabledKey) as? Bool != false }
+    nonisolated static let floatingTemporaryKey = "richer.floatingTemporary"
+    static var floatingTemporary: Bool {
+        offline || !savesChats || UserDefaults.standard.object(forKey:floatingTemporaryKey) as? Bool != false
+    }
     nonisolated static let imagesKey = "richer.saveChatImages"
     private static var writes: [UUID: (UUID, Task<Bool, Never>)] = [:]
 

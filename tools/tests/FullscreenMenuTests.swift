@@ -175,7 +175,10 @@ private struct LocalModel: LLMClient {
       screen.contains(more.frame),
       more.frame.intersects(panel.frame), !more.isOpaque
     else { throw TaskIssue("More menu hidden or in wrong Space") }
-    click(NSPoint(x: 60, y: more.frame.height - 17), in: more)
+    click(pt)
+    try await Task.sleep(for: .milliseconds(240))
+    guard !more.isVisible else { throw TaskIssue("More did not close") }
+    click(NSPoint(x: 140, y: pt.y)) // Save chat in the header
     try await Task.sleep(for: .milliseconds(350))
     guard vm.pinned, !session.temporary, !more.isVisible,
       try d.fetchCount(FetchDescriptor<HistoryEntry>()) == 1
@@ -189,11 +192,14 @@ private struct LocalModel: LLMClient {
     AppAppearance.apply("dark")
     _ = bar.perform(NSSelectorFromString("toggle"))
     try await Task.sleep(for: .milliseconds(300))
-    guard let status = visibleMenu() as? ActionPanel, !status.isOpaque,
-      status.backgroundColor == .clear,
-      status.effectiveAppearance.name == NSAppearance.Name.darkAqua,
+    guard let status = visibleMenu() as? ActionPanel else {
+      throw TaskIssue("Status menu hidden or full-screen host lost focus")
+    }
+    guard !status.isOpaque, status.backgroundColor == .clear,
       let surface = status.contentView, !hasBackdrop(surface)
     else { throw TaskIssue("Status menu surface") }
+    guard status.effectiveAppearance.name == NSAppearance.Name.darkAqua
+    else { throw TaskIssue("Status menu did not follow dark mode") }
     _ = bar.perform(NSSelectorFromString("toggle"))
     AppAppearance.apply("light")
     try await Task.sleep(for: .milliseconds(450))
@@ -201,7 +207,7 @@ private struct LocalModel: LLMClient {
     for x in [150, 250, 150, 250, 150, 250] {
       click(NSPoint(x: x, y: 31))
       try await Task.sleep(for: .milliseconds(420))
-      guard let pop = visibleMenu() else { throw TaskIssue("Picker hidden or full screen lost") }
+      guard let pop = visibleMenu() else { throw TaskIssue("Picker x=\(x) hidden, host active=\(NSWorkspace.shared.frontmostApplication?.processIdentifier == host.processIdentifier)") }
       pop.performClose(nil)
       try await Task.sleep(for: .milliseconds(350))
     }

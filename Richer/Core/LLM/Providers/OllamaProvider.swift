@@ -20,7 +20,7 @@ struct OllamaProvider: LLMClient {
                         if !request.tools.isEmpty { try calls.read(data, format: .ollama) }
                         if let chunk = try? JSONDecoder().decode(OllamaChatChunk.self, from: data) {
                             if let text = chunk.message?.content, !text.isEmpty {
-                                continuation.yield(TextDelta(text: text))
+                                continuation.yield(TextDelta(text: text, model:chunk.model))
                             }
                             if chunk.done == true { complete = true; break }
                         }
@@ -54,6 +54,7 @@ struct OllamaProvider: LLMClient {
 }
 
 private struct OllamaChatChunk: Decodable {
+    let model: String?
     let message: Message?
     let done: Bool?
     struct Message: Decodable { let role: String?; let content: String? }

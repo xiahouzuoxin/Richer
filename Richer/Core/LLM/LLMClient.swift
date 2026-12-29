@@ -55,6 +55,7 @@ struct TextDelta: Sendable, Equatable {
     let text: String
     var image: Data?
     var call: FunctionCall?
+    var model: String?
 }
 
 struct FunctionSpec: Sendable {

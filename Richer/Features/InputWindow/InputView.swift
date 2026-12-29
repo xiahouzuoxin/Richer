@@ -283,7 +283,7 @@ struct InputView: View {
         if session.usesLatestAnswer && !session.running { return String(localized: "Use the latest answer") }
         if engine == .codex { return String(localized:"Ask Codex · / commands · @ files · $ skills") }
         if let engine { return engine.title + String(localized:" · / commands · @ files") }
-        return session.chat.turns.isEmpty ? String(localized:"Ask Richer or type / for skills") : String(localized:"Ask a follow-up")
+        return session.chat.turns.isEmpty ? String(localized:"Ask or type / for skills") : String(localized:"Ask a follow-up")
     }
 
     private func refreshCompletion() {
@@ -593,7 +593,24 @@ struct InputView: View {
                 Label("History unavailable. Temporary chat", systemImage:"exclamationmark.triangle")
                     .font(.caption).help("Quit and reopen Richer to retry opening history.")
             } else if session.temporary {
-                Label("Temporary chat", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary)
+                if session.chat.turns.isEmpty {
+                    Label("Temporary chat", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Button {
+                        Task { @MainActor in
+                            await session.saveTemporary(in: modelContext)
+                            if !session.temporary {
+                                for lane in viewModel.lanes { lane.session.temporary = false }
+                            }
+                        }
+                    } label: {
+                        Label("Save chat", systemImage: "tray.and.arrow.down")
+                            .font(.callout).lineLimit(1)
+                    }
+                    .buttonStyle(.bordered).controlSize(.small).buttonBorderShape(.capsule)
+                    .disabled(viewModel.executing || session.savingTemporary)
+                    .help("Save this temporary chat to history")
+                }
             } else if !viewModel.lanes.isEmpty {
                 Text(verbatim: skillTitle + " · ×\(viewModel.runCount)").foregroundStyle(.secondary).lineLimit(1)
             } else if hasResult {
@@ -651,16 +668,6 @@ struct InputView: View {
             }
             ActionButton { close in
                 if session.temporary && !session.chat.turns.isEmpty {
-                    Button {
-                        close()
-                        Task { @MainActor in
-                            await session.saveTemporary(in: modelContext)
-                            if !session.temporary {
-                                for lane in viewModel.lanes { lane.session.temporary = false }
-                            }
-                        }
-                    } label: { Label("Save chat", systemImage: "tray.and.arrow.down") }
-                    .disabled(viewModel.executing || session.savingTemporary || HistoryWriter.offline)
                     Button(role: .destructive) { close(); confirmDiscard = true } label: {
                         Label("Discard temporary chat", systemImage: "trash")
                     }.disabled(viewModel.executing || session.savingTemporary || viewModel.isRecording || pendingDrops > 0)

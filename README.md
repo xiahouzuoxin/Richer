@@ -45,6 +45,8 @@ The floating window starts a **temporary chat** by default. Click **Save chat** 
 
 Press **⌘K** in either window to find actions or saved chats. For longer conversations, browse history with **↑ / ↓** in the standard window’s sidebar.
 
+![Richer’s standard window showing sample chats and a weekly traffic chart from visits.csv](image/chat.png)
+
 ## Shortcuts
 
 | Shortcut | Action |

@@ -60,10 +60,8 @@ struct ClaudeProvider: LLMClient {
         urlReq.setValue("text/event-stream", forHTTPHeaderField: "Accept")
 
         let systemMessages = req.messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
-        let userAssistantMessages = req.wireMessages(.claude)
         var body: [String: Any] = [
             "model": req.model,
-            "messages": userAssistantMessages,
             "max_tokens": req.maxTokens ?? 2048,
             "stream": true
         ]
@@ -74,7 +72,7 @@ struct ClaudeProvider: LLMClient {
         if !systemMessages.isEmpty { body["system"] = systemMessages }
 
         if !req.tools.isEmpty { body["tools"] = try req.wireTools(.claude) }
-        urlReq.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
+        urlReq.httpBody = try req.encodedBody(body,format:.claude)
         return urlReq
     }
 

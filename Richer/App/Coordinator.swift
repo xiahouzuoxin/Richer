@@ -39,6 +39,7 @@ final class Coordinator {
 
     private var presentation = UUID()
     @ObservationIgnored private var restoreRequest = UUID()
+    @ObservationIgnored private var pressure: DispatchSourceMemoryPressure?
     private var cleanup: Task<Void, Never>?
     private var retentionObserver: NSObjectProtocol?
     let providerStore: ProviderStore
@@ -78,6 +79,18 @@ final class Coordinator {
 
     func start() {
         scheduleCleanup()
+        if pressure == nil {
+            let source = DispatchSource.makeMemoryPressureSource(eventMask:[.warning,.critical],queue:.main)
+            source.setEventHandler { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.inputController.retireIfHidden()
+                    self.parkSavedSession()
+                }
+            }
+            pressure = source
+            source.activate()
+        }
         if retentionObserver == nil {
             retentionObserver = NotificationCenter.default.addObserver(forName:HistoryWriter.retentionChanged,object:nil,queue:.main) { [weak self] _ in
                 Task { @MainActor in self?.scheduleCleanup() }
@@ -97,6 +110,8 @@ final class Coordinator {
     }
 
     func stop() {
+        pressure?.cancel()
+        pressure = nil
         hotkeys.unregister()
         captionController.close()
         inputController.close()
@@ -317,12 +332,17 @@ final class Coordinator {
         guard let vm = inputController.viewModel, case .saved = slot(vm) else { return }
         cooling = Task { [weak self, weak vm] in
             do { try await Task.sleep(for:.seconds(5), tolerance:.seconds(1)) } catch { return }
-            guard let self, let vm, self.inputController.viewModel === vm,
-                  self.inputController.panel == nil, self.inputController.window == nil,
-                  case .saved(let id) = self.slot(vm) else { return }
-            self.parked = id
-            self.inputController.browser.current = nil
+            guard let self, let vm, self.inputController.viewModel === vm else { return }
+            self.parkSavedSession()
         }
+    }
+
+    private func parkSavedSession() {
+        guard inputController.panel == nil, inputController.window == nil,
+              let vm = inputController.viewModel, case .saved(let id) = slot(vm) else { return }
+        parked = id
+        inputController.browser.current = nil
+        inputController.scheduleMemoryRelief()
     }
 
     private func configureNavigation(_ vm: InputViewModel) {
@@ -345,7 +365,8 @@ final class Coordinator {
             let id = vm.session.chat.id
             var query = FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.id != id })
             query.fetchLimit = 1
-            hasOlder = ((try? context.fetchCount(query)) ?? 0) > 0
+            query.propertiesToFetch = [\.id]
+            hasOlder = (try? context.fetch(query).isEmpty) == false
         }
         vm.newCodexTask = { [weak self] choice in
             self?.openInputWindow()
@@ -565,8 +586,8 @@ final class Coordinator {
             seen.insert(current.session.chat.id)
             result.append(current)
         }
-        for item in back.reversed() + forward.reversed() {
-            if case .draft(let vm) = item, seen.insert(vm.session.chat.id).inserted {
+        for stack in [back,forward] {
+            for case .draft(let vm) in stack.reversed() where seen.insert(vm.session.chat.id).inserted {
                 result.append(vm)
             }
         }

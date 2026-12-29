@@ -245,7 +245,6 @@ final class Materials {
                 notice = "Only 8 items fit. Review the list before continuing."
                 break
             }
-            revision = UUID()
             var incoming = item
             if incoming.type != "Text" {
                 incoming.includeImage = UserDefaults.standard.object(forKey: "richer.sendImage") as? Bool ?? true
@@ -270,6 +269,7 @@ final class Materials {
         pending.ready = false
         items[index] = pending
         reads[item.id] = Task { [weak self] in
+            guard !Task.isCancelled else { return }
             var resolved = pending
             do { resolved = try await MaterialReader.shared.read(pending, extending:item) } catch {
                 resolved.error = error.localizedDescription

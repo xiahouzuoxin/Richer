@@ -45,12 +45,11 @@ struct OllamaProvider: LLMClient {
 
         var body: [String: Any] = [
             "model": req.model,
-            "messages": req.wireMessages(.ollama),
             "stream": true,
             "options": ["temperature": req.temperature]
         ]
         if !req.tools.isEmpty { body["tools"] = try req.wireTools(.ollama) }
-        urlReq.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
+        urlReq.httpBody = try req.encodedBody(body,format:.ollama)
         return urlReq
     }
 }

@@ -42,14 +42,13 @@ struct OpenAICompatibleProvider: LLMClient {
 
         var body: [String: Any] = [
             "model": req.model,
-            "messages": req.wireMessages(.chat),
             "temperature": req.temperature,
             "stream": true,
             "max_tokens": req.maxTokens as Any
         ].compactMapValues { $0 is NSNull ? nil : $0 }
 
         if !req.tools.isEmpty { body["tools"] = try req.wireTools(.chat) }
-        urlReq.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
+        urlReq.httpBody = try req.encodedBody(body,format:.chat)
         return urlReq
     }
 

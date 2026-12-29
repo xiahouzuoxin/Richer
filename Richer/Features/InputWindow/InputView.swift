@@ -139,7 +139,8 @@ struct InputView: View {
                 session.error = nil
             }
         }
-        .onChange(of: desiredHeight, initial: true) { _, height in
+        .onChange(of: viewModel.standard ? nil : desiredHeight, initial: true) { _, height in
+            guard let height else { return }
             DispatchQueue.main.async { viewModel.resize(height) }
         }
         .onChange(of: viewModel.inputText) { _, _ in refreshCompletion() }

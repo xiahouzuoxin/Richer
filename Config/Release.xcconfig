@@ -6,6 +6,7 @@ STRIP_STYLE = all
 DEAD_CODE_STRIPPING = YES
 SWIFT_OPTIMIZATION_LEVEL = -Osize
 SWIFT_COMPILATION_MODE = wholemodule
+STRINGS_FILE_OUTPUT_ENCODING = binary
 
 // Machine-local signing is optional. Never commit an Apple ID or certificate fingerprint.
 #include? "LocalSigning.xcconfig"

@@ -52,7 +52,12 @@ class Endpoint(BaseHTTPRequestHandler):
 
     def do_GET(self):
         assert "Authorization" not in self.headers
-        if self.path == "/.well-known/oauth-protected-resource/secure":
+        if self.path == "/bounded":
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n")
+        elif self.path == "/.well-known/oauth-protected-resource/secure":
             self.fixture(200,dict(resource=self.root+"/secure",authorization_servers=[self.root+"/tenant"]))
         elif self.path == "/.well-known/oauth-authorization-server/tenant":
             self.fixture(200,dict(issuer=self.root+"/tenant",registration_endpoint=self.root+"/register",

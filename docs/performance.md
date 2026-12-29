@@ -114,3 +114,58 @@ xcodebuild -project Richer.xcodeproj -scheme Richer -configuration Release \
 The first run overlapped other work. Its worst wake took 285 ms. The repeat peaked at 11 ms. This does not isolate a cause or establish a large improvement in overall interaction latency. Quiet-run median wake was 5.13 ms. Draft restoration took 50.86 ms versus 55.33 ms previously.
 
 Across three completed transcript runs per version, median paced P95 changed from 47.55 to 39.36 ms for resizing, 19.46 to 18.15 ms for bidirectional scrolling and 20.71 to 20.05 ms for continuous scrolling. All viewport checks passed. Median settled footprint increased from 99,745 to 101,345 KiB. The installed arm64 app measured 20.1 MiB settled compared with 19.7 MiB previously. The ten-second sample reported 0.0% CPU and no idle wakeups. Whole-app memory remains an open optimization area.
+
+## Performance pass against df41498
+
+The baseline checkpoint has the same source tree as 677be94. The native benchmark used arm64, whole-module optimization and -Osize on both sides. Test data was synthetic. No paid provider or private conversation was needed.
+
+### P0 — Working set and request construction
+
+Hidden presentations can retire independently of a running task. A pending permission sheet, active recording, unsaved draft or running job retains its required state. Memory pressure can park saved sessions by ID. The transcript lays out the two latest completed turns eagerly and loads earlier turns lazily. Streaming updates compare exact UTF-8 prefixes and reuse TextKit attributes.
+
+The pipeline reference replays the prior algorithms in the same benchmark executable. Both image bodies have the same byte count. Regression fixtures separately verify parsed JSON equality across four provider formats, including nonzero slice offsets and Base64 chunk boundaries. The catalog fixture uses six services. The repeated-result fixture represents a favorable case with eight identical 8 KiB replies. All call IDs and arguments survive. Only consecutive successful byte matches within one function qualify. Distinct output and errors remain separate. Byte counts exclude protocol framing and cannot establish a reduction in billed tokens.
+
+| Pipeline workload | Reference | Final |
+| --- | ---: | ---: |
+| Four 2 MiB images, CPU ms | 23.019 | 4.773 |
+| Additional peak RSS during encoding, KiB | 25,280 | 11,392 |
+| Encoded request bytes | 11,185,136 | 11,185,136 |
+| Discovery JSON bytes | 1,483 | 755 |
+| Repeated exchange JSON bytes | 66,619 | 9,513 |
+| Ten pages from 1,000 sessions, CPU ms | 85.340 | 20.418 |
+| Ten pages from 10,000 sessions, CPU ms | 104.273 | 45.011 |
+
+### P1 — Bounded I/O, storage and energy
+
+Image decoding is serialized away from the UI. Canceled thumbnail work exits before decoding. MCP, OAuth, image and plugin downloads share a redirect-blocking transport with byte limits even for responses without a declared size. Incremental sidebar pages overlap by one ID and fall back to a fresh prefix on boundary changes. The in-memory fixture compares the final 300 IDs with a single fetch.
+
+Three alternating runs per build, medians per batch. Process energy uses ri_energy_nj. Background system work and device power management affect readings.
+
+| Batch | Baseline | Final |
+| --- | ---: | ---: |
+| Five 16 MiB TSV previews, CPU ms | 59.008 | 4.565 |
+| Same previews, process mJ | 171.703 | 20.071 |
+| Twenty streamed tables, CPU ms | 33.658 | 33.733 |
+| Same tables, process mJ | 114.396 | 106.055 |
+
+The first vectorized approach regressed to 133 ms and was discarded. The final path checks printable ASCII, tab and LF in parallel. Tests cover all 256 byte values across two vectors and a trailing byte. CRLF, non-ASCII and unsupported controls continue through the general decoder. Table CPU time was essentially unchanged.
+
+### P2 — Presentation and distribution
+
+Standard windows skip floating panel height updates. The Release bundle uses binary localized strings. All 700 Chinese entries matched the installed version. The asset catalog space setting increased allocated storage and was dropped. The signed arm64 app went from 6,844 to 6,796 KiB on disk. The main executable grew from 5,668,480 to 5,702,112 bytes. No architecture or feature was removed from the arm64 comparison.
+
+One sequential run per version with no concurrent build. The transcript has 180 turns and twelve large tables. Each paced interval includes a 16 ms yield. Both versions passed the viewport checks during resize, scrolling and streamed output.
+
+| Phase | CPU ms, before → after | Paced P95 ms, before → after | Footprint KiB, before → after |
+| --- | ---: | ---: | ---: |
+| Resize | 1,065 → 1,007 | 33.69 → 32.93 | 57,712 → 51,024 |
+| Bidirectional scroll | 280 → 324 | 19.20 → 18.22 | 70,512 → 66,480 |
+| Continuous scroll | 509 → 517 | 21.50 → 22.00 | 79,296 → 67,312 |
+
+The shorter eager tail trades some scrolling CPU for lower peak working set during the measured phases. Settled footprint after the transcript moved from 99,681 to 98,289 KiB. Further work should profile row rematerialization. One run cannot establish the frequency of intermittent blank views.
+
+The first key window appeared in 197.70 → 159.13 ms. Across 100 interactions the warm wake P95 was 7.27 → 7.93 ms, first key 4.54 → 4.24 ms, typing 4.31 → 4.23 ms and stop 13.75 → 13.20 ms. Agent switching P95 went from 9.96 to 10.42 ms. After 50 close cycles both builds retained zero closed view models. Settled footprint was 35,840 → 35,120 KiB, draft restoration 52.73 → 46.56 ms and idle after OCR 34,864 → 34,720 KiB. The test covered 100 Vision and PDF samples.
+
+194 checks reported PASS across the offline loopback and local-state suites, writing, subscription transport, settings and speech. No live provider or billing benchmark was performed.
+
+After a normal restart the signed 0.4.1 build 15 had one arm64 process. Its physical footprint settled at 19.4 MiB, matching the earlier installed baseline. The ten-second sample recorded 0.0% CPU and zero idle wakeups. No plugin helper was running. This sample and the batch energy figures do not measure whole-machine battery life.

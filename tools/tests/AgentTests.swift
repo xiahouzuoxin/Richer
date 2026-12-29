@@ -1828,6 +1828,14 @@ extension AgentTests {
 
 extension AgentTests {
     @MainActor static func oauthTest(_ port:UInt16) async throws {
+        let bounded = URLRequest(url:URL(string:"http://127.0.0.1:\(port)/bounded")!)
+        let exact = try await DirectConnection.read(bounded,limit:6) { _ in }
+        precondition(exact == Data("abcdef".utf8))
+        do {
+            _ = try await DirectConnection.read(bounded,limit:5) { _ in }
+            fatalError("Accepted oversized chunked body")
+        } catch let error as URLError where error.code == .dataLengthExceedsMaximum {}
+        print("PASS: chunked HTTP body is capped without a declared size")
         var server = MCPServer(name:"Test",endpoint:"http://127.0.0.1:\(port)/secure")
         do {
             _ = try await MCPClient(server).connect()
@@ -2458,7 +2466,42 @@ extension AgentTests {
         vm.select(.free)
         vm.setMultiSelection(false)
         let plan = try session.makePlan(vm)
+        for value in UInt8.min...UInt8.max {
+            let expected = value == 9 || value == 10 || (32...126).contains(value)
+            for offset in 0..<33 {
+                var bytes = Data(repeating:32,count:33)
+                bytes[offset] = value
+                precondition(DocumentReader.simpleText(bytes) == expected)
+            }
+        }
+        print("PASS: all 256 byte values in every SIMD lane and scalar remainder")
+        var imageRequest = LLMRequest(model:"test",messages:[.init(role:.user,content:"你好 / image")])
+        imageRequest.images = [49151,49152,49153].map { Data(repeating:255,count:$0+3).dropFirst(3) }
+        for format in [LLMRequest.WireFormat.responses,.chat,.claude,.ollama] {
+            let data = try imageRequest.encodedBody([:],format:format)
+            let body = try JSONSerialization.jsonObject(with:data) as! NSDictionary
+            let rows = body[format == .responses ? "input" : "messages"] as! NSArray
+            precondition(rows.isEqual(imageRequest.wireMessages(format) as NSArray))
+        }
+        let evidence = String(repeating:"ab",count:512)
+        for id in ["a","b","c"] {
+            AgentContext.append(evidence,for:.init(id:id,name:"inspect",arguments:"{}"),to:&imageRequest)
+        }
+        precondition(imageRequest.exchanges.map(\.call.id) == ["a","b","c"])
+        precondition(imageRequest.exchanges.last?.output == evidence && imageRequest.exchanges.first!.output.count < 100)
+        precondition(!"é".hasBytePrefix("e\u{301}"))
+        print("PASS: image wire parity across four providers, exact UTF8 prefixes and duplicate tool evidence")
         let runtime = plan.runtime!
+        let discovery = AgentLoop(runtime:runtime,session:session,destination:"offline",reviewer:ApprovalFixture(reply:"ALLOW"))
+        var catalogRequest = plan.requests[0]
+        try discovery.configure(&catalogRequest)
+        precondition(catalogRequest.tools.contains { $0.name == "list_tools_0" })
+        try await discovery.advance([.init(id:"bad",name:"list_tools_0",arguments:#"{"index":true}"#)],request:&catalogRequest)
+        precondition(catalogRequest.exchanges.last?.failed == true)
+        let index = runtime.servers.firstIndex(of:captions)!
+        try await discovery.advance([.init(id:"valid",name:"list_tools_0",arguments:"{\"index\":\(index)}")],request:&catalogRequest)
+        precondition(catalogRequest.tools.contains { $0.name.hasSuffix("_get_status") })
+        print("PASS: indexed plugin discovery rejects boolean indices and loads requested tools")
         for server in servers {
             let client = runtime.client(server)
             let catalog = try await client.connect()

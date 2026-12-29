@@ -1,5 +1,18 @@
 import SwiftUI
 
+extension String {
+    // Swift String equality normalizes Unicode. Incremental renderers need exact byte boundaries.
+    func hasBytePrefix(_ prefix:String) -> Bool {
+        if prefix.isEmpty { return true }
+        guard utf8.count >= prefix.utf8.count else { return false }
+        return utf8.withContiguousStorageIfAvailable { bytes in
+            prefix.utf8.withContiguousStorageIfAvailable { old in
+                memcmp(bytes.baseAddress!,old.baseAddress!,old.count) == 0
+            } ?? utf8.starts(with:prefix.utf8)
+        } ?? utf8.starts(with:prefix.utf8)
+    }
+}
+
 struct AnswerTable: Equatable {
     enum Block: Equatable {
         case prose(String), table(AnswerTable)
@@ -139,12 +152,7 @@ struct AnswerTable: Equatable {
         func blocks(_ source: String) -> [Block]? {
             guard source.utf8.count <= 256_000 else { prefix = ""; parsed = nil; return nil }
             if let parsed, case .table(let last) = parsed.last,
-               source.utf8.count >= prefix.utf8.count,
-               source.utf8.withContiguousStorageIfAvailable({ bytes in
-                   prefix.utf8.withContiguousStorageIfAvailable { old in
-                       memcmp(bytes.baseAddress!, old.baseAddress!, old.count) == 0
-                   } ?? false
-               }) == true {
+               source.hasBytePrefix(prefix) {
                 let tail = String(decoding:source.utf8.dropFirst(prefix.utf8.count), as:UTF8.self)
                 if tail.isEmpty { return parsed }
                 let lines = AnswerTable.lines(tail)

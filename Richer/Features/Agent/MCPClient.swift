@@ -276,33 +276,39 @@ final class MCPClient {
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let sessionID { request.setValue(sessionID, forHTTPHeaderField: "MCP-Session-Id") }
         if let version { request.setValue(version, forHTTPHeaderField: "MCP-Protocol-Version") }
-        let (bytes, response) = try await session.bytes(for: request)
-        defer { bytes.task.cancel() }
-        if let http = response as? HTTPURLResponse, http.statusCode == 401 {
-            throw MCPLoginRequired(challenge:http.value(forHTTPHeaderField:"WWW-Authenticate") ?? "")
-        }
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw TaskIssue("MCP HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
-        }
-        if notify { return [:] }
-        if version == nil { sessionID = http.value(forHTTPHeaderField: "MCP-Session-Id") }
-        let sse = http.mimeType == "text/event-stream"
-        var line = Data(), event = Data(), total = 0
-        for try await byte in bytes {
-            total += 1
-            guard total <= 2_000_000 else { throw TaskIssue("MCP response exceeds 2 MB.") }
-            if !sse || byte != 10 { line.append(byte); continue }
-            if line.last == 13 { line.removeLast() }
-            if line.isEmpty && !event.isEmpty {
-                if let obj = try JSONSerialization.jsonObject(with: event) as? Object,
-                   obj["id"] as? Int == sequence, obj["method"] == nil { return obj }
-                event.removeAll(keepingCapacity: true)
-            } else if line.starts(with: "data:".utf8) {
-                event.append(line.dropFirst(5))
-                event.append(10)
+        var line = Data(), event = Data(), sse = false
+        let early:Object? = try await DirectConnection.receive(request,session:session,limit:2_000_000) { part in
+            switch part {
+            case .header(let http):
+                if http.statusCode == 401 {
+                    throw MCPLoginRequired(challenge:http.value(forHTTPHeaderField:"WWW-Authenticate") ?? "")
+                }
+                guard (200...299).contains(http.statusCode) else { throw TaskIssue("MCP HTTP \(http.statusCode)") }
+                if notify { return [:] }
+                if version == nil { sessionID = http.value(forHTTPHeaderField:"MCP-Session-Id") }
+                sse = http.mimeType == "text/event-stream"
+            case .data(let chunk):
+                guard sse else { line.append(chunk); return nil }
+                var start = chunk.startIndex
+                while let end = chunk[start...].firstIndex(of:10) {
+                    line.append(chunk[start..<end])
+                    start = end + 1
+                    if line.last == 13 { line.removeLast() }
+                    if line.isEmpty && !event.isEmpty {
+                        if let obj = try JSONSerialization.jsonObject(with:event) as? Object,
+                           obj["id"] as? Int == sequence, obj["method"] == nil { return obj }
+                        event.removeAll(keepingCapacity:true)
+                    } else if line.starts(with:"data:".utf8) {
+                        event.append(line.dropFirst(5))
+                        event.append(10)
+                    }
+                    line.removeAll(keepingCapacity:true)
+                }
+                line.append(chunk[start...])
             }
-            line.removeAll(keepingCapacity: true)
+            return nil
         }
+        if let early { return early }
         guard !sse, let obj = try JSONSerialization.jsonObject(with: line) as? Object else {
             throw TaskIssue("Missing MCP response.")
         }

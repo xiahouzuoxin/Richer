@@ -1,4 +1,5 @@
 import AppKit
+import simd
 import ImageIO
 import UniformTypeIdentifiers
 import ZIPFoundation
@@ -98,18 +99,16 @@ enum DocumentReader {
 
     // CRLF, explicit page breaks, legacy encodings and binary formats must
     // go through the general decoder. No sampling of unvalidated bytes.
-    private static func simpleText(_ data: Data) -> Bool {
+    static func simpleText(_ data: Data) -> Bool {
         data.withUnsafeBytes { bytes in
             var offset = 0
             while offset + 16 <= bytes.count {
                 let b = bytes.loadUnaligned(fromByteOffset:offset, as:SIMD16<UInt8>.self)
-                // Wrapping subtraction maps printable ASCII into 0...94.
-                if (b &- 32).max() > 94 {
-                    for i in offset..<(offset+16) {
-                        let c = bytes[i]
-                        if !(32...126).contains(c) && c != 9 && c != 10 { return false }
-                    }
-                }
+                // Wrapping subtraction maps printable ASCII to 0...94.
+                // TAB/LF map to zero in the other vector. All other bytes map
+                // to 129...255, so the minimum accepts exactly the union.
+                let control = SIMD16<UInt8>.zero &- ((b &- 9) &>> 1)
+                if simd_reduce_max(simd_min(b &- 32,control)) > 94 { return false }
                 offset += 16
             }
             return bytes[offset...].allSatisfy { (32...126).contains($0) || $0 == 9 || $0 == 10 }

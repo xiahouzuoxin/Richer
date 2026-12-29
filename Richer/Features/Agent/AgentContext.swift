@@ -46,6 +46,17 @@ enum AgentContext {
         return result.reversed()
     }
 
+    // Only collapse consecutive byte-identical evidence from the same function.
+    // Preserve both call IDs, all arguments, error records and the latest value.
+    static func append(_ value:String, for call:FunctionCall, to request:inout LLMRequest) {
+        if (512...32000).contains(value.utf8.count), let i = request.exchanges.indices.last,
+           !request.exchanges[i].failed, request.exchanges[i].call.name == call.name,
+           request.exchanges[i].output.utf8.elementsEqual(value.utf8) {
+            request.exchanges[i].output = "Same output as the following call."
+        }
+        request.exchanges.append(.init(call:call,output:excerpt(value)))
+    }
+
     static func fit(_ request: inout LLMRequest, protected: Int) throws {
         let limit = budget(request.model) - (request.maxTokens ?? 2048) - request.images.count * 1024
         var used = request.messages.reduce(0) { $0 + estimate($1.content) }

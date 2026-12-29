@@ -193,12 +193,14 @@ private struct TranscriptScroll: View, Equatable {
             let transcript = ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     let turns = session.chat.turns
-                    if turns.count > 8 {
+                    // Keep a stable live tail. Older rich replies are measured only near the viewport.
+                    let tail = 2
+                    if turns.count > tail {
                         LazyVStack(alignment: .leading, spacing: 16) {
-                            ForEach(turns.dropLast(8)) { turn in ChatExchange(turn: turn) }
+                            ForEach(turns.dropLast(tail)) { turn in ChatExchange(turn: turn) }
                         }
                     }
-                    ForEach(turns.suffix(8)) { turn in ChatExchange(turn: turn) }
+                    ForEach(turns.suffix(tail)) { turn in ChatExchange(turn: turn) }
                     LiveExchange(session:session,store:store)
                     Color.clear.frame(height: 1).id(end)
                 }

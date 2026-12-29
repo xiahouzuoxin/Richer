@@ -135,23 +135,52 @@ extension Data {
 extension LLMRequest {
     enum WireFormat { case responses, chat, claude, ollama }
 
-    func wireMessages(_ format: WireFormat) -> [[String: Any]] {
+    // Serialize the envelope once. Base64 uses only JSON-safe ASCII. Encode in
+    // multiples of three to avoid padding between chunks or a second full body.
+    func encodedBody(_ fields:[String:Any], format:WireFormat) throws -> Data {
+        var body = fields
+        let key = format == .responses ? "input" : "messages"
+        guard !images.isEmpty, messages.contains(where:{ $0.role == .user }) else {
+            body[key] = wireMessages(format)
+            return try JSONSerialization.data(withJSONObject:body,options:.withoutEscapingSlashes)
+        }
+        let marker = UUID().uuidString
+        body[key] = wireMessages(format,imageMarker:marker)
+        let template = try JSONSerialization.data(withJSONObject:body,options:.withoutEscapingSlashes)
+        let needle = Data(marker.utf8)
+        var output = Data(capacity:template.count + images.reduce(0) { $0 + (($1.count + 2) / 3) * 4 })
+        var cursor = template.startIndex
+        for image in images {
+            guard let match = template.range(of:needle,in:cursor..<template.endIndex) else { throw LLMError.decoding("Image count mismatch") }
+            output.append(template[cursor..<match.lowerBound])
+            cursor = match.upperBound
+            for start in stride(from:image.startIndex,to:image.endIndex,by:49152) {
+                try Task.checkCancellation()
+                output.append(image[start..<min(start+49152,image.endIndex)].base64EncodedData())
+            }
+        }
+        guard template.range(of:needle,in:cursor..<template.endIndex) == nil else { throw LLMError.decoding("Image marker collision") }
+        output.append(template[cursor...])
+        return output
+    }
+
+    func wireMessages(_ format: WireFormat, imageMarker:String? = nil) -> [[String: Any]] {
         let last = messages.lastIndex { $0.role == .user }
         let rows: [[String: Any]] = messages.enumerated().compactMap { i, message in
             if message.role == .system && (format == .claude || format == .responses) { return nil }
             var row: [String: Any] = ["role": message.role.rawValue, "content": message.content]
             guard i == last, !images.isEmpty else { return row }
             if format == .ollama {
-                row["images"] = images.map { $0.base64EncodedString() }
+                row["images"] = images.map { imageMarker ?? $0.base64EncodedString() }
                 return row
             }
             var parts: [[String: Any]] = [["type": format == .responses ? "input_text" : "text", "text": message.content]]
             for image in images {
                 let mime = image.chatImageType
                 if format == .claude {
-                    parts.append(["type":"image","source":["type":"base64","media_type":mime,"data":image.base64EncodedString()]])
+                    parts.append(["type":"image","source":["type":"base64","media_type":mime,"data":imageMarker ?? image.base64EncodedString()]])
                 } else {
-                    let url = "data:\(mime);base64," + image.base64EncodedString()
+                    let url = "data:\(mime);base64," + (imageMarker ?? image.base64EncodedString())
                     if format == .responses { parts.append(["type":"input_image","image_url":url]) }
                     else { parts.append(["type":"image_url","image_url":["url":url]]) }
                 }

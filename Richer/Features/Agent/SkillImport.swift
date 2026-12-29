@@ -1,23 +1,6 @@
 import SwiftUI
 import Yams
 
-// Never forward user-supplied MCP authorization or skill links across redirects.
-final class DirectConnection: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                    completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
-
-    static func session() -> URLSession {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
-        config.timeoutIntervalForRequest = 25
-        config.timeoutIntervalForResource = 60
-        return URLSession(configuration: config, delegate: DirectConnection(), delegateQueue: nil)
-    }
-}
-
 struct SkillImport {
     private struct Header: Decodable {
         let name: String
@@ -76,16 +59,10 @@ struct SkillImport {
             defer { try? handle.close() }
             return try parse(try handle.read(upToCount: limit + 1) ?? Data(), origin: file.lastPathComponent)
         }
-        let session = DirectConnection.session()
-        defer { session.invalidateAndCancel() }
-        let (bytes, response) = try await session.bytes(from: url)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            throw TaskIssue(String(localized: "Cannot download SKILL.md. Check the public file or folder link."))
-        }
-        var data = Data()
-        for try await byte in bytes {
-            guard data.count < limit else { throw TaskIssue(String(localized: "Use UTF-8 SKILL.md up to 96 KB.")) }
-            data.append(byte)
+        let data = try await DirectConnection.read(URLRequest(url:url),limit:limit) { response in
+            guard response.statusCode == 200 else {
+                throw TaskIssue(String(localized: "Cannot download SKILL.md. Check the public file or folder link."))
+            }
         }
         return try parse(data, origin: (url.host ?? "") + url.path)
     }

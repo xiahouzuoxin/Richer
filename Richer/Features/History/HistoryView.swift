@@ -68,7 +68,7 @@ struct SessionSummary: Identifiable, Sendable {
     let pinned: Bool
 
     // Read only the sidebar projection. Full transcripts are fetched on selection.
-    static func page(_ db: ModelContainer, query: String, limit: Int) async throws -> [Self] {
+    static func page(_ db: ModelContainer, query: String, limit: Int, offset:Int = 0) async throws -> [Self] {
         let context = ModelContext(db)
         context.autosaveEnabled = false
         let term = query.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
@@ -80,7 +80,10 @@ struct SessionSummary: Identifiable, Sendable {
         }
         request.propertiesToFetch = [\.id,\.displayTitle,\.customTitle,\.timestamp,\.agentKey,\.pinnedAt]
         request.fetchLimit = limit
+        request.fetchOffset = offset
+        try Task.checkCancellation()
         return try context.fetch(request).map { row in
+            try Task.checkCancellation()
             let name = row.customTitle ?? row.displayTitle ?? String(row.originalText.prefix(100))
             return Self(id:row.id,title:name.isEmpty ? "Richer" : name,date:row.timestamp,
                         agent:row.agentKey ?? "richer",pinned:row.pinnedAt != nil)
@@ -117,6 +120,7 @@ struct SessionSidebar: View {
     @State private var selection: Task<Void, Never>?
     @State private var rows = [SessionSummary]()
     @State private var query = ""
+    @State private var loadedRevision = -1
     @State private var loadedQuery: String?
     @State private var submittedQuery: String?
     @State private var submissions = 0
@@ -155,13 +159,13 @@ struct SessionSidebar: View {
                 }
             }.padding(7).background(.quaternary,in:.rect(cornerRadius:8)).padding(.horizontal,10)
             List {
-                let live = coordinator.liveSessions.filter(\.inProgress)
+                let live = query.isEmpty ? coordinator.liveSessions.filter(\.inProgress) : []
                 if query.isEmpty {
                     liveGroup("Needs approval", live.filter(\.awaitingApproval))
                     liveGroup("In progress", live.filter { !$0.awaitingApproval && $0.executing })
                     liveGroup("Drafts", live.filter { !$0.executing && !$0.awaitingApproval })
                 }
-                let active = query.isEmpty ? Set(live.map { $0.session.chat.id }) : []
+                let active = Set(live.lazy.map { $0.session.chat.id })
                 let groups = Dictionary(grouping:visible.filter { !active.contains($0.id) },by:group)
                 ForEach(orderedGroups(groups),id:\.self) { key in
                     Section(isExpanded:expanded(key)) {
@@ -200,13 +204,25 @@ struct SessionSidebar: View {
                     try await Task.sleep(for:.milliseconds(180))
                 }
                 try Task.checkCancellation()
-                let result = try await SessionSummary.page(context.container,query:query,limit:limit+1)
+                // Keep the extra row as a boundary check for an intervening edit.
+                let expected = limit + 1
+                let generation = revision
+                let offset = loadedQuery == query && loadedRevision == generation && rows.count < expected
+                    ? max(0,rows.count - 1) : 0
+                var result = try await SessionSummary.page(context.container,query:query,limit:expected-offset,offset:offset)
                 try Task.checkCancellation()
-                rows = result
+                if offset > 0 && result.first?.id != rows.last?.id {
+                    result = try await SessionSummary.page(context.container,query:query,limit:expected)
+                    try Task.checkCancellation()
+                    rows = result
+                } else if offset > 0 {
+                    rows.replaceSubrange(offset...,with:result)
+                } else { rows = result }
+                loadedRevision = generation
                 loadedQuery = query
                 if submittedQuery == query {
                     submittedQuery = nil
-                    if focused, let first = result.first { select(first.id) }
+                    if focused, let first = rows.first { select(first.id) }
                 }
             } catch is CancellationError {} catch { failure = error.localizedDescription }
         }

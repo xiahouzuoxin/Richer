@@ -436,7 +436,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         scheduleMemoryRelief()
     }
 
-    private func scheduleMemoryRelief() {
+    func scheduleMemoryRelief() {
         // Let AppKit finish releasing backing stores before returning idle heap pages.
         relief?.cancel()
         relief = Task.detached(priority:.utility) {
@@ -462,7 +462,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
 
     func retireIfHidden() {
         guard let panel, !panel.isVisible, panel.attachedSheet == nil, let vm = viewModel,
-              !vm.isRecording, !vm.session.running else { return }
+              !vm.isRecording, vm.session.grant == nil else { return }
         releasePanel()
         coordinator?.windowRetired()
     }

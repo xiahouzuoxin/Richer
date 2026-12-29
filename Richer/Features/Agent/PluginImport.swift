@@ -42,14 +42,8 @@ enum PluginImport {
             return try decode(file.read(upToCount:96001) ?? Data())
         }
         _ = try PluginKind.publicHost(url.absoluteString)
-        let session = DirectConnection.session()
-        defer { session.invalidateAndCancel() }
-        let (bytes, response) = try await session.bytes(from:url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        var data = Data()
-        for try await byte in bytes {
-            guard data.count < 96000 else { throw URLError(.dataLengthExceedsMaximum) }
-            data.append(byte)
+        let data = try await DirectConnection.read(URLRequest(url:url),limit:96000) { response in
+            guard response.statusCode == 200 else { throw URLError(.badServerResponse) }
         }
         return try decode(data)
     }

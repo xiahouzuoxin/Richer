@@ -137,7 +137,68 @@ private struct StreamFixture: LLMClient {
         }
     }
 
+    func pipeline() async throws {
+        let reference = CommandLine.arguments.contains("--reference")
+        func cpu() -> UInt64 { clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) }
+        var usage = rusage()
+        func peak() -> Int {
+            getrusage(RUSAGE_SELF, &usage)
+            return Int(usage.ru_maxrss / 1024)
+        }
+        var req = LLMRequest(model:"fixture",messages:[.init(role:.user,content:"image")])
+        req.images = (0..<4).map { Data(repeating:UInt8($0),count:2*1024*1024) }
+        let initial = peak(), start = cpu()
+        let bytes = try autoreleasepool {
+            if reference {
+                return try JSONSerialization.data(withJSONObject:["input":req.wireMessages(.responses)],options:.withoutEscapingSlashes).count
+            }
+            return try req.encodedBody([:],format:.responses).count
+        }
+        print("images bytes",bytes,"CPU ms",Double(cpu()-start)/1e6,"additional peak KiB",peak()-initial)
+        req.images = []
+        let servers = [PluginKind.web,.browser,.shell,.cua,.capture,.captions].map { $0.preset() }
+        req.tools = reference ? servers.indices.map { i in
+            FunctionSpec(name:"inspect_service_\(i)",hint:"List tools: \(servers[i].capability.prefix(128))",
+                         schema:#"{"type":"object","properties":{},"additionalProperties":false}"#)
+        } : AgentLoop.discoverySpecs(servers,remaining:Array(servers.indices))
+        print("catalog bytes",try JSONSerialization.data(withJSONObject:req.wireTools(.responses),options:.withoutEscapingSlashes).count)
+        let result = String(repeating:"row ",count:2048)
+        for id in 0..<8 {
+            let call = FunctionCall(id:String(id),name:"inspect",arguments:"{}")
+            if reference { req.exchanges.append(.init(call:call,output:result)) }
+            else { AgentContext.append(result,for:call,to:&req) }
+        }
+        print("8 identical results bytes",try JSONSerialization.data(withJSONObject:req.wireMessages(.responses),options:.withoutEscapingSlashes).count)
+        let db = try ModelContainer(for:HistoryEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        let context = ModelContext(db)
+        context.autosaveEnabled = false
+        for i in 1...10000 {
+            let entry = HistoryEntry(timestamp:Date(timeIntervalSince1970:Double(i)),kind:.agent,originalText:"test \(i)",
+                                     resultText:"body",modeOrTargetLang:"free",providerLabel:"test",modelID:"test")
+            entry.updateSummary([])
+            context.insert(entry)
+            if i % 1000 == 0 { try context.save() }
+            guard i == 1000 || i == 10000 else { continue }
+            let begin = cpu()
+            var ids = [UUID]()
+            for page in 0..<10 {
+                let offset = reference ? 0 : max(0,page*30-1)
+                let rows = try await SessionSummary.page(db,query:"",limit:(page+1)*30-offset,offset:offset)
+                if offset == 0 { ids = rows.map(\.id) }
+                else {
+                    precondition(rows.first?.id == ids.last)
+                    ids += rows.dropFirst().map(\.id)
+                }
+            }
+            let ms = Double(cpu()-begin)/1e6
+            let expected = try await SessionSummary.page(db,query:"",limit:300)
+            precondition(ids.count == 300 && ids == expected.map(\.id))
+            print("history",i,"10 pages CPU ms",ms)
+        }
+    }
+
     func run() async throws {
+        if CommandLine.arguments.contains("--pipeline") { try await pipeline(); return }
         if CommandLine.arguments.contains("--workloads") { try workloads(); return }
         setbuf(stdout, nil)
         let suite = "Richer.Bench.\(UUID())"

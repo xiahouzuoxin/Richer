@@ -105,8 +105,18 @@ struct ConversationPicture: View {
     }
 
     nonisolated static func thumbnail(_ data: Data, size: Int) async -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        await ThumbnailDecoder.shared.thumbnail(data,size:size)
+    }
+}
+
+// Decode one bitmap at a time. Cancelled offscreen rows skip the ImageIO work.
+private actor ThumbnailDecoder {
+    static let shared = ThumbnailDecoder()
+    func thumbnail(_ data:Data,size:Int) -> CGImage? {
+        guard !Task.isCancelled,
+              let source = CGImageSourceCreateWithData(data as CFData,[kCGImageSourceShouldCache:false] as CFDictionary) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: size
         ] as CFDictionary)
@@ -230,28 +240,13 @@ private struct RemotePicture: View {
     }
 }
 
-private final class ImageDownload: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-
+private enum ImageDownload {
     static func fetch(_ url: URL) async throws -> Data {
         guard url.scheme == "https", url.host != nil, url.user == nil, url.password == nil else { throw URLError(.badURL) }
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
-        config.timeoutIntervalForResource = 20
-        let session = URLSession(configuration: config)
-        defer { session.invalidateAndCancel() }
-        let (bytes, response) = try await session.bytes(from: url, delegate: ImageDownload())
-        guard (response as? HTTPURLResponse)?.statusCode == 200, response.expectedContentLength <= 12_000_000,
-              response.mimeType?.hasPrefix("image/") == true else { throw URLError(.badServerResponse) }
-        var data = Data()
-        for try await byte in bytes {
-            guard data.count < 12_000_000 else { throw URLError(.dataLengthExceedsMaximum) }
-            data.append(byte)
+        let data = try await DirectConnection.read(URLRequest(url:url),limit:12_000_000,timeout:20) { response in
+            guard response.statusCode == 200, response.mimeType?.hasPrefix("image/") == true else {
+                throw URLError(.badServerResponse)
+            }
         }
         guard let image = OutputPicture.raster(data) else { throw URLError(.cannotDecodeContentData) }
         return image

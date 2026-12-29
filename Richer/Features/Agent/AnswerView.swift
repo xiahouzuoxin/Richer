@@ -25,6 +25,7 @@ enum AnswerFormat {
     case plain, rich(AttributedString), code(String)
 
     static func detect(_ source: String, size: Int = ChatText.defaultSize) async -> AnswerFormat {
+        guard !Task.isCancelled else { return .plain }
         let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= 256_000 else { return .plain }
         if text.first == "{" || text.first == "[" {

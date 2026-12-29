@@ -15,14 +15,13 @@ struct ChatGPTProvider: LLMClient {
                     http.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     http.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     let instructions = request.messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
-                    let input = request.wireMessages(.responses)
-                    var body: [String: Any] = ["model": request.model, "input": input, "store": false, "stream": true]
+                    var body: [String: Any] = ["model": request.model, "store": false, "stream": true]
                     if !request.tools.isEmpty {
                         body["tools"] = try request.wireTools(.responses)
                         body["parallel_tool_calls"] = false
                     }
                     if !instructions.isEmpty { body["instructions"] = instructions }
-                    http.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
+                    http.httpBody = try request.encodedBody(body,format:.responses)
                     var completed = false
                     for try await line in StreamingClient().bytes(for: http, format: .sse) {
                         try Task.checkCancellation()

@@ -6,6 +6,7 @@ struct StreamingText: NSViewRepresentable {
     let size: Int
 
     final class Coordinator {
+        var attributes: [NSAttributedString.Key:Any] = [:]
         var previous = ""
         var size = 0
         var width: CGFloat = 0
@@ -31,20 +32,22 @@ struct StreamingText: NSViewRepresentable {
 
     func updateNSView(_ view: NSTextView, context: Context) {
         let cache = context.coordinator
-        guard let storage = view.textStorage, cache.size != size || cache.previous != text else { return }
+        guard let storage = view.textStorage else { return }
         let offset = cache.previous.utf8.count
-        let append = cache.size == size && offset <= text.utf8.count && text.utf8.starts(with:cache.previous.utf8)
+        let append = cache.size == size && text.hasBytePrefix(cache.previous)
+        if append && offset == text.utf8.count { return }
         let start = append ? storage.length : 0
         // Decode only the new UTF-8 suffix. Bridging the full transcript to
         // NSString for each update transcodes the entire prefix to UTF-16.
         let suffix = append ? String(decoding:text.utf8.dropFirst(offset),as:UTF8.self) : text
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 4
-        storage.replaceCharacters(in: NSRange(location: start, length: storage.length - start),
-            with: NSAttributedString(string: suffix, attributes: [
-                .font: NSFont.systemFont(ofSize: CGFloat(size)), .foregroundColor: NSColor.labelColor,
-                .paragraphStyle: paragraph
-            ]))
+        if cache.size != size || cache.attributes.isEmpty {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineSpacing = 4
+            cache.attributes = [.font:NSFont.systemFont(ofSize:CGFloat(size)),.foregroundColor:NSColor.labelColor,
+                                .paragraphStyle:paragraph]
+        }
+        storage.replaceCharacters(in:NSRange(location:start,length:storage.length-start),
+                                  with:NSAttributedString(string:suffix,attributes:cache.attributes))
         cache.previous = text
         cache.size = size
         cache.height = 0

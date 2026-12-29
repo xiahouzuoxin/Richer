@@ -72,11 +72,20 @@ final class HistoryEntry {
     nonisolated static func index(_ turns:[ChatSession.Turn], title:String?, provider:String,
                                   original:String, result:String) -> String {
         var value = (title ?? "") + "\n" + provider
-        if turns.isEmpty { value += "\n" + original + "\n" + result }
+        value.reserveCapacity(min(2_000_000, turns.reduce(0) { $0 + $1.question.utf8.count + $1.answer.utf8.count + 48 }))
+        func field(_ text:String) {
+            value.append("\n")
+            value.append(text)
+        }
+        if turns.isEmpty { field(original); field(result) }
         for turn in turns {
-            value += "\n" + turn.question + "\n" + turn.answer
-            value += "\n" + turn.attachments.joined(separator:" ") + "\n" + turn.skillLabel + "\n" + turn.model
-            value += "\n" + (turn.engine?.title ?? "") + "\n" + (turn.reportedModel ?? "")
+            field(turn.question)
+            field(turn.answer)
+            field(turn.attachments.joined(separator:" "))
+            field(turn.skillLabel)
+            field(turn.model)
+            field(turn.engine?.title ?? "")
+            field(turn.reportedModel ?? "")
         }
         return value.lowercased()
     }

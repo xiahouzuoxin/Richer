@@ -133,12 +133,28 @@ import Foundation
         }
     }
 
+    // Keep the same index throughout a turn. Avoid repeating a full JSON
+    // schema per service, while bounding each description for small models.
+    static func discoverySpecs(_ servers:[MCPServer],remaining:[Int]) -> [FunctionSpec] {
+        guard servers.count >= 3 else {
+            return remaining.map { i in
+                FunctionSpec(name:"inspect_service_\(i)",hint:"List tools: \(servers[i].capability.prefix(128))",
+                             schema:#"{"type":"object","properties":{},"additionalProperties":false}"#)
+            }
+        }
+        return stride(from:0,to:servers.count,by:6).compactMap { base in
+            let indices = remaining.filter { $0 >= base && $0 < base + 6 }
+            guard !indices.isEmpty else { return nil }
+            let menu = indices.map { "\($0) " + servers[$0].capability.prefix(128).split(whereSeparator:\.isNewline).joined(separator:" ") }
+            let choices = indices.map(String.init).joined(separator:",")
+            return FunctionSpec(name:"list_tools_\(base)",hint:"Discover tools by service index:\n" + menu.joined(separator:"\n"),
+                schema:#"{"type":"object","properties":{"index":{"type":"integer","enum":[\#(choices)]}},"required":["index"],"additionalProperties":false}"#)
+        }
+    }
+
     func configure(_ request: inout LLMRequest) throws {
         ground(&request)
-        var specs = remaining.map { i in
-            FunctionSpec(name:"inspect_service_\(i)",hint:"List tools: \(runtime.servers[i].capability.prefix(128))",
-                         schema:#"{"type":"object","properties":{},"additionalProperties":false}"#)
-        }
+        var specs = Self.discoverySpecs(runtime.servers, remaining:remaining)
         if !loadedPlugin && !runtime.candidates.isEmpty {
             specs.append(FunctionSpec(name:"load_plugin",hint:"Optional task instructions by index. " + runtime.catalog,
                 schema:#"{"type":"object","properties":{"index":{"type":"integer"}},"required":["index"],"additionalProperties":false}"#))
@@ -178,12 +194,17 @@ import Foundation
                 } else if let i = tools.firstIndex(where: { $0.2.name == call.name }) {
                     guard let arguments = try? MCPClient.arguments(call.arguments) else { throw ToolFailure("Invalid JSON arguments.") }
                     result = try await invoke(i, arguments)
+                } else if call.name.hasPrefix("list_tools_"), let base = Int(call.name.dropFirst("list_tools_".count)),
+                          let args = try? MCPClient.arguments(call.arguments), args.count == 1,
+                          let number = args["index"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                          let index = number as? Int, index >= base, index < base + 6 {
+                    result = try await discover(index)
                 } else if call.name.hasPrefix("inspect_service_"), let i = Int(call.name.dropFirst("inspect_service_".count)),
                           (try? MCPClient.arguments(call.arguments))?.isEmpty == true {
                     result = try await discover(i)
                 } else { throw ToolFailure("Unknown tool.") }
                 try runtime.verify()
-                request.exchanges.append(.init(call:call,output:AgentContext.excerpt(result)))
+                AgentContext.append(result,for:call,to:&request)
             } catch let error as ToolFailure {
                 try recover(error.localizedDescription)
                 request.exchanges.append(.init(call:call,output:error.localizedDescription,failed:true))

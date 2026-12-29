@@ -80,16 +80,8 @@ struct MCPOAuth {
     }
 
     private static func json(_ request:URLRequest) async throws -> Object {
-        let session = DirectConnection.session()
-        defer { session.invalidateAndCancel() }
-        let (bytes,response) = try await session.bytes(for:request)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw TaskIssue("OAuth HTTP " + String((response as? HTTPURLResponse)?.statusCode ?? 0))
-        }
-        var data = Data()
-        for try await byte in bytes {
-            guard data.count < 512_000 else { throw TaskIssue("OAuth metadata too large.") }
-            data.append(byte)
+        let data = try await DirectConnection.read(request,limit:512000) { response in
+            guard (200...299).contains(response.statusCode) else { throw TaskIssue("OAuth HTTP " + String(response.statusCode)) }
         }
         guard let result = try JSONSerialization.jsonObject(with:data) as? Object else { throw URLError(.cannotParseResponse) }
         return result

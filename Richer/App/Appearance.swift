@@ -10,6 +10,13 @@ enum AppAppearance {
             NSColor(srgbRed:0.988,green:0.988,blue:0.992,alpha:1)
     }
 
+    // Titled windows use native corners. Keep a solid backing even while
+    // SwiftUI replaces or resizes the content above it.
+    @MainActor static func applySolidBackground(to window: NSWindow) {
+        window.backgroundColor = paper
+        window.isOpaque = true
+    }
+
     @MainActor static func apply(_ mode: String) {
         switch mode {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)

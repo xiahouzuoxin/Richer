@@ -59,6 +59,12 @@ extension NSWindow {
 }
 
 final class ChatWindow: NSWindow, ChatEditorWindow {
+    convenience init(contentRect: NSRect) {
+        self.init(contentRect: contentRect, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                  backing: .buffered, defer: false)
+        AppAppearance.applySolidBackground(to: self)
+    }
+
     weak var owner: InputWindowController?
     weak var commandAnchor: CommandAnchor?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -317,13 +323,10 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             // Create the document window only after leaving accessory mode.
             if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
             vm.standard = true
-            let win = ChatWindow(contentRect: NSRect(x:0,y:0,width:1000,height:720),
-                styleMask:[.titled,.closable,.miniaturizable,.resizable], backing:.buffered, defer:false)
+            let win = ChatWindow(contentRect: NSRect(x:0,y:0,width:1000,height:720))
             win.level = .normal
             win.owner = self
             win.title = "Richer"
-            win.isOpaque = false
-            win.backgroundColor = AppAppearance.paper
             win.isReleasedWhenClosed = false
             win.collectionBehavior = [.managed, .participatesInCycle, .fullScreenPrimary]
             win.contentMinSize = NSSize(width:810,height:440)

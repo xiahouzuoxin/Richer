@@ -1482,7 +1482,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             chrome.contentView = root
             try await Task.sleep(for: .milliseconds(250))
             root.layoutSubtreeIfNeeded()
-            precondition(chrome.titlebarAppearsTransparent && !chrome.isOpaque && chrome.styleMask.contains(.fullSizeContentView))
+            precondition(chrome.titlebarAppearsTransparent && chrome.styleMask.contains(.fullSizeContentView))
+            precondition(chrome.isOpaque && chrome.backgroundColor.alphaComponent == 1)
             precondition(abs(root.bounds.height - chrome.frame.height) < 1)
             let chromeBitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds)!
             root.cacheDisplay(in: root.bounds, to: chromeBitmap)

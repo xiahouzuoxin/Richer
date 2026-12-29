@@ -7,6 +7,20 @@ import KeyboardShortcuts
     static func main() async throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
+        let frame = NSRect(x:0, y:0, width:850, height:480)
+        let chat = ChatWindow(contentRect:frame)
+        let floating = InputPanel(contentRect:frame)
+        for window in [chat as NSWindow, floating] {
+            precondition(!window.isVisible && window.isOpaque && !window.ignoresMouseEvents)
+            for name in [NSAppearance.Name.aqua, .darkAqua] {
+                NSAppearance(named:name)!.performAsCurrentDrawingAppearance {
+                    precondition(window.backgroundColor.alphaComponent == 1)
+                }
+            }
+        }
+        precondition(chat.level == .normal && chat.styleMask.contains(.resizable))
+        precondition(floating.level == .floating && floating.styleMask.contains(.nonactivatingPanel))
+        print("PASS: solid chat and floating windows preserve native levels and styles")
         let suite = "hotkeys." + UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
         defer { prefs.removePersistentDomain(forName:suite) }
@@ -77,8 +91,10 @@ import KeyboardShortcuts
             }
             try await Task.sleep(for:.milliseconds(120))
             let offset = clip.bounds.minY
+            // Rubber-banding moves the clip beyond its range. The thumb stays at the edge.
+            let expectedThumb = min(1, max(0, (offset-top)/(bottom-top)))
             guard CGFloat(sign)*(before-offset) > 2,
-                  abs(bar.doubleValue - (offset-top)/(bottom-top)) < 0.02 else {
+                  abs(bar.doubleValue - expectedThumb) < 0.02 else {
                 throw TaskIssue("Native scroll mismatch: \(before) -> \(offset), thumb \(bar.doubleValue), range \(top)...\(bottom)")
             }
         }

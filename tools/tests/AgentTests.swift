@@ -1259,7 +1259,9 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await snapshot("about", SettingsScene(initial:.about), 830, 460)
             try await snapshot("darkAbout", SettingsScene(initial:.about), 930, 640, dark:true)
             print("PASS: About pane, bundle version and build in both appearances")
-            let demoServer = MCPServer(name: "Demo", endpoint: "https://example.org/mcp")
+            var demoServer = MCPServer(name: "Demo", endpoint: "https://example.org/mcp")
+            demoServer.oauth = true
+            demoServer.hasToken = true
             uiDefaults.set(try JSONEncoder().encode([demoServer, PluginKind.web.preset(), PluginKind.browser.preset()]), forKey: MCPServer.key)
             try await snapshot("discover", PluginSettings(discover:true).defaultAppStorage(uiDefaults), 650, 490)
             let commandVM = InputViewModel(providerStore:fixture,library:coordinator.skills,toolDefaults:uiDefaults)
@@ -1831,6 +1833,8 @@ extension AgentTests {
             _ = try await MCPClient(server).connect()
             fatalError("Expected challenge")
         } catch let challenge as MCPLoginRequired {
+            let auth = PluginAuthentication.shared
+            precondition(auth.status(server) == .required)
             let flow = try await MCPOAuth.discover(server,challenge:challenge)
             let credentials = try await flow.login { url in
                 let params = Dictionary(uniqueKeysWithValues:URLComponents(url:url,resolvingAgainstBaseURL:false)!.queryItems!.map { ($0.name,$0.value!) })
@@ -1848,11 +1852,17 @@ extension AgentTests {
             let tools = try await client.connect()
             precondition(tools.first?.name == "echo")
             let refreshed = try await tokens.access(server)
-            precondition(refreshed == "fresh")
+            precondition(refreshed == "fresh" && auth.status(server) == .authorized)
             do {
                 _ = try await client.call("echo",arguments:"{}")
                 fatalError("Expected rejected call")
             } catch is MCPLoginRequired {}
+            precondition(auth.status(server) == .reconnect)
+            var newToken = server
+            newToken.oauth = nil
+            newToken.credentialRevision = UUID()
+            precondition(auth.status(newToken) == .configured)
+            print("PASS: auth badge follows challenge, refresh, rejection and credential changes")
             let encoded = try JSONEncoder().encode(server)
             precondition(!String(decoding:encoded,as:UTF8.self).contains("fresh"))
             let unsafe = MCPLoginRequired(challenge:"Bearer resource_metadata=\"https://example.invalid/metadata\"")
@@ -2420,6 +2430,12 @@ extension AgentTests {
         let store = ProviderStore(defaults:prefs)
         store.add(config)
         let host = Coordinator(providerStore:store,defaults:prefs)
+        precondition(host.nativeServers.compactMap { $0.plugin } == [.dictionary])
+        host.disabledNativeTools.remove(PluginKind.captions.rawValue)
+        let restored = Coordinator(providerStore:store,defaults:prefs)
+        precondition(restored.nativeServers.compactMap { $0.plugin } == [.captions,.dictionary])
+        host.disabledNativeTools.remove(PluginKind.capture.rawValue)
+        print("PASS: screen and microphone tools default off, independent opt-in survives restart")
         let vm = InputViewModel(providerStore:store,library:host.skills,toolDefaults:prefs)
         vm.pluginHost = host
         let session = vm.session

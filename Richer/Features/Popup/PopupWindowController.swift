@@ -36,8 +36,7 @@ final class PopupWindowController {
         panel.contentMinSize = NSSize(width: 480, height: 320)
         panel.contentView = container
 
-        let placed = clamp(origin: point, panel: panel)
-        panel.setFrameOrigin(placed)
+        FloatingPlacement.place(panel,at:point,minimum:panel.minSize)
         panel.orderFrontRegardless()
 
         self.panel = panel
@@ -70,20 +69,5 @@ final class PopupWindowController {
         localMonitor = nil
         globalMonitor = nil
         keyMonitor = nil
-    }
-
-    private func clamp(origin: NSPoint, panel: NSPanel) -> NSPoint {
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(origin) }) ?? NSScreen.main else {
-            return origin
-        }
-        let visible = screen.visibleFrame
-        let size = panel.frame.size
-        var x = origin.x
-        var y = origin.y - size.height
-        if x + size.width > visible.maxX { x = visible.maxX - size.width - 10 }
-        if y < visible.minY { y = origin.y + 20 }
-        if y + size.height > visible.maxY { y = visible.maxY - size.height - 10 }
-        if x < visible.minX { x = visible.minX + 10 }
-        return NSPoint(x: x, y: y)
     }
 }

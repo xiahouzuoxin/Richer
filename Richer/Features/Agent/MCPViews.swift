@@ -12,6 +12,29 @@ private struct MCPRegistry: DynamicProperty {
     }
 }
 
+private struct AuthenticationBadge: View {
+    let status: PluginAuthentication.Status
+    var compact = false
+
+    private var appearance:(String,String,Color) {
+        switch status {
+        case .authorized: (String(localized:"Authenticated"),"person.crop.circle.badge.checkmark",.green)
+        case .configured: (String(localized:"Token saved · not verified"),"key.fill",.blue)
+        case .required: (String(localized:"Sign-in required"),"person.crop.circle.badge.exclamationmark",.orange)
+        case .reconnect: (String(localized:"Check credentials or reconnect"),"exclamationmark.triangle.fill",.orange)
+        case .unchecked: (String(localized:"Authentication not checked"),"questionmark.circle",.secondary)
+        }
+    }
+
+    var body: some View {
+        let (label,symbol,color) = appearance
+        HStack(spacing:5) {
+            Image(systemName:symbol).foregroundStyle(color)
+            if !compact { Text(verbatim:label).font(.caption) }
+        }.accessibilityElement(children:.ignore).accessibilityLabel(Text(verbatim:label)).help(label)
+    }
+}
+
 struct PluginSettings: View {
     let addServer: Bool
     @State private var selectedTool: UUID?
@@ -68,7 +91,7 @@ struct PluginSettings: View {
     }
 
     private func pluginRow(_ title:String, icon:String, summary:String? = nil,
-                           enabled:Binding<Bool>, native:Bool = false, available:Bool = true, open:@escaping () -> Void) -> some View {
+                           enabled:Binding<Bool>, auth:PluginAuthentication.Status? = nil, native:Bool = false, available:Bool = true, open:@escaping () -> Void) -> some View {
         HStack(spacing:10) {
             Button(action:open) {
                 HStack(spacing:10) {
@@ -82,6 +105,7 @@ struct PluginSettings: View {
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
             }.buttonStyle(.plain)
+            if let auth { AuthenticationBadge(status:auth,compact:true) }
             let action = native ? String(localized:"Allow agent access") : String(localized:"Enabled")
             Toggle(action,isOn:available ? enabled : .constant(false)).toggleStyle(SettingsSwitch()).controlSize(.mini)
                 .disabled(!available)
@@ -121,7 +145,7 @@ struct PluginSettings: View {
     private func installedRow(_ server:MCPServer) -> some View {
         let summary = server.plugin == .shell && server.shellAccess != .all
             ? server.shellAccess.title : (server.plugin == nil ? server.endpoint : nil)
-        return pluginRow(server.displayName, icon:icon(server), summary:summary, enabled:enabled(server)) {
+        return pluginRow(server.displayName, icon:icon(server), summary:summary, enabled:enabled(server), auth:PluginAuthentication.shared.status(server)) {
             selectedTool = server.id
         }
     }
@@ -139,6 +163,9 @@ struct PluginSettings: View {
                 Section {
                     if native { Toggle("Allow agent access",isOn:enabled(server)) }
                     else { Toggle("Enabled",isOn:enabled(server)) }
+                    if let auth = PluginAuthentication.shared.status(server) {
+                        AuthenticationBadge(status:auth)
+                    }
                     Text(verbatim:server.plugin?.summary ?? server.endpoint)
                         .foregroundStyle(.secondary).textSelection(.enabled)
                 } header: {
@@ -275,6 +302,7 @@ struct PluginSettings: View {
                 if let i = list.firstIndex(where: { $0.id == server.id }) {
                     PluginActivity.revoke(server.id)
                     list[i] = saved
+                    if selectedTool == server.id { selectedTool = saved.id }
                 } else { list.append(saved) }
                 registry.servers = list
                 error = ""

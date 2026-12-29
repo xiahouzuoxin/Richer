@@ -125,14 +125,22 @@ final class MCPClient {
                                     directory:FileManager.default.temporaryDirectory,name:"MCP")
         }
         if server.oauth == true {
-            token = try await tokens.access(server)
+            do { token = try await tokens.access(server) }
+            catch {
+                await PluginAuthentication.shared.record(server,accepted:false)
+                throw error
+            }
         } else if server.hasToken {
             guard let value = KeychainStore.shared.read(account: server.account), !value.isEmpty else {
+                await PluginAuthentication.shared.record(server,accepted:false)
                 throw TaskIssue(String(localized: "Could not read the MCP token from Keychain."))
             }
             token = value
         }
         tools = try await handshake()
+        if !server.local, server.plugin == nil {
+            await PluginAuthentication.shared.record(server,accepted:true)
+        }
         return tools
     }
 
@@ -233,13 +241,18 @@ final class MCPClient {
             if notify { return [:] }
             response = try await process.receive(until:.now.advanced(by:.seconds(60)),matchingID:sequence)
         } else {
-            do { response = try await post(data,notify:notify) }
-            catch let challenge as MCPLoginRequired {
-                guard method == "initialize", server.oauth == true else { throw challenge }
-                do { token = try await tokens.access(server,rejected:token) }
-                catch { throw challenge }
-                try Task.checkCancellation()
-                response = try await post(data,notify:notify)
+            do {
+                do { response = try await post(data,notify:notify) }
+                catch let challenge as MCPLoginRequired {
+                    guard method == "initialize", server.oauth == true else { throw challenge }
+                    do { token = try await tokens.access(server,rejected:token) }
+                    catch { throw challenge }
+                    try Task.checkCancellation()
+                    response = try await post(data,notify:notify)
+                }
+            } catch let challenge as MCPLoginRequired {
+                await PluginAuthentication.shared.record(server,accepted:false)
+                throw challenge
             }
             if notify { return [:] }
         }

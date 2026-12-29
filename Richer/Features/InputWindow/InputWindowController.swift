@@ -2,6 +2,27 @@ import SwiftData
 import SwiftUI
 import Observation
 
+// AppKit coordinates increase upwards, including on displays above or left of the primary.
+enum FloatingPlacement {
+    static func frame(at point:NSPoint, size:NSSize, in visible:NSRect) -> NSRect {
+        let bounds = visible.insetBy(dx:min(8,visible.width/4),dy:min(8,visible.height/4))
+        let width = min(size.width,bounds.width)
+        let height = min(size.height,bounds.height)
+        let gap:CGFloat = 12
+        let x = point.x <= bounds.midX ? point.x + gap : point.x - width - gap
+        let y = point.y >= bounds.midY ? point.y - height - gap : point.y + gap
+        return NSRect(x:max(bounds.minX,min(x,bounds.maxX-width)),
+                      y:max(bounds.minY,min(y,bounds.maxY-height)),width:width,height:height)
+    }
+
+    @MainActor static func place(_ panel:NSPanel, at point:NSPoint, minimum:NSSize) {
+        guard let screen = NSScreen.screens.first(where:{ $0.frame.contains(point) }) ?? NSScreen.main else { return }
+        let rect = frame(at:point,size:panel.frame.size,in:screen.visibleFrame)
+        panel.minSize = NSSize(width:min(minimum.width,rect.width),height:min(minimum.height,rect.height))
+        if panel.frame != rect { panel.setFrame(rect,display:false) }
+    }
+}
+
 @MainActor @Observable final class SidebarState {
     var searchRequest = 0
     var current: InputViewModel?
@@ -70,6 +91,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     }()
     let browser = SidebarState()
     private var afterFullScreen: (() -> Void)?
+    private var placement: (point:NSPoint, frame:NSRect)?
     private var floatingSize = NSSize(width: 660, height: 170)
     private var host: NSView?
     var viewModel: InputViewModel? { browser.current }
@@ -105,8 +127,9 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             panel.focusEditor()
             return
         }
-        let origin = originNearMouse(for: panel.frame.size)
-        if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
+        let point = NSEvent.mouseLocation
+        FloatingPlacement.place(panel,at:point,minimum:NSSize(width:560,height:170))
+        placement = (point,panel.frame)
         panel.presentForTextInput()
         installOutsideMonitorIfNeeded()
     }
@@ -135,12 +158,20 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             guard let self else { return }
             self.floatingSize.height = height
             guard let panel = self.panel else { return }
+            guard let screen = panel.screen?.visibleFrame else { return }
             var frame = panel.frame
-            let screen = panel.screen?.visibleFrame ?? .zero
             let top = frame.maxY
-            frame.size.height = min(height, max(220, screen.height * 0.7))
-            frame.origin.y = max(screen.minY, top - frame.height)
-            if frame != panel.frame { panel.setFrame(frame, display: true) }
+            frame.size.height = min(height,max(220,screen.height * 0.7),screen.height)
+            if let anchor = self.placement, anchor.frame == panel.frame {
+                frame = FloatingPlacement.frame(at:anchor.point,size:frame.size,in:screen)
+                if frame != panel.frame { panel.setFrame(frame,display:true) }
+                self.placement = (anchor.point,panel.frame)
+            } else {
+                // Respect manual moves and resizes until the next presentation.
+                self.placement = nil
+                frame.origin.y = max(screen.minY,min(top,screen.maxY) - frame.height)
+                if frame != panel.frame { panel.setFrame(frame,display:true) }
+            }
         }
         let view = InputView(
             viewModel: viewModel,
@@ -471,20 +502,5 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     private func removeOutsideMonitor() {
         if let m = globalMonitor { NSEvent.removeMonitor(m) }
         globalMonitor = nil
-    }
-
-    private func originNearMouse(for size: NSSize) -> NSPoint {
-        let point = NSEvent.mouseLocation
-        let screen =
-            NSScreen.screens.first(where: { $0.frame.contains(point) })
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-        guard let visible = screen?.visibleFrame else {
-            return NSPoint(x: point.x + 16, y: point.y - size.height - 16)
-        }
-
-        return NSPoint(
-            x: visible.midX - size.width / 2,
-            y: visible.minY + max(0, (visible.height - size.height) * 0.62))
     }
 }

@@ -23,7 +23,7 @@ Requires **macOS 14 or later**.
 2. Launch Richer and press **⌥A**. Open the model menu to sign in with ChatGPT, add an API key or connect to Ollama. You can also choose an installed CLI agent.
 3. Type a request and press **Return**. Use **Shift-Return** for a new line. To work with selected text, enable Accessibility in **Settings → Privacy**.
 
-Typing, pasting and attaching files work without Accessibility, Screen Recording or microphone permissions. Richer requests additional access for the features you use. When an editor does not expose the selection through Accessibility, a writing shortcut may copy it to the clipboard. Direct skills run on matching Google Docs HTML and plain text. Other clipboard fallbacks prefill a draft for review. Check the installed version in **Settings → About App**.
+Typing, pasting and attaching files work without Accessibility, Screen Recording or microphone permissions. Richer requests additional access for the features you use. When an editor does not expose the selection through Accessibility, a writing shortcut may copy it to the clipboard. Direct shortcuts verify matching text across two fresh copies in the same foreground app. A single unconfirmed copy stays in the editor for review. Check the installed version in **Settings → About App**.
 
 ## Using Richer
 
@@ -66,7 +66,7 @@ Drag files onto the window or menu bar icon, click **＋**, paste with **⌘V** 
 
 ### Plugins
 
-**Settings → Plugins → Installed → Native tools** controls which built-in tools the agent can use. Your keyboard shortcuts work independently of agent access.
+**Settings → Plugins → Installed → Native tools** controls which built-in tools the agent can use. Agent access to Capture and Captions is off by default. Your keyboard shortcuts work independently of agent access.
 
 - **Capture** reads text from a screen, a single visible app window, a region you select or an attached image. Screen captures require confirmation. Only recognized text is returned by the tool.
 - **Captions** can start, pause or inspect the caption bar and change the recognition language. Starting the microphone and sharing up to 800 recent characters each require confirmation. Listening continues until you pause or close the bar.
@@ -80,7 +80,7 @@ Use **Installed** to disable or remove a plugin. Existing MCP connections and th
 
 **Settings → Plugins → Discover** can reinstall [Cua Driver](https://github.com/trycua/cua/blob/main/libs/cua-driver/README.md) and [Desktop Commander MCP](https://github.com/wonderwhy-er/DesktopCommanderMCP). Use **Install** once. Richer resolves apps by name and uses the attached project folder. **Access** lets you block apps or limit the target. See [connection and permission details](docs/connections.md).
 
-In **Settings → Plugins → Add plugin**, add a trusted Streamable HTTP or stdio server. You can also paste an HTTPS MCP address into **Discover** and click **Install**. Open the installed plugin and choose **Connect** to check the connection. For HTTP, enter a bearer token or follow **Sign in with browser** when the server offers OAuth.
+In **Settings → Plugins → Add plugin**, add a trusted Streamable HTTP or stdio server. You can also paste an HTTPS MCP address into **Discover** and click **Install**. Open the installed plugin and choose **Connect** to check the connection. The badge shows the last known sign-in status. Opening settings does not contact servers or read saved credentials. For HTTP, enter a bearer token or follow **Sign in with browser** when the server offers OAuth.
 
 Describe the task in chat. Richer and the integrated CLI agents can discover configured tools automatically. Review the destination and arguments when prompted. Some read-only operations can run automatically. Stopping a chat may leave a remote job running.
 

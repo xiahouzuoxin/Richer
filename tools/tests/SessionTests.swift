@@ -143,13 +143,64 @@ private struct LocalModel: LLMClient {
         board.setString("Google Docs 文本",forType:.string)
         precondition(SelectionCapture.copiedText(board) == "Google Docs 文本")
         precondition(!SelectionCapture.usable("\u{200b}\u{fffc} "))
-        let browser = "com.google.Chrome"
-        precondition(!SelectionCapture.matchesDocsCopy(board,text:"Google Docs 文本",browser:browser))
-        board.setString(#"<meta charset="utf-8"><b id="docs-internal-guid-0123-4567"><span>Google Docs 文本</span></b>"#,forType:.html)
-        precondition(SelectionCapture.matchesDocsCopy(board,text:"Google Docs 文本",browser:browser))
-        precondition(!SelectionCapture.matchesDocsCopy(board,text:"Another copy",browser:browser))
-        precondition(!SelectionCapture.matchesDocsCopy(board,text:"Google Docs 文本",browser:"com.apple.finder"))
-        print("PASS: Docs HTML and plain text must agree before direct execution")
+        let translate = Skill.defaults.first { $0.id == "translate" }!
+        func copied(_ texts:[String], direct:Bool = true, rich:Bool = false) async throws -> SelectionCapture.Result {
+            var index = 0
+            return try await SelectionCapture.readCopy(board,sourceName:"Any editor",filesOnly:false,verify:direct,
+                active:{ true },copy:{
+                    guard index < texts.count else { return }
+                    let text = texts[index]
+                    index += 1
+                    board.clearContents()
+                    if rich {
+                        board.setData(NSAttributedString(string:text).rtf(from:NSRange(location:0,length:text.utf16.count),
+                                      documentAttributes:[:])!,forType:.rtf)
+                    } else { board.setString(text,forType:.string) }
+                })
+        }
+        let verified = try await copied(["Selected text","Selected text"])
+        let direct = TaskSession { _,_ in LocalModel() }
+        let editor = InputViewModel(providerStore:store,library:vm.library,session:direct,toolDefaults:prefs)
+        editor.select(translate)
+        direct.override = provider
+        direct.temporary = true
+        guard let selected = verified.directText(for:translate) else { fatalError("Missing direct selection") }
+        editor.inputText = selected
+        direct.prepare(editor,context:context,clearDraft:true)
+        for _ in 0..<300 where direct.running { try await Task.sleep(for:.milliseconds(10)) }
+        precondition(editor.inputText.isEmpty && direct.output == "Offline answer" && direct.chat.turns.count == 1)
+        let rich = try await copied(["Selected","Selected"],rich:true)
+        precondition(rich.directText(for:translate) == "Selected")
+        print("PASS: plain and RTF copies verified without editor metadata, direct Translate runs exactly once")
+        var manual = translate
+        manual.direct = false
+        let manualCopy = try await copied(["Draft"],direct:false)
+        precondition(verified.directText(for:manual) == nil && manualCopy.directText(for:translate) == nil)
+        let mismatch = try? await copied(["Selected","Different"])
+        let stale = try? await copied([])
+        let single = try await copied(["Once"])
+        precondition(mismatch == nil && stale == nil && single.directText(for:translate) == nil)
+        var active = true
+        let interrupted = try? await SelectionCapture.readCopy(board,sourceName:"Any editor",filesOnly:false,
+            verify:true,active:{ active },copy:{ active = false })
+        precondition(interrupted == nil)
+        print("PASS: no direct run for manual shortcuts, lost focus, stale, single or inconsistent copies")
+        for visible in [NSRect(x:0,y:60,width:1440,height:816), NSRect(x:-1920,y:-300,width:1920,height:1060),
+                        NSRect(x:250,y:1240,width:480,height:310)] {
+            for x in [visible.minX,visible.midX,visible.maxX-1] {
+                for y in [visible.minY,visible.midY,visible.maxY-1] {
+                    for height in [170.0,540.0] {
+                        let frame = FloatingPlacement.frame(at:NSPoint(x:x,y:y),size:NSSize(width:660,height:height),in:visible)
+                        precondition(visible.contains(frame))
+                        if x == visible.minX { precondition(abs(frame.minX-x) <= 12) }
+                        if x == visible.maxX-1 { precondition(abs(frame.maxX-x) <= 12) }
+                        if y == visible.minY { precondition(abs(frame.minY-y) <= 12) }
+                        if y == visible.maxY-1 { precondition(abs(frame.maxY-y) <= 12) }
+                    }
+                }
+            }
+        }
+        print("PASS: 54 pointer placements, corners, negative origins, small screens and growing replies")
         print("PASS: text preferred over image fallback, ignore invisible selection placeholders")
         precondition(HistoryWriter.floatingTemporary)
         UserDefaults.standard.setVolatileDomain([HistoryWriter.floatingTemporaryKey:false],forName:UserDefaults.argumentDomain)

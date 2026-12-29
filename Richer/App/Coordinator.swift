@@ -55,7 +55,8 @@ final class Coordinator {
 
     init(providerStore: ProviderStore? = nil, defaults:UserDefaults = .standard) {
         nativeDefaults = defaults
-        disabledNativeTools = Set(defaults.stringArray(forKey:"richer.disabledNativeTools") ?? [])
+        disabledNativeTools = Set(defaults.stringArray(forKey:"richer.disabledNativeTools")
+            ?? [PluginKind.capture.rawValue, PluginKind.captions.rawValue])
         skills = SkillLibrary(defaults:defaults)
         self.providerStore = providerStore ?? ProviderStore()
         inputController.coordinator = self
@@ -145,7 +146,9 @@ final class Coordinator {
             }
             let revision = inputController.viewModel?.session.materials.revision
             let destination = presentation
-            let captured = (try? await selection.capture(from: source, allowCopy: !quick)) ?? []
+            let result = try? await selection.capture(from:source, allowCopy:!quick, direct:skill.direct && skill.id != "free")
+            let captured = result?.materials ?? []
+            let directText = result?.directText(for:skill)
             guard presentation == destination else { return }
             if quick, let vm = inputController.viewModel,
                vm.hasDraft || vm.session.running || vm.session.materials.revision != revision || !vm.session.lastInput.isEmpty { return }
@@ -160,21 +163,19 @@ final class Coordinator {
                 if captured.isEmpty { fillIfEnabled() } else { inputController.viewModel?.session.materials.add(captured) }
                 return
             }
-            if !selection.requiresReview, captured.count == 1, case .selection(let text) = captured[0].source, skill.direct,
-                skill.id == "dictionary"
-            {
+            if let text = directText, skill.id == "dictionary" {
                 openPopup(with: text, intent: .dictionary, providerID: skill.providerID)
                 return
             }
             if captured.isEmpty && skill.id == "free" { openAsk(); return }
             openInputWindow(skill: skill)
             guard let vm = inputController.viewModel else { return }
-            if captured.isEmpty && selection.requiresReview {
+            if captured.isEmpty {
                 vm.session.error = String(localized:"No selection received. Copy the text and paste it here.")
             }
             if captured.count == 1, case .selection(let text) = captured[0].source, skill.id != "free" {
                 vm.inputText = text
-                if !selection.requiresReview, skill.direct, let modelContainer { vm.session.prepare(vm, context: modelContainer.mainContext, clearDraft: true) }
+                if directText != nil, let modelContainer { vm.session.prepare(vm, context: modelContainer.mainContext, clearDraft: true) }
             } else {
                 vm.session.materials.add(captured)
             }

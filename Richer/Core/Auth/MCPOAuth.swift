@@ -1,6 +1,40 @@
 import AppKit
 import CryptoKit
 
+// Display only. Never use these observations to grant access. Endpoints
+// get a new server ID when edited, and credentials have their own revision.
+@MainActor @Observable final class PluginAuthentication {
+    enum Status { case authorized, configured, required, reconnect, unchecked }
+    static let shared = PluginAuthentication()
+    private static let key = "richer.pluginAuthResults"
+    private var results = UserDefaults.standard.dictionary(forKey:key) as? [String:Bool] ?? [:]
+
+    private func identity(_ server:MCPServer) -> String {
+        server.account + "." + (server.credentialRevision?.uuidString ?? "-") + (server.hasToken ? ".token" : "")
+    }
+
+    func status(_ server:MCPServer) -> Status? {
+        guard !server.local, server.plugin == nil else { return nil }
+        if let accepted = results[identity(server)] {
+            if !accepted { return server.hasToken ? .reconnect : .required }
+            return server.hasToken ? .authorized : nil
+        }
+        if server.hasToken { return server.oauth == true ? .authorized : .configured }
+        return (server.oauthClientID ?? "").isEmpty ? .unchecked : .required
+    }
+
+    func record(_ server:MCPServer, accepted:Bool) {
+        guard !server.local, server.plugin == nil, !Task.isCancelled else { return }
+        let id = identity(server)
+        guard results[id] != accepted else { return }
+        results[id] = accepted
+        if results.count > 128, let stale = results.keys.first(where:{ $0 != id }) {
+            results.removeValue(forKey:stale)
+        }
+        UserDefaults.standard.set(results,forKey:Self.key)
+    }
+}
+
 struct MCPLoginRequired: LocalizedError {
     var challenge: String = ""
     var errorDescription:String? { String(localized:"Select the plugin in Plugins → Installed and click Connect to sign in.") }

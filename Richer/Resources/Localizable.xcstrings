@@ -1,6 +1,11 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Authenticated": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已认证"}}}},
+    "Token saved · not verified": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已保存令牌，尚未验证"}}}},
+    "Sign-in required": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "需要登录"}}}},
+    "Check credentials or reconnect": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请检查凭据或重新连接"}}}},
+    "Authentication not checked": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "尚未检查认证状态"}}}},
     "Agent access is separate from your shortcuts. Screenshots, microphone access and sharing captions require confirmation.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "关闭智能体调用不影响原有快捷键。智能体截图、开启麦克风或分享字幕前会请求确认。"}}}},
     "Allow agent access": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "允许智能体调用"}}}},
     "Native tools": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "原生工具"}}}},

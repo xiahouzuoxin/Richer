@@ -38,12 +38,10 @@
     "Without a default model, Richer asks you to approve plugin calls from other agents.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未设置默认模型时，外部智能体调用 Richer 插件需由你确认。"}}}},
     "Richer asks before each plugin call, including calls from other agents.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "每次使用插件前都请你确认，包括外部智能体发起的调用。"}}}},
     "Open visible Chrome tabs or interact with one site in a separate private session.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在 Chrome 中打开可见标签页，或在独立的后台会话中操作单个网站。"}}}},
-    "Inspect windows, click controls and edit fields in one app. Requires Accessibility permission.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "查看指定应用的窗口、点击控件和编辑文本。需要辅助功能权限。"}}}},
     "Read and edit files in one project. No shell access.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "读取和编辑指定项目中的文件，不开放终端命令。"}}}},
     "Always ask before using this connection": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "每次使用此连接前都询问我"}}}},
     "Choose the app Richer can operate.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择允许 Richer 操作的应用。"}}}},
     "Choose the project Richer can access.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择允许 Richer 访问的项目目录。"}}}},
-    "Connect only software you trust. It runs as your macOS user. Richer limits tool requests, not the program itself. Leave the target blank to choose it on first use each turn.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "仅连接可信程序。程序以你的 macOS 账户运行，Richer 仅限制工具请求，无法限制程序本身的权限。留空时，每轮首次使用时再选择目标。"}}}},
     "Choose on first use": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "首次使用时选择"}}}},
     "Install & Connect": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "安装并连接"}}}},
     "Installed privately for Richer. No changes to your shell or system programs.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "仅供 Richer 使用，不修改终端配置或系统程序。"}}}},
@@ -229,7 +227,6 @@
     "Other local agents": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "其他本机智能体"}}}},
     "CLI unavailable": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "命令行工具不可用"}}}},
     "Automatically detected": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "自动识别"}}}},
-    "CLI history stays in Codex. Only the workspace is shared, not attached files.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "终端历史由 Codex 管理。仅共享工作目录，不传递其他附件。"}}}},
     "Insert command without submitting": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "插入命令，不自动提交"}}}},
     "Disconnected": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已断开"}}}},
     "Apps": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "应用"}}}},
@@ -250,7 +247,6 @@
     "Not installed": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未安装"}}}},
     "Built in": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "内置"}}}},
     "Default agent": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "默认智能体"}}}},
-    "Codex keeps separate thread history. Removing a conversation from Richer does not delete it from Codex. Attachment tasks use temporary threads.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Codex 单独保留会话记录。从 Richer 删除会话不会同步删除 Codex 中的记录。带附件的任务使用临时会话。"}}}},
     "Codex tools": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Codex 工具"}}}},
     "Use Codex for new tasks": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "新任务默认使用 Codex"}}}},
     "Not signed in": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未登录"}}}},
@@ -282,9 +278,7 @@
     "Attach files or folders": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "添加文件或文件夹"}}}},
     "Auto-select skill": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "自动选择技能"}}}},
     "Input or permissions changed. Run again.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "输入或权限已变化，请重新运行。"}}}},
-    "MCP server changed. Review MCP Tools for this task.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "MCP 服务器已变化，请检查当前任务的 MCP 工具。"}}}},
     "Use for this task": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "当前任务可自动调用"}}}},
-    "Run connects this server and shares tool results with your model. Trust skips confirmation for tools marked read-only by the server.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "运行时会连接该服务器并将结果发送给模型。信任后，服务器声明为只读的工具可免确认运行。"}}}},
     "Unsupported binary file. No data was sent.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "不支持此二进制格式，未发送文件内容。"}}}},
     "Unsupported archive. Select a document inside it.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "不支持此压缩包，请选择里面的文件。"}}}},
     "Cannot read this document. It may be encrypted or damaged.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "无法读取文档，文件可能已加密或损坏。"}}}},
@@ -350,7 +344,6 @@
     "Connect starts a local program. Check its path and arguments.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "连接将启动本机程序，请核对路径和参数。"}}}},
     "Connecting runs this program with your macOS account. Only use trusted executables. Arguments are stored as plain text.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "连接时会以你的 macOS 账户运行此程序，请仅使用可信程序。参数以明文存储。"}}}},
     "Optional token stored in Keychain. Leave blank to keep it for the same URL.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "令牌可选，保存在钥匙串中。地址不变时留空可保留原令牌。"}}}},
-    "Send only your input and this tool schema to the selected model. Review before running.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "仅将当前输入和工具定义发送给所选模型，请在运行前检查参数。"}}}},
     "Move down": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "下移"}}}},
     "Move up": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "上移"}}}},
     "Next task": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "下一任务"}}}},
@@ -370,7 +363,6 @@
     "Save as PNG…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "存储为 PNG…"}}}},
     "Copy as image": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "复制为图片"}}}},
     "Could not create image.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "无法生成图片。"}}}},
-    "Answer too long for one image.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "回答太长，无法导出为一张图片。"}}}},
     "Draft a response": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "起草回复"}}}},
     "Improve the wording": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "改进文字表达"}}}},
     "Attach screenshot": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "截图并添加"}}}},
@@ -412,7 +404,6 @@
     "Use" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "使用"}}}},
     "%lld request(s) · %lld image(s)" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 次请求 · %lld 张图片"}}}},
     "This will share earlier messages with a different connection." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "本次将把之前的对话发送到另一个连接。"}}}},
-    "This summary needs multiple requests." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "这份摘要需要分批发送。"}}}},
     "Request preview" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "发送内容预览"}}}},
     "Cancel" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "取消"}}}},
     "Choose a model." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择模型。"}}}},
@@ -470,7 +461,6 @@
     "Translate extracted text" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "翻译提取出的文本"}}}},
     "Extract conclusions and next steps" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "提取结论和待办"}}}},
     "Ask or type / for skills" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "提问或输入 / 选择技能"}}}},
-    "The final request combines all partial summaries." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "最后一次请求将合并各部分摘要。"}}}},
     "Allow Apple to process audio online when on-device recognition is unavailable" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "设备端识别不可用时，允许 Apple 在线处理音频"}}}},
     "Drop to attach" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "松开以添加附件"}}}},
     "Skills" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Skills"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "技能"}}}},
@@ -478,7 +468,6 @@
     "Ask" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Ask"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "提问"}}}},
     "Summarize" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Summarize"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "摘要"}}}},
     "Compare documents" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Compare documents"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "对比文档"}}}},
-    "Ask, drop files or type / for skills…" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Ask, drop files or type / for skills…"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "提问，拖入文件或输入 / 选择技能…"}}}},
     "Run" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Run"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "运行"}}}},
     "Finish" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Finish"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "结束听写"}}}},
     "Stop" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Stop"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "停止"}}}},
@@ -1828,57 +1817,6 @@
         }
       }
     },
-    "Granted — dictation can capture audio." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Granted — dictation can capture audio."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已授权 — 语音输入可捕获音频。"
-          }
-        }
-      }
-    },
-    "Granted — on-device transcription enabled." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Granted — on-device transcription enabled."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已授权 — 本地语音转文字已启用。"
-          }
-        }
-      }
-    },
-    "Granted — selection-hotkey workflow enabled." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Granted — selection-hotkey workflow enabled."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已授权 — 选区快捷键功能可用。"
-          }
-        }
-      }
-    },
     "History" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2233,23 +2171,6 @@
         }
       }
     },
-    "No dictionary provider configured. Add one in Settings → Providers." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No dictionary provider configured. Add one in Settings → Providers."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "尚未配置词典服务。请在 设置 → 服务商 中添加。"
-          }
-        }
-      }
-    },
     "No English dictionary is enabled. Open Dictionary.app → Preferences and turn one on." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2280,23 +2201,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "暂无历史"
-          }
-        }
-      }
-    },
-    "No LLM provider configured. Add one in Settings → Providers." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No LLM provider configured. Add one in Settings → Providers."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "尚未配置 LLM 服务。请在 设置 → 服务商 中添加。"
           }
         }
       }
@@ -2693,91 +2597,6 @@
         }
       }
     },
-    "Request Prompt" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Request Prompt"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请求授权"
-          }
-        }
-      }
-    },
-    "Required for capture & lookup region (⌥⇧S)." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Required for capture & lookup region (⌥⇧S)."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "截屏取词（⌥⇧S）需要此权限。"
-          }
-        }
-      }
-    },
-    "Required for dictation (input-window mic button)." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Required for dictation (input-window mic button)."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "语音输入（输入窗口的麦克风按钮）需要此权限。"
-          }
-        }
-      }
-    },
-    "Required for dictation. On-device only — no audio leaves your Mac." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Required for dictation. On-device only — no audio leaves your Mac."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "语音输入所需。仅在本地处理 — 音频不会离开你的 Mac。"
-          }
-        }
-      }
-    },
-    "Required for the selection-hotkey workflow." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Required for the selection-hotkey workflow."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选区快捷键功能需要此权限。"
-          }
-        }
-      }
-    },
     "Restart Now" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2825,57 +2644,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "恢复默认"
-          }
-        }
-      }
-    },
-    "Richer • Dictionary" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Richer • Dictionary"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Richer • 词典"
-          }
-        }
-      }
-    },
-    "Richer • Refine" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Richer • Refine"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Richer • 润色"
-          }
-        }
-      }
-    },
-    "Richer • Translate" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Richer • Translate"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Richer • 翻译"
           }
         }
       }
@@ -2960,23 +2728,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "需要屏幕录制权限。请前往 系统设置 → 隐私与安全 → 屏幕录制 启用 Richer。"
-          }
-        }
-      }
-    },
-    "Search history…" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Search history…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "搜索历史…"
           }
         }
       }
@@ -3395,23 +3146,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "译文"
-          }
-        }
-      }
-    },
-    "Type or paste text here…" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Type or paste text here…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在此输入或粘贴文本…"
           }
         }
       }

@@ -3,6 +3,8 @@ import SwiftData
 import SwiftUI
 
 struct PopupView: View {
+    @AppStorage(ChatText.sizeKey) private var answerSize = ChatText.defaultSize
+    @AppStorage("richer.markdown") private var automatic = true
     @Bindable var viewModel: PopupViewModel
     @Environment(\.modelContext) private var modelContext
     var onClose: () -> Void
@@ -220,7 +222,9 @@ struct PopupView: View {
         ScrollView {
             AnswerContent(answer: viewModel.result.streamingText, images: viewModel.session.pictures,
                               parts: viewModel.session.textParts, streaming: viewModel.isStreaming)
-                .font(.system(size: 17)).lineSpacing(4)
+                .environment(\.chatTextSize,answerSize)
+                .environment(\.automaticAnswer,automatic)
+                .font(.system(size: CGFloat(answerSize))).lineSpacing(4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
         }

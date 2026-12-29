@@ -10,8 +10,8 @@ struct AnswerTable: Equatable {
 
     // A pipe escaped by the author or inside a code span belongs to the cell.
     private static func cells(_ line: String) -> [String]? {
-        let line = line.trimmingCharacters(in: .whitespaces)
-        guard line.contains("|") else { return nil }
+        guard line.utf8.contains(124) else { return nil }
+        let line = line.utf8.first == 124 && line.utf8.last == 124 ? line : line.trimmingCharacters(in:.whitespaces)
         // ASCII separators cannot occur inside a multibyte UTF-8 scalar.
         // Keep the character parser for escaped pipes and inline code spans.
         if let fields = line.utf8.withContiguousStorageIfAvailable({ bytes -> [String]? in
@@ -64,9 +64,29 @@ struct AnswerTable: Equatable {
         return result.count >= 2 ? result : nil
     }
 
+    // Most responses use LF. Preserve CRLF and Unicode newline behavior.
+    private static func lines(_ source:String) -> [String] {
+        if let fast = source.utf8.withContiguousStorageIfAvailable({ bytes -> [String]? in
+            guard let base = bytes.baseAddress, memchr(base,13,bytes.count) == nil,
+                  memchr(base,11,bytes.count) == nil, memchr(base,12,bytes.count) == nil,
+                  // Potential U+0085 or U+2028/U+2029. False positives just use the fallback.
+                  memchr(base,0xc2,bytes.count) == nil, memchr(base,0xe2,bytes.count) == nil else { return nil }
+            var output: [String] = []
+            var start = 0
+            while let end = memchr(base+start,10,bytes.count-start) {
+                let index = base.distance(to:end.assumingMemoryBound(to:UInt8.self))
+                output.append(String(decoding:bytes[start..<index],as:UTF8.self))
+                start = index+1
+            }
+            output.append(String(decoding:bytes[start...],as:UTF8.self))
+            return output
+        }) ?? nil { return fast }
+        return source.split(omittingEmptySubsequences:false,whereSeparator:\.isNewline).map(String.init)
+    }
+
     static func blocks(_ source: String, streaming: Bool = false) -> [Block]? {
         guard source.utf8.count <= 256_000, source.utf8.contains(124), source.contains("--") else { return nil }
-        let lines = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        let lines = lines(source)
         var parts: [Block] = []
         var start = 0
         var i = 0
@@ -76,7 +96,7 @@ struct AnswerTable: Equatable {
             if !body.isEmpty { parts.append(.prose(body)) }
         }
         while i + 1 < lines.count {
-            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
+            let trimmed = lines[i].utf8.first == 124 ? lines[i] : lines[i].trimmingCharacters(in:.whitespaces)
             if let marker = fence {
                 if trimmed.hasPrefix(marker) { fence = nil }
                 i += 1
@@ -87,7 +107,7 @@ struct AnswerTable: Equatable {
                 i += 1
                 continue
             }
-            guard lines[i+1].contains("--"), let rules = cells(lines[i+1]),
+            guard lines[i+1].utf8.contains(45), lines[i+1].contains("--"), let rules = cells(lines[i+1]),
                   rules.count <= 32, rules.allSatisfy(isDivider),
                   let headers = cells(lines[i]), headers.count == rules.count else { i += 1; continue }
             addText(until: i)
@@ -147,7 +167,7 @@ struct TableCard: View, Equatable {
     }
 
     var body: some View {
-        let page = AnswerTable(headers: table.headers, rules: table.rules, rows: Array(table.rows.prefix(limit)))
+        let page = table.rows.count <= limit ? table : AnswerTable(headers: table.headers, rules: table.rules, rows: Array(table.rows.prefix(limit)))
         VStack(spacing: 0) {
             TablePage(table: page, size: size).equatable()
             if table.rows.count > limit {

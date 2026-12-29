@@ -70,9 +70,13 @@ struct InputView: View {
             topToolbar
             if !viewModel.lanes.isEmpty && !showPalette {
                 parallelResults
+                    .environment(\.chatTextSize,size)
+                    .environment(\.automaticAnswer,markdown)
                 if !viewModel.standard { Divider() }
             } else if (viewModel.standard || !completing) && (hasResult || session.retry != nil) {
                 TaskResultView(session: session, store: viewModel.providerStore)
+                    .environment(\.chatTextSize,size)
+                    .environment(\.automaticAnswer,markdown)
                 if !viewModel.standard { Divider() }
             } else if viewModel.standard {
                 Spacer(minLength: 0)

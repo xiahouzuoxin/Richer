@@ -7,7 +7,7 @@ struct LaneRow: View {
     let rerun: () -> Void
     let follow: () -> Void
     let busy: Bool
-    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
+    @Environment(\.chatTextSize) private var size
 
     var body: some View {
         let task = lane.session

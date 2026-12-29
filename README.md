@@ -74,13 +74,13 @@ Drag files onto the window or menu bar icon, click **＋**, paste with **⌘V** 
 
 ### Plugins
 
-Open **Settings → Plugins → Discover**. Connect **Search & read the web** to use [Parallel](https://docs.parallel.ai/integrations/agent-frameworks) for public queries and pages. Requests go to Parallel and anonymous usage has rate limits. **Browser automation** downloads a verified [agent-browser](https://github.com/vercel-labs/agent-browser) binary and can open a visible tab in your own Chrome. Background interactions use an isolated session for one site per turn. **Apple Shortcuts** exposes only the shortcuts you select.
+Fresh installs enable **Search & read the web**, **Browser automation**, **Cua Driver** and **Local Shell**. Upgrades preserve your choices. Browser and desktop helpers download only when needed. **Search & read the web** uses [Parallel](https://docs.parallel.ai/integrations/agent-frameworks) for public queries and pages. Requests go to Parallel and anonymous usage has rate limits. **Browser automation** downloads a verified [agent-browser](https://github.com/vercel-labs/agent-browser) binary and can open a visible tab in your own Chrome. Background interactions use an isolated session for one site per turn. **Apple Shortcuts** exposes only the shortcuts you select.
 
 Use **Installed** to disable or remove a plugin. Existing MCP connections and their credentials stay in place. **Add plugin** also accepts HTTPS server definitions from a local or remote mcp.json file. Install reusable instructions from SKILL.md and manage them under **Skills**.
 
 **Approve for me** is on by default in **Settings → Plugins → Installed**. The current model independently reviews each proposed call against the request, recent context, target and risk. High-risk and uncertain calls need confirmation. CLI agents manage their native permissions. When they use a Richer plugin, the same setting applies and the default Richer model handles review.
 
-**Discover** can detect or install [Cua Driver](https://github.com/trycua/cua/blob/main/libs/cua-driver/README.md) and [Desktop Commander MCP](https://github.com/wonderwhy-er/DesktopCommanderMCP). Use **Install** once. Richer resolves apps by name and uses the attached project folder. **Access** lets you block apps or limit the target. See [connection and permission details](docs/connections.md).
+**Settings → Plugins → Discover** can reinstall [Cua Driver](https://github.com/trycua/cua/blob/main/libs/cua-driver/README.md) and [Desktop Commander MCP](https://github.com/wonderwhy-er/DesktopCommanderMCP). Use **Install** once. Richer resolves apps by name and uses the attached project folder. **Access** lets you block apps or limit the target. See [connection and permission details](docs/connections.md).
 
 In **Settings → Plugins → Add plugin**, add a trusted Streamable HTTP or stdio server. You can also paste an HTTPS MCP address into **Discover** and click **Install**. Use **Connect** on the installed row to check the connection. For HTTP, enter a bearer token or follow **Sign in with browser** when the server offers OAuth.
 

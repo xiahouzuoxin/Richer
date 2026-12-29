@@ -22,7 +22,7 @@ struct ChatGPTProvider: LLMClient {
                         body["parallel_tool_calls"] = false
                     }
                     if !instructions.isEmpty { body["instructions"] = instructions }
-                    http.httpBody = try JSONSerialization.data(withJSONObject: body)
+                    http.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
                     var completed = false
                     for try await line in StreamingClient().bytes(for: http, format: .sse) {
                         try Task.checkCancellation()

@@ -22,15 +22,13 @@ struct ClaudeProvider: LLMClient {
                         case .event(let name):
                             currentEvent = name
                         case .data(let payload):
-                            if !request.tools.isEmpty { try calls.read(Data(payload.utf8), format: .claude) }
+                            let root = try calls.read(Data(payload.utf8),format:.claude,tools:!request.tools.isEmpty)
                             if currentEvent == "message_start",
-                               let root = try? JSONSerialization.jsonObject(with:Data(payload.utf8)) as? [String:Any],
                                let message = root["message"] as? [String:Any], let model = message["model"] as? String {
                                 continuation.yield(TextDelta(text:"",model:model))
                             } else if currentEvent == "content_block_delta" {
-                                if let data = payload.data(using: .utf8),
-                                   let evt = try? JSONDecoder().decode(ContentBlockDelta.self, from: data),
-                                   let text = evt.delta.text, !text.isEmpty {
+                                if let delta = root["delta"] as? [String:Any],
+                                   let text = delta["text"] as? String, !text.isEmpty {
                                     continuation.yield(TextDelta(text: text))
                                 }
                             } else if currentEvent == "message_stop" {
@@ -76,7 +74,7 @@ struct ClaudeProvider: LLMClient {
         if !systemMessages.isEmpty { body["system"] = systemMessages }
 
         if !req.tools.isEmpty { body["tools"] = try req.wireTools(.claude) }
-        urlReq.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
+        urlReq.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
         return urlReq
     }
 
@@ -84,10 +82,4 @@ struct ClaudeProvider: LLMClient {
         let lower = model.lowercased()
         return lower.contains("opus-4-7")
     }
-}
-
-private struct ContentBlockDelta: Decodable {
-    let type: String
-    let delta: Delta
-    struct Delta: Decodable { let type: String?; let text: String? }
 }

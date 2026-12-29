@@ -55,6 +55,8 @@ build/SpeechOutputTests
 
 ## Native benchmarks
 
+See the [0.4.1 performance review](performance.md) for baseline measurements, constraints and remaining costs.
+
 These tests open real windows. Leave the keyboard and mouse idle while they run.
 
 ```sh

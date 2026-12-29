@@ -32,11 +32,14 @@ struct StreamingText: NSViewRepresentable {
     func updateNSView(_ view: NSTextView, context: Context) {
         let cache = context.coordinator
         guard let storage = view.textStorage, cache.size != size || cache.previous != text else { return }
-        let append = cache.size == size && text.utf8.starts(with: cache.previous.utf8)
+        let offset = cache.previous.utf8.count
+        let append = cache.size == size && offset <= text.utf8.count && text.utf8.starts(with:cache.previous.utf8)
         let start = append ? storage.length : 0
+        // Decode only the new UTF-8 suffix. Bridging the full transcript to
+        // NSString for each update transcodes the entire prefix to UTF-16.
+        let suffix = append ? String(decoding:text.utf8.dropFirst(offset),as:UTF8.self) : text
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 4
-        let suffix = append ? (text as NSString).substring(from: start) : text
         storage.replaceCharacters(in: NSRange(location: start, length: storage.length - start),
             with: NSAttributedString(string: suffix, attributes: [
                 .font: NSFont.systemFont(ofSize: CGFloat(size)), .foregroundColor: NSColor.labelColor,

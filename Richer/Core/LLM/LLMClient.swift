@@ -63,6 +63,34 @@ struct FunctionSpec: Sendable {
     let name: String
     let hint: String
     let schema: String
+    // JSONSerialization returns immutable JSON containers by default. Only
+    // internally decoded objects are shared across turns of this request.
+    private final class Parsed: @unchecked Sendable {
+        let value: Any
+        init(_ json:String) throws { value = try JSONSerialization.jsonObject(with:Data(json.utf8)) }
+    }
+    private let parsed: Parsed?
+
+    init(name:String,hint:String,schema:String) {
+        self.name = name
+        self.hint = hint
+        self.schema = schema
+        parsed = nil
+    }
+
+    init(discovered name:String,hint:String,json:String) throws {
+        self.name = name
+        self.hint = hint
+        let decoded = try Parsed(json)
+        let data = try JSONSerialization.data(withJSONObject:decoded.value,options:.withoutEscapingSlashes)
+        schema = String(decoding:data,as:UTF8.self)
+        parsed = data.count <= 4096 ? decoded : nil
+    }
+
+    func parameters() throws -> Any {
+        if let parsed { return parsed.value }
+        return try JSONSerialization.jsonObject(with:Data(schema.utf8))
+    }
 }
 struct FunctionCall: Sendable, Equatable {
     let id: String
@@ -113,20 +141,19 @@ extension LLMRequest {
             if message.role == .system && (format == .claude || format == .responses) { return nil }
             var row: [String: Any] = ["role": message.role.rawValue, "content": message.content]
             guard i == last, !images.isEmpty else { return row }
-            let encoded = images.map { $0.base64EncodedString() }
             if format == .ollama {
-                row["images"] = encoded
+                row["images"] = images.map { $0.base64EncodedString() }
                 return row
             }
             var parts: [[String: Any]] = [["type": format == .responses ? "input_text" : "text", "text": message.content]]
-            for data in encoded {
-                let mime = data.hasPrefix("iVBORw0KGgo") ? "image/png" : "image/jpeg"
-                let url = "data:\(mime);base64," + data
-                switch format {
-                case .responses: parts.append(["type": "input_image", "image_url": url])
-                case .chat: parts.append(["type": "image_url", "image_url": ["url": url]])
-                case .claude: parts.append(["type": "image", "source": ["type":"base64", "media_type":mime, "data": data]])
-                case .ollama: break
+            for image in images {
+                let mime = image.chatImageType
+                if format == .claude {
+                    parts.append(["type":"image","source":["type":"base64","media_type":mime,"data":image.base64EncodedString()]])
+                } else {
+                    let url = "data:\(mime);base64," + image.base64EncodedString()
+                    if format == .responses { parts.append(["type":"input_image","image_url":url]) }
+                    else { parts.append(["type":"image_url","image_url":["url":url]]) }
                 }
             }
             row["content"] = parts
@@ -137,7 +164,7 @@ extension LLMRequest {
 
     func wireTools(_ format: WireFormat) throws -> [[String: Any]] {
         try tools.map { spec in
-            let schema = try JSONSerialization.jsonObject(with: Data(spec.schema.utf8))
+            let schema = try spec.parameters()
             var fn: [String: Any] = ["name": spec.name, "description": spec.hint]
             fn[format == .claude ? "input_schema" : "parameters"] = schema
             switch format {
@@ -153,18 +180,22 @@ extension LLMRequest {
 
     private func toolMessages(_ format: WireFormat) -> [[String: Any]] {
         var rows = [[String: Any]]()
+        rows.reserveCapacity(exchanges.count * 2)
         for exchange in exchanges {
             let call = exchange.call
-            let args = (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8))) ?? [:]
+            // Chat and Responses accept the original JSON string.
+            func argumentsObject() -> Any {
+                (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8))) ?? [:]
+            }
             switch format {
             case .responses:
                 rows.append(["type":"function_call","call_id":call.id,"name":call.name,"arguments":call.arguments])
                 rows.append(["type":"function_call_output","call_id":call.id,"output":exchange.output])
             case .claude:
-                rows.append(["role":"assistant","content":[["type":"tool_use","id":call.id,"name":call.name,"input":args]]])
+                rows.append(["role":"assistant","content":[["type":"tool_use","id":call.id,"name":call.name,"input":argumentsObject()]]])
                 rows.append(["role":"user","content":[["type":"tool_result","tool_use_id":call.id,"content":exchange.output,"is_error":exchange.failed]]])
             case .chat, .ollama:
-                let arguments: Any = format == .ollama ? args : call.arguments
+                let arguments: Any = format == .ollama ? argumentsObject() : call.arguments
                 let function: [String:Any] = ["name":call.name, "arguments":arguments]
                 rows.append(["role":"assistant","content":"","tool_calls":[["id":call.id,"type":"function","function":function]]])
                 var result: [String:Any] = ["role":"tool","content":exchange.output]

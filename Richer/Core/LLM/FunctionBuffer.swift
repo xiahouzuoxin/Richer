@@ -10,8 +10,12 @@ struct FunctionBuffer {
     }
     private var parts: [Int: Fragment] = [:]
 
-    mutating func read(_ data: Data, format: LLMRequest.WireFormat) throws {
-        guard let event = try JSONSerialization.jsonObject(with: data) as? Object else { return }
+    /// Parse each event once for both text and tool fragments. Only streams
+    /// that advertised tools may accumulate calls. Malformed tool data fails closed.
+    @discardableResult
+    mutating func read(_ data: Data, format: LLMRequest.WireFormat, tools: Bool = true) throws -> Object {
+        if !tools { return (try? JSONSerialization.jsonObject(with:data) as? Object) ?? [:] }
+        guard let event = try JSONSerialization.jsonObject(with: data) as? Object else { return [:] }
         if event["error"] != nil { throw LLMError.decoding("Tool stream failed.") }
         if format == .claude {
             let index = event["index"] as? Int ?? 0
@@ -28,7 +32,7 @@ struct FunctionBuffer {
             let delta = (choice?["delta"] ?? event["message"]) as? Object
             for (i, tool) in (delta?["tool_calls"] as? [Object] ?? []).enumerated() {
                 let index = tool["index"] as? Int ?? i
-                var part = parts[index] ?? Fragment()
+                var part = parts.removeValue(forKey:index) ?? Fragment()
                 if let id = tool["id"] as? String { part.id = id }
                 if format == .ollama && part.id.isEmpty { part.id = UUID().uuidString }
                 if let fn = tool["function"] as? Object {
@@ -42,6 +46,7 @@ struct FunctionBuffer {
         guard parts.count <= 16, parts.values.allSatisfy({ $0.arguments.utf8.count < 64000 && $0.name.utf8.count <= 256 }) else {
             throw LLMError.decoding("Oversized tool call.")
         }
+        return event
     }
 
     private static func encoded(_ input: Object) throws -> String {

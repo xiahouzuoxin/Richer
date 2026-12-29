@@ -100,8 +100,10 @@ final class MCPClient {
     }
     deinit { session?.invalidateAndCancel() }
 
-    static func json(_ value: Any) throws -> String {
-        String(decoding: try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]), as: UTF8.self)
+    static func json(_ value: Any, compact: Bool = false) throws -> String {
+        var options: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes]
+        if !compact { options.insert(.prettyPrinted) }
+        return String(decoding: try JSONSerialization.data(withJSONObject:value,options:options), as: UTF8.self)
     }
 
     static func arguments(_ text: String) throws -> Object {
@@ -207,7 +209,7 @@ final class MCPClient {
     static func content(_ reply: Object) throws -> String {
         let text: String
         if let structured = reply["structuredContent"] as? Object {
-            text = try Self.json(structured)
+            text = try Self.json(structured,compact:true)
         } else {
             let blocks = reply["content"] as? [Object] ?? []
             text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")

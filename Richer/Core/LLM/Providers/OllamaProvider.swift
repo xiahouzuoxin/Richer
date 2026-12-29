@@ -17,12 +17,14 @@ struct OllamaProvider: LLMClient {
                         if Task.isCancelled { break }
                         guard case .raw(let json) = line else { continue }
                         guard let data = json.data(using: .utf8) else { continue }
-                        if !request.tools.isEmpty { try calls.read(data, format: .ollama) }
-                        if let chunk = try? JSONDecoder().decode(OllamaChatChunk.self, from: data) {
-                            if let text = chunk.message?.content, !text.isEmpty {
-                                continuation.yield(TextDelta(text: text, model:chunk.model))
-                            }
-                            if chunk.done == true { complete = true; break }
+                        let chunk = try calls.read(data,format:.ollama,tools:!request.tools.isEmpty)
+                        if let message = chunk["message"] as? [String:Any],
+                           let text = message["content"] as? String, !text.isEmpty {
+                            continuation.yield(TextDelta(text:text,model:chunk["model"] as? String))
+                        }
+                        if let done = chunk["done"] as? NSNumber, CFGetTypeID(done) == CFBooleanGetTypeID(), done.boolValue {
+                            complete = true
+                            break
                         }
                     }
                     for call in try calls.finish(complete: complete) { continuation.yield(call) }
@@ -48,14 +50,7 @@ struct OllamaProvider: LLMClient {
             "options": ["temperature": req.temperature]
         ]
         if !req.tools.isEmpty { body["tools"] = try req.wireTools(.ollama) }
-        urlReq.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
+        urlReq.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
         return urlReq
     }
-}
-
-private struct OllamaChatChunk: Decodable {
-    let model: String?
-    let message: Message?
-    let done: Bool?
-    struct Message: Decodable { let role: String?; let content: String? }
 }

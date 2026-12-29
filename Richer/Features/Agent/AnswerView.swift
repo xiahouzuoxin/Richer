@@ -7,6 +7,20 @@ enum ChatText {
     static let defaultSize = 16
 }
 
+// Observe defaults at each window root, not once per message and table block.
+private enum TextSizeKey: EnvironmentKey { static let defaultValue = ChatText.defaultSize }
+private enum AutomaticAnswerKey: EnvironmentKey { static let defaultValue = true }
+extension EnvironmentValues {
+    var chatTextSize: Int {
+        get { self[TextSizeKey.self] }
+        set { self[TextSizeKey.self] = newValue }
+    }
+    var automaticAnswer: Bool {
+        get { self[AutomaticAnswerKey.self] }
+        set { self[AutomaticAnswerKey.self] = newValue }
+    }
+}
+
 enum AnswerFormat {
     case plain, rich(AttributedString), code(String)
 
@@ -37,8 +51,8 @@ enum AnswerFormat {
 struct AnswerView: View {
     let source: String
     var streaming = false
-    @AppStorage("richer.markdown") private var automatic = true
-    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
+    @Environment(\.automaticAnswer) private var automatic
+    @Environment(\.chatTextSize) private var size
 
     var body: some View {
         if automatic, let blocks = AnswerTable.blocks(source, streaming: streaming) {
@@ -64,8 +78,8 @@ struct AnswerView: View {
 private struct AnswerParagraph: View {
     let source: String
     var streaming: Bool = false
-    @AppStorage("richer.markdown") private var automatic = true
-    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
+    @Environment(\.automaticAnswer) private var automatic
+    @Environment(\.chatTextSize) private var size
     private struct RenderKey: Equatable {
         let source: String
         let size: Int

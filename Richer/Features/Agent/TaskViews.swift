@@ -326,7 +326,7 @@ enum OriginalAttachment {
 }
 
 private struct QuestionBubble: View {
-    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
+    @Environment(\.chatTextSize) private var size
     let turn: ChatSession.Turn
 
     var body: some View {

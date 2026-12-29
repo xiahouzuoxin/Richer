@@ -242,11 +242,6 @@ final class ProviderStore {
         return key
     }
 
-    func activeClient() throws -> (LLMClient, ProviderConfig) {
-        guard let provider = activeProvider else { throw LLMError.noActiveProvider }
-        return (try makeClient(for: provider), provider)
-    }
-
     private func load() {
         if let data = defaults.data(forKey: storageKey),
            let decoded = try? JSONDecoder().decode([ProviderConfig].self, from: data) {

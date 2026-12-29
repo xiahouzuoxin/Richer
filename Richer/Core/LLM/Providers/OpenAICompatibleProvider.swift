@@ -19,8 +19,8 @@ struct OpenAICompatibleProvider: LLMClient {
                         guard case .data(let payload) = line else { continue }
                         if payload == "[DONE]" { complete = true; break }
                         guard let data = payload.data(using: .utf8) else { continue }
-                        if !request.tools.isEmpty { try calls.read(data, format: .chat) }
-                        for part in Self.parts(data) { continuation.yield(part) }
+                        let event = try calls.read(data,format:.chat,tools:!request.tools.isEmpty)
+                        for part in Self.parts(event) { continuation.yield(part) }
                     }
                     for call in try calls.finish(complete: complete) { continuation.yield(call) }
                     continuation.finish()
@@ -49,13 +49,12 @@ struct OpenAICompatibleProvider: LLMClient {
         ].compactMapValues { $0 is NSNull ? nil : $0 }
 
         if !req.tools.isEmpty { body["tools"] = try req.wireTools(.chat) }
-        urlReq.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
+        urlReq.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
         return urlReq
     }
 
-    static func parts(_ data: Data) -> [TextDelta] {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let choices = root["choices"] as? [[String: Any]],
+    static func parts(_ root:[String:Any]) -> [TextDelta] {
+        guard let choices = root["choices"] as? [[String: Any]],
               let delta = (choices.first?["delta"] ?? choices.first?["message"]) as? [String: Any] else { return [] }
         var parts: [TextDelta] = []
         if let text = delta["content"] as? String, !text.isEmpty { parts.append(.init(text: text)) }

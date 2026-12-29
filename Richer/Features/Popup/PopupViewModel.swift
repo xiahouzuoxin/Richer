@@ -33,7 +33,6 @@ final class PopupViewModel {
         get { session.error }
         set { session.error = newValue }
     }
-    var providerLabelInUse: String { session.lastProvider?.label ?? "" }
     var targetOverride: String? { input.targetOverride }
     var sourceOverride: String? { input.sourceOverride }
     var providerCanWriteWordbook: Bool {

@@ -1429,6 +1429,11 @@ extension AgentTests {
         else { fatalError("Sparse table") }
         precondition(sparse.rows == [["", "中文", "32%"], ["x", "", "—"]])
         precondition(sparse.alignment(1) == .center && sparse.alignment(2) == .trailing)
+        for newline in ["\n","\r\n","\u{2028}","\u{85}"] {
+            let source = ["| 名称 | B |","|---|---|","| 👩‍💻 | x\\|y |"].joined(separator:newline)
+            guard case .table(let parsed) = AnswerTable.blocks(source)?.first else { fatalError("Missing table") }
+            precondition(parsed.rows == [["👩‍💻","x|y"]])
+        }
         precondition(AnswerTable.blocks("A|B\n--|--::\n1|2") == nil)
         precondition(AnswerTable.blocks("A | B\n---|---|---\n1|2") == nil)
         print("PASS: mixed prose, multiple tables, numeric alignment, escaped pipes, blank cells and code fences")
@@ -1442,7 +1447,7 @@ extension AgentTests {
         precondition(links.count == 2 && links[0].url?.host == "example.org" && links[1].text == "B")
         let mixedParts: [[String: Any]] = [["text": "first"], ["image_url": ["url": uri]], ["text": "last"]]
         let chunk = try JSONSerialization.data(withJSONObject: ["choices": [["delta": ["content": mixedParts]]]])
-        let events = OpenAICompatibleProvider.parts(chunk)
+        let events = OpenAICompatibleProvider.parts(try JSONSerialization.jsonObject(with:chunk) as! [String:Any])
         precondition(events.count == 3 && events[0].text == "first" && events[1].image != nil && events[2].text == "last")
         print("PASS: OpenAI-compatible content array and opt-in HTTPS image placeholders")
         let mixed = "before![test](" + uri + ")middle" + VisualAnswer.marker + "end"
@@ -2243,6 +2248,21 @@ extension AgentTests {
             let functions = try req.wireTools(format)
             precondition(wire.count == 3 && JSONSerialization.isValidJSONObject(wire) && functions.count == 1)
         }
+        let structured: [String:Any] = ["name":"中文\nabc","rows":[1,2,3],"url":"https://example.org"]
+        let compact = try MCPClient.content(["structuredContent":structured])
+        let decodedObject = try JSONSerialization.jsonObject(with:Data(compact.utf8)) as! NSDictionary
+        precondition(!compact.contains("\n") && decodedObject.isEqual(to:structured))
+        let spec = try FunctionSpec(discovered:"demo",hint:"Sample",json:#"{"type":"object","properties":{"url":{"type":"string"}}}"#)
+        req.tools = [spec]
+        for format in [LLMRequest.WireFormat.responses,.claude,.chat,.ollama] {
+            let tools = try req.wireTools(format)
+            precondition(JSONSerialization.isValidJSONObject(tools))
+        }
+        var textOnly = FunctionBuffer()
+        let event = try textOnly.read(Data(#"{"message":{"content":"ok","tool_calls":[{"function":{"name":"unexpected"}}]}}"#.utf8),format:.ollama,tools:false)
+        let noCalls = try textOnly.finish(complete:true)
+        precondition(event["message"] != nil && noCalls.isEmpty)
+        print("PASS: compact structured result round trip, shared schemas, tool-free stream isolation")
         var buffer = FunctionBuffer()
         try buffer.read(Data(#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"x","function":{"name":"fn","arguments":"{"}}]}}]}"#.utf8),format:.chat)
         precondition((try? buffer.finish(complete:false)) == nil)

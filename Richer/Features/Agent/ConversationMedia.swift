@@ -151,7 +151,7 @@ struct AnswerContent: View {
 struct LinkedAnswer: View {
     let text: String
     var streaming = false
-    @AppStorage("richer.markdown") private var automatic = true
+    @Environment(\.automaticAnswer) private var automatic
     struct Part {
         let text: String
         let url: URL?
@@ -193,7 +193,7 @@ struct LinkedAnswer: View {
                 }
                 if !block.after.isEmpty { AnswerView(source: block.after, streaming: streaming) }
             }
-        } else if streaming || !automatic || !text.utf8.contains(58) {
+        } else if streaming || !automatic || !text.utf8.contains(58) || !text.contains("https://") {
             AnswerView(source: text, streaming: streaming)
         } else {
             let parts = Self.split(text)

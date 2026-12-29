@@ -87,7 +87,7 @@ import Network
             rows.append(["name":name,"description":hint,"inputSchema":try JSONSerialization.jsonObject(with:Data(tool.schema.utf8))])
             tools[name] = (client,tool)
         }
-        let value = try MCPClient.json(rows)
+        let value = try MCPClient.json(rows,compact:true)
         discovered[index] = value
         return value
     }

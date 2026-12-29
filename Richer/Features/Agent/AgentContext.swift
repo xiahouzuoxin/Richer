@@ -58,9 +58,12 @@ enum AgentContext {
             request.exchanges[i].output = shorter
             used -= estimate(old) - estimate(shorter)
         }
-        while used > limit && request.messages.count > protected + 1 {
-            used -= estimate(request.messages.remove(at:protected).content)
+        var end = protected
+        while used > limit && end + 1 < request.messages.count {
+            used -= estimate(request.messages[end].content)
+            end += 1
         }
+        if end > protected { request.messages.removeSubrange(protected..<end) }
         guard used <= limit else { throw TaskIssue("Context budget reached. Narrow the request or start a new task.") }
     }
 }

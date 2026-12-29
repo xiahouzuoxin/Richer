@@ -1,8 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Find files": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "查找文件"}}}},
-    "Search indexed names in your home folder. Always asks before sharing matching paths.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在个人目录中搜索已索引的文件和文件夹名称。每次共享匹配路径前都会询问你。"}}}},
+    "Local files": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "本地文件"}}}},
+    "Find files by name and read documents by path. Sharing paths and sharing text require separate confirmation.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "按名称查找文件，按路径读取文档。共享路径和共享正文需要分别确认。"}}}},
+    "Read these documents and share extracted text with the model": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "读取以下文档并将提取的正文发送给模型"}}}},
     "Home folder (~) · Share matching file and folder paths only": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "个人目录 (~) · 仅共享匹配的文件和文件夹路径"}}}},
     "Allow read for this task": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "本次任务允许此读取"}}}},
     "Use an exact app name or bundle ID. Check access in Plugins.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请使用准确的应用名称或标识符，并检查插件的访问设置。"}}}},

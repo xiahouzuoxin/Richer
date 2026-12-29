@@ -98,6 +98,11 @@ actor MaterialReader {
             defer { try? handle.close() }
             data = try handle.read(upToCount: Self.maxBytes + 1) ?? Data()
         }
+        return try await extract(item,data:data,limit:limit,previous:previous)
+    }
+
+    func extract(_ source:Material, data:Data, limit:Int, previous:Material?) async throws -> Material {
+        var item = source
         try Task.checkCancellation()
         guard data.count <= Self.maxBytes else { throw TaskIssue(String(localized: "File exceeds 20 MB.")) }
         item.bytes = data.count

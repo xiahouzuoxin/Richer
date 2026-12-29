@@ -12,7 +12,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .fileSearch: String(localized:"Find files")
+        case .fileSearch: String(localized:"Local files")
         case .web: String(localized:"Search & read the web")
         case .browser: String(localized:"Browser automation")
         case .cua: "Cua Driver"
@@ -32,7 +32,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     }
     var summary: String {
         switch self {
-        case .fileSearch: String(localized:"Search indexed names in your home folder. Always asks before sharing matching paths.")
+        case .fileSearch: String(localized:"Find files by name and read documents by path. Sharing paths and sharing text require separate confirmation.")
         case .web: String(localized:"Parallel · Search public information and read pages. Queries and URLs go to Parallel.")
         case .browser: String(localized:"Open visible Chrome tabs or interact with one site in a separate private session.")
         case .cua: String(localized:"Open apps, inspect windows and edit controls. Requires Accessibility access.")
@@ -89,7 +89,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
 extension MCPServer {
     var capability: String {
         switch plugin {
-        case .fileSearch: "Search local Mac home directory for file and folder names with Spotlight. Asks for access on call."
+        case .fileSearch: "Find local names or read documents by exact home path with separate confirmation."
         case .web: "Parallel: search current public information or read public URLs. Cite source links."
         case .browser: "Open visible Chrome tabs for the user or inspect a website in an isolated browser."
         case .cua: "Inspect and operate windows of " + (desktop?.targetName ?? "Mac apps by name or bundle ID. Switch apps using list_windows(app).")

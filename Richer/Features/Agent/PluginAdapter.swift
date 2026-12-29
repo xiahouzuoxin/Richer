@@ -5,7 +5,7 @@ extension MCPServer {
     // requests credentials or contacts a remote service.
     var localCatalog: [MCPTool]? {
         switch plugin {
-        case .fileSearch: [LocalNameSearch.tool]
+        case .fileSearch: [LocalNameSearch.tool, LocalDocumentRead.tool]
         case .browser: BrowserTurn.tools
         case .shortcut: [ShortcutChoice.tool]
         case .cua: DesktopPlugin.tools(.cua)
@@ -13,6 +13,7 @@ extension MCPServer {
         default: nil
         }
     }
+    var approvalSource: String { plugin == .fileSearch ? displayName : endpoint }
     var exposesDirectTool: Bool { plugin == .fileSearch }
 
     func adaptCatalog(_ discovered:[MCPTool]) -> [MCPTool] {
@@ -35,8 +36,18 @@ extension MCPClient {
     // Resolve local references before the common review, never from model-supplied paths.
     @MainActor func prepareAction(_ name:String, _ args:Object, materials:[Material] = []) throws -> String? {
         if server.plugin == .fileSearch {
+            if name == LocalDocumentRead.tool.name {
+                _ = try LocalDocumentRead(args)
+                return String(localized:"Read these documents and share extracted text with the model")
+            }
             _ = try LocalNameSearch.term(args)
             return String(localized:"Home folder (~) · Share matching file and folder paths only")
+        }
+        if server.plugin == .cua, name == "click" || name == "set_value" {
+            guard let token = args["element_token"] as? String, let snapshot = pluginState.snapshot,
+                  snapshot.matches(["pid":snapshot.pid,"element_token":token],args["window_id"] as? UInt32) else {
+                throw ToolFailure("Stale target. Call get_window_state again and use a fresh element token.")
+            }
         }
         try selectScopeIfNeeded(name,args,materials:materials)
         return reviewTarget(args)
@@ -132,7 +143,10 @@ extension MCPClient {
         send: (Object) async throws -> Object) async throws -> Object? {
         switch server.plugin {
         case .fileSearch:
-            let result = try await LocalNameSearch.run(args)
+            let result: String
+            if name == LocalDocumentRead.tool.name {
+                result = try await LocalDocumentRead(args).run()
+            } else { result = try await LocalNameSearch.run(args) }
             return ["content":[["type":"text","text":result]]]
         case .browser:
             if name == "open_in_chrome" {

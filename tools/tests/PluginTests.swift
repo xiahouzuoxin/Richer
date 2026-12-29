@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import CoreText
 @testable import Richer
 
 private struct NoNetwork: LLMClient {
@@ -277,6 +278,37 @@ private struct NoNetwork: LLMClient {
 }
 
 extension PluginTests {
+    @MainActor static func testDocuments(_ root:URL) async throws {
+        var paths = [String]()
+        for i in 1...4 {
+            let pdf = root.appendingPathComponent("Receipt-\(i).pdf")
+            var box = CGRect(x:0,y:0,width:400,height:160)
+            let context = CGContext(pdf as CFURL,mediaBox:&box,nil)!
+            for p in 1...2 {
+                context.beginPDFPage(nil)
+                context.textPosition = CGPoint(x:20,y:80)
+                let row = NSAttributedString(string:"Merchant \(i) Page \(p)",attributes:[.font:NSFont.systemFont(ofSize:16)])
+                CTLineDraw(CTLineCreateWithAttributedString(row),context)
+                context.endPDFPage()
+            }
+            context.closePDF()
+            paths.append(i == 1 ? pdf.path : "~/" + pdf.lastPathComponent)
+        }
+        let text = try await LocalDocumentRead(["paths":paths,"pages":[2,2]],root:root).run()
+        for i in 1...4 { precondition(text.contains("Merchant \(i) Page 2"),text) }
+        precondition(!text.contains("Page 1"))
+        let partial = try await LocalDocumentRead(["paths":[paths[0],"~/Missing.pdf"]],root:root).run()
+        precondition(partial.contains("Merchant 1") && partial.contains("Missing.pdf — unreadable"))
+        for bad in ["~/../a.pdf","~/Library/x.pdf","~/.ssh/key.txt","/etc/password.txt","~/x.key","~/a*.pdf"] {
+            precondition((try? LocalDocumentRead(["paths":[paths[0],bad]],root:root)) == nil)
+        }
+        let link = root.appendingPathComponent("link.pdf")
+        try FileManager.default.createSymbolicLink(atPath:link.path,withDestinationPath:paths[0])
+        let viaLink = try? await LocalDocumentRead(["paths":[link.path]],root:root).run()
+        precondition(viaLink == nil)
+        print("PASS: four synthetic PDF texts, page ranges, partial failure and link/traversal rejection")
+    }
+
     @MainActor static func testSearch() async throws {
         let server = try await PluginKind.fileSearch.install()
         let suite = "test.search." + UUID().uuidString
@@ -295,6 +327,26 @@ extension PluginTests {
         vm.inputText = "搜一下用户目录，看看有哪些Receipt"
         let plan = try vm.session.makePlan(vm)
         let ready = try await plan.runtime!.prepare(plan,client:NoNetwork(),session:vm.session)
+        let stale = MCPClient(desktop)
+        do {
+            _ = try stale.prepareAction("click",["window_id":7,"element_token":"stale:2"])
+            fatalError("Stale click should not reach approval")
+        } catch let error as ToolFailure { precondition(error.localizedDescription.contains("get_window_state")) }
+        let readPlan = try await plan.runtime!.prepare(plan,client:NoNetwork(),session:vm.session)
+        let readSpec = readPlan.requests[0].tools.first { $0.name.hasSuffix("_read_local_documents") }!
+        let paths = (1...4).map { "~/Desktop/Synthetic-\($0).pdf" }
+        var prompts = 0
+        vm.session.grantChanged = { [weak vm] in
+            guard let grant = vm?.session.grant else { return }
+            precondition(paths.allSatisfy { grant.detail.contains($0) } && grant.taskRead == nil)
+            prompts += 1
+            Task { @MainActor in vm?.session.skipPlugin(grant.id) }
+        }
+        var readRequest = readPlan.requests[0]
+        let params = try MCPClient.json(["paths":paths])
+        try await readPlan.loop!.advance([.init(id:"docs",name:readSpec.name,arguments:params)],request:&readRequest)
+        precondition(prompts == 1 && readRequest.exchanges.last?.failed == true && vm.session.toolRecords.isEmpty)
+        print("PASS: one explicit document batch prompt, denial before file access, stale click rejected before review")
         guard let loop = ready.loop else { fatalError("Missing search loop") }
         precondition(loop.isEmpty && ready.requests[0].tools.contains { $0.name.hasSuffix("_find_local_names") })
         var request = ready.requests[0]
@@ -321,6 +373,10 @@ extension PluginTests {
         print("PASS: direct name search visible in Ask, mandatory authorization and skip before execution")
         let root = try PluginProcess.directory()
         defer { try? FileManager.default.removeItem(at:root) }
+        // Foundation can shorten /private/tmp back to the /tmp symlink.
+        guard let physical = realpath(root.path,nil) else { fatalError("Missing fixture") }
+        defer { free(physical) }
+        try await testDocuments(URL(fileURLWithPath:String(cString:physical),isDirectory:true))
         let file = root.appendingPathComponent("Test-receipt.txt")
         try Data("fixture".utf8).write(to:file)
         for invalid in ["*","../Receipt","-live","A\nB"] {

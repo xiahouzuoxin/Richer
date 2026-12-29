@@ -132,7 +132,7 @@ struct ToolFailure: LocalizedError {
             defer { pendingGrant = nil }
             do {
                 let scope = title == label ? taskRead?.summary : nil
-                remember = try await session.authorize(title, detail:detail, destination:server.endpoint + " → " + destination,
+                remember = try await session.authorize(title, detail:detail, destination:server.approvalSource + " → " + destination,
                                             id:id, canSkip:true, taskRead:scope)
             } catch let error as ToolFailure {
                 declined.insert(server.id)

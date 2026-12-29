@@ -158,7 +158,7 @@ struct DesktopPlugin: Codable, Equatable {
                 spec("list_windows","List windows by exact running app name or bundle ID. Supply app to switch targets.",["app":"string"],[]),
                 spec("launch_app","Open an installed app by exact name or bundle ID, then list its windows.",["app":"string"],["app"]),
                 spec("get_window_state","Read accessibility tree only. Use an exact window ID.",["window_id":"integer"],["window_id"]),
-                spec("click","Click a token from the last window tree.",["window_id":"integer","element_token":"string"],["window_id","element_token"]),
+                spec("click","Click once. After any action call get_window_state for fresh tokens before another action.",["window_id":"integer","element_token":"string"],["window_id","element_token"]),
                 spec("set_value","Replace a field from the last window tree.",["window_id":"integer","element_token":"string","value":"string"],["window_id","element_token","value"])
             ]
         }

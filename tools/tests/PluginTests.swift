@@ -5,13 +5,13 @@ import CoreText
 private struct NoNetwork: LLMClient {
     var supportsTools:Bool { true }
     func stream(_ request:LLMRequest) -> AsyncThrowingStream<TextDelta,Error> {
-        fatalError("Home search must require human approval")
+        fatalError("Document reads require human approval")
     }
 }
 
 @main struct PluginTests {
     @MainActor static func main() async throws {
-        try await testSearch()
+        try await testLocalTools()
         let suite = "test.richer.plugins." + UUID().uuidString
         let defaults = UserDefaults(suiteName:suite)!
         defer { defaults.removePersistentDomain(forName:suite) }
@@ -309,15 +309,19 @@ extension PluginTests {
         print("PASS: four synthetic PDF texts, page ranges, partial failure and link/traversal rejection")
     }
 
-    @MainActor static func testSearch() async throws {
-        let server = try await PluginKind.fileSearch.install()
+    @MainActor static func testLocalTools() async throws {
+        var server = try await PluginKind.documents.install()
+        server.endpoint = "/usr/bin/mdfind"
+        try server.validate()
+        precondition(server.localCatalog?.map(\.name) == ["read_local_documents"])
+        let shell = try await PluginKind.shell.install()
         let suite = "test.search." + UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
         defer { prefs.removePersistentDomain(forName:suite) }
         var desktop = PluginKind.cua.preset()
         desktop.endpoint = "/usr/bin/true"
         desktop.desktop = DesktopPlugin(scope:"",digest:Data(),node:nil,nodeDigest:nil)
-        prefs.set(try JSONEncoder().encode([server,desktop]),forKey:MCPServer.key)
+        prefs.set(try JSONEncoder().encode([server,desktop,shell]),forKey:MCPServer.key)
         let store = ProviderStore(defaults:prefs)
         let config = ProviderConfig(id:UUID(),kind:.ollama,label:"Fixture",baseURL:"http://localhost:11434",defaultModel:"test",keychainKeyId:nil)
         store.add(config)
@@ -348,48 +352,113 @@ extension PluginTests {
         precondition(prompts == 1 && readRequest.exchanges.last?.failed == true && vm.session.toolRecords.isEmpty)
         print("PASS: one explicit document batch prompt, denial before file access, stale click rejected before review")
         guard let loop = ready.loop else { fatalError("Missing search loop") }
-        precondition(loop.isEmpty && ready.requests[0].tools.contains { $0.name.hasSuffix("_find_local_names") })
+        precondition(loop.isEmpty && ready.requests[0].tools.contains { $0.name.hasSuffix("_read_local_documents") })
         var request = ready.requests[0]
         let instructions = request.messages[0].content
         precondition(!instructions.contains("Spotlight") && !instructions.contains("find_local_names"))
+        precondition(!request.tools.contains { $0.name.hasSuffix("_shell") || $0.name.hasSuffix("_find_local_names") })
         let ordinary = try await loop.reconsider("Here is an answer.",request:&request)
         let retry = try await loop.reconsider("目前没有访问本机 Finder 的权限",request:&request)
         let again = try await loop.reconsider("I don't have access",request:&request)
         precondition(!ordinary && retry && !again && request.tools.contains { $0.name.hasSuffix("_launch_app") })
         precondition(request.messages[0].content == instructions && vm.session.toolRecords.isEmpty)
+        precondition(request.tools.contains { $0.name.hasSuffix("_shell") })
         print("PASS: unverified refusal expands local capabilities once with no execution or prompt changes")
-        var prompted = false
-        vm.session.grantChanged = { [weak vm] in
-            guard let grant = vm?.session.grant else { return }
-            precondition(grant.detail.contains("Receipt") && grant.detail.contains("~") && grant.taskRead == nil)
-            prompted = true
-            Task { @MainActor in vm?.session.skipPlugin(grant.id) }
-        }
-        do {
-            _ = try await loop.invoke(0,["query":"Receipt"])
-            fatalError("Skipped search must not execute")
-        } catch is ToolFailure {}
-        precondition(prompted && vm.session.toolRecords.isEmpty)
-        print("PASS: direct name search visible in Ask, mandatory authorization and skip before execution")
+        let fixture = try PluginProcess.directory()
+        defer { try? FileManager.default.removeItem(at:fixture) }
+        try await testShell(shell,fixture,vm,plan.runtime!)
         let root = try PluginProcess.directory()
         defer { try? FileManager.default.removeItem(at:root) }
         // Foundation can shorten /private/tmp back to the /tmp symlink.
         guard let physical = realpath(root.path,nil) else { fatalError("Missing fixture") }
         defer { free(physical) }
         try await testDocuments(URL(fileURLWithPath:String(cString:physical),isDirectory:true))
-        let file = root.appendingPathComponent("Test-receipt.txt")
-        try Data("fixture".utf8).write(to:file)
-        for invalid in ["*","../Receipt","-live","A\nB"] {
-            precondition((try? LocalNameSearch.term(["query":invalid])) == nil)
+    }
+}
+
+private struct ShellReviewer: LLMClient {
+    func stream(_ request:LLMRequest) -> AsyncThrowingStream<TextDelta,Error> {
+        precondition(request.tools.isEmpty && request.messages.last!.content.contains("sample.txt"))
+        return AsyncThrowingStream { $0.yield(.init(text:"ALLOW")); $0.finish() }
+    }
+}
+
+extension PluginTests {
+    @MainActor static func testShell(_ server:MCPServer,_ parent:URL,_ vm:InputViewModel,_ runtime:TaskRuntime) async throws {
+        let fm = FileManager.default
+        let sub = parent.appendingPathComponent("Project with space")
+        try fm.createDirectory(at:sub,withIntermediateDirectories:false)
+        let shell = try LocalShell(sub)
+        let root = shell.directory
+        let outside = parent.appendingPathComponent("outside.txt")
+        try Data("forbidden".utf8).write(to:outside)
+        try Data("hello\n".utf8).write(to:root.appendingPathComponent("sample.txt"))
+        try Data("secret".utf8).write(to:root.appendingPathComponent(".env"))
+        try fm.createSymbolicLink(atPath:root.appendingPathComponent("alias").path,withDestinationPath:outside.path)
+        precondition((try? LocalShell(URL(fileURLWithPath:NSHomeDirectory()))) == nil)
+        precondition((try? LocalShell.Action("shell",["command":"ls","cwd":"/"])) == nil)
+        let client = MCPClient(server)
+        let tools = try await client.connect()
+        precondition(tools.count == 2 && tools[1].requiresConfirmation)
+        let folder = Material(name:"Fixture",source:.file(root),folder:try FolderSource(root))
+        let args = ["command":"find . -name sample.txt; cat sample.txt | wc -c"]
+        let target = try client.prepareAction("shell",args,materials:[folder])
+        precondition(target?.contains(root.path) == true)
+        vm.session.lastInput = "Find sample.txt and count its bytes"
+        var prompts = 0
+        vm.session.grantChanged = { [weak vm] in
+            guard let grant = vm?.session.grant else { return }
+            prompts += 1
+            Task { @MainActor in vm?.session.skipPlugin(grant.id) }
         }
-        precondition((try? LocalNameSearch.term(["query":"Receipt","path":"/"])) == nil)
-        precondition(LocalNameSearch.match(file.path,root:root.path,query:"Receipt") == "~/Test-receipt.txt")
-        for path in ["/outside/Receipt",root.path+"/.private/Receipt",root.path+"/Library/Receipt",root.path+"/Receipt/x.txt"] {
-            precondition(LocalNameSearch.match(path,root:root.path,query:"Receipt") == nil)
+        defer { vm.session.grantChanged = nil }
+        let executor = ToolExecutor(reviewer:ShellReviewer())
+        let output = try await executor.invoke(tools[0],client:client,arguments:args,session:vm.session,destination:"Offline",runtime:runtime)
+        precondition(output.contains("sample.txt") && output.contains("6") && prompts == 0,output)
+        do {
+            _ = try await executor.invoke(tools[1],client:client,arguments:["command":"echo oops > denied"],session:vm.session,destination:"Offline",runtime:runtime)
+            fatalError("Expected manual denial")
+        } catch is ToolFailure {}
+        precondition(prompts == 1 && !fm.fileExists(atPath:root.appendingPathComponent("denied").path))
+        print("PASS: attached shell, mock independent review, manual denial before write")
+        func run(_ cmd:String,write:Bool = false,timeout:Duration = .seconds(4)) async throws -> String {
+            try await shell.run(LocalShell.Action(write ? "shell_write":"shell",["command":cmd]),timeout:timeout)
         }
-        let output = try await LocalNameSearch.run(["query":"Receipt"],root:root)
-        let hits = try MCPClient.arguments(output)["matches"] as! [String]
-        precondition(hits.allSatisfy { $0 == "~/Test-receipt.txt" })
-        print("PASS: Spotlight restricted to synthetic directory, filtered paths and safe arguments. Indexed hits:",hits.count)
+        for cmd in ["cat ../outside.txt","cat alias","cat .env","echo no > denied","echo no > ../outside.txt","echo no > alias","echo no > .env"] {
+            do { _ = try await run(cmd,write:cmd.contains("no >") && !cmd.hasSuffix("denied")); fatalError(cmd) }
+            catch let e as ToolFailure { precondition(e.localizedDescription.contains("not permitted"),e.localizedDescription) }
+        }
+        for _ in 0..<8 {
+            let out = try await run("printf abc; printf def >&2")
+            precondition(out == "abcdef",out)
+        }
+        let bg = try await run("sleep 9 & echo $!")
+        guard let pid = Int32(bg.trimmingCharacters(in:.whitespacesAndNewlines)), pid > 1 else { fatalError(bg) }
+        try await Task.sleep(for:.milliseconds(200))
+        precondition(kill(pid,0) != 0 && errno == ESRCH,"Shell left a running child")
+        print("PASS: short stdout/stderr and no surviving background sleep")
+        let wrote = try await run("echo safe > allowed && cat allowed",write:true)
+        precondition(wrote == "safe\n",wrote)
+        let out = try String(contentsOf:outside,encoding:.utf8)
+        precondition(out == "forbidden")
+        if fm.isExecutableFile(atPath:"/Library/Developer/CommandLineTools/usr/bin/python3") {
+            let git = try await run("git --version")
+            precondition(git.contains("git version"),git)
+            let network = try await run("python3 -c 'import socket; print(socket.socket().connect_ex((\"127.0.0.1\", 1)))'")
+            precondition(network.trimmingCharacters(in:.whitespacesAndNewlines) == "1",network)
+        }
+        print("PASS: real Seatbelt pipeline, read/write scope, network, dotfile, symlink and traversal checks")
+        do { _ = try await run("yes X"); fatalError("Expected size limit") }
+        catch let e as ToolFailure { precondition(e.localizedDescription.hasPrefix("Output limit"),String(e.localizedDescription.prefix(120))) }
+        do { _ = try await run("sleep 6",timeout:.milliseconds(120)); fatalError("Timeout expected") }
+        catch let e as ToolFailure { precondition(e.localizedDescription.contains("timed out"),e.localizedDescription) }
+        let job = Task { try await run("sleep 5") }
+        try await Task.sleep(for:.milliseconds(100))
+        job.cancel()
+        do { _ = try await job.value; fatalError("Expected cancellation") } catch is CancellationError {}
+        try fm.moveItem(at:root,to:parent.appendingPathComponent("moved"))
+        try fm.createDirectory(at:root,withIntermediateDirectories:false)
+        do { _ = try await run("pwd"); fatalError("Replaced folder") } catch is ToolFailure {}
+        print("PASS: output cap, timeout, cancellation and changed working folder rejection")
     }
 }

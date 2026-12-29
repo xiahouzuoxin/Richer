@@ -5,7 +5,8 @@ extension MCPServer {
     // requests credentials or contacts a remote service.
     var localCatalog: [MCPTool]? {
         switch plugin {
-        case .fileSearch: [LocalNameSearch.tool, LocalDocumentRead.tool]
+        case .documents: [LocalDocumentRead.tool]
+        case .shell: LocalShell.tools
         case .browser: BrowserTurn.tools
         case .shortcut: [ShortcutChoice.tool]
         case .cua: DesktopPlugin.tools(.cua)
@@ -13,8 +14,8 @@ extension MCPServer {
         default: nil
         }
     }
-    var approvalSource: String { plugin == .fileSearch ? displayName : endpoint }
-    var exposesDirectTool: Bool { plugin == .fileSearch }
+    var approvalSource: String { plugin == .documents || plugin == .shell ? displayName : endpoint }
+    var exposesDirectTool: Bool { plugin == .documents }
 
     func adaptCatalog(_ discovered:[MCPTool]) -> [MCPTool] {
         if plugin == .web { return discovered.filter { PluginKind.webNames.contains($0.name) } }
@@ -26,6 +27,7 @@ extension MCPServer {
 
 // Per connection. No plugin process or filesystem handle until actually needed.
 struct PluginState {
+    fileprivate var shell: LocalShell?
     fileprivate var browser: BrowserTurn?
     fileprivate var snapshot: WindowSnapshot?
     fileprivate var scopedDesktop: DesktopPlugin?
@@ -35,13 +37,15 @@ struct PluginState {
 extension MCPClient {
     // Resolve local references before the common review, never from model-supplied paths.
     @MainActor func prepareAction(_ name:String, _ args:Object, materials:[Material] = []) throws -> String? {
-        if server.plugin == .fileSearch {
-            if name == LocalDocumentRead.tool.name {
-                _ = try LocalDocumentRead(args)
-                return String(localized:"Read these documents and share extracted text with the model")
-            }
-            _ = try LocalNameSearch.term(args)
-            return String(localized:"Home folder (~) · Share matching file and folder paths only")
+        if server.plugin == .shell {
+            let action = try LocalShell.Action(name,args)
+            let shell = try pluginState.shell ?? LocalShell.choose(materials)
+            pluginState.shell = shell
+            return try shell.target(action)
+        }
+        if server.plugin == .documents {
+            _ = try LocalDocumentRead(args)
+            return String(localized:"Read these documents and share extracted text with the model")
         }
         if server.plugin == .cua, name == "click" || name == "set_value" {
             guard let token = args["element_token"] as? String, let snapshot = pluginState.snapshot,
@@ -142,11 +146,12 @@ extension MCPClient {
         connectIfNeeded: (() throws -> AgentPipe) async throws -> Void,
         send: (Object) async throws -> Object) async throws -> Object? {
         switch server.plugin {
-        case .fileSearch:
-            let result: String
-            if name == LocalDocumentRead.tool.name {
-                result = try await LocalDocumentRead(args).run()
-            } else { result = try await LocalNameSearch.run(args) }
+        case .shell:
+            guard let shell = pluginState.shell else { throw ToolFailure("Choose a working folder first.") }
+            let result = try await shell.run(LocalShell.Action(name,args))
+            return ["content":[["type":"text","text":result]]]
+        case .documents:
+            let result = try await LocalDocumentRead(args).run()
             return ["content":[["type":"text","text":result]]]
         case .browser:
             if name == "open_in_chrome" {

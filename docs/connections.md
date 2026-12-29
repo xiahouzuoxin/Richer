@@ -56,7 +56,13 @@ Approval diagnostics record elapsed time and scoped reuse. ChatGPT also reports 
 
 Opening a visible page hands the URL to your own Google Chrome. Your existing browser profile and normal history apply. Richer does not read the resulting tab. Background automation uses a separate profile that closes after the turn.
 
-**Local files** (formerly Find files) searches Spotlight by literal name in your home folder. Each search asks before sharing up to 50 matching paths. Hidden paths and Library are excluded. Unindexed or protected items may be missing. An empty result is not proof that a file does not exist.
+### Local Shell and documents
+
+Install **Local Shell** in **Settings → Plugins → Discover**. Attach one folder or select it when prompted. Pick a narrow scope such as Desktop or a project, since commands can read files in it and return output to the selected model. Whole-home access and network access are unavailable. Use a task like “Find the receipt PDFs in this folder and total the amounts.”
+
+Richer advertises the plugin without starting a process. Read-only Bash commands use **Approve for me**. A command that requests write access always requires explicit confirmation and can change or delete files in that folder. Only approve commands you understand. Each invocation starts afresh in the same folder with a minimal environment. System tools and installed Apple Command Line Tools are available. Login scripts, user packages and background sessions are excluded. Commands have a 30-second deadline and 16 KiB combined output limit. The host requires the macOS Seatbelt sandbox and never retries without it.
+
+**Local documents** keeps the document reader from Find files. Existing installations retain their ID and enabled state. Upgrading does not grant command execution. The separate Spotlight search tool is retired.
 
 Reading document content requires separate confirmation for each batch of up to eight exact home paths. Review the paths and destination before allowing it. Richer uses the attachment reader locally, including PDF text extraction and OCR for scanned pages. The default page setting applies unless a page range is supplied. Long results are excerpted. Links, undownloaded cloud placeholders and files over 20 MB are excluded. No shell or desktop automation is required to read a document.
 

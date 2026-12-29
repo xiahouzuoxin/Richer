@@ -488,6 +488,37 @@ private struct StreamFixture: LLMClient {
                 throw TaskIssue("Missing resized transcript")
             }
         }
+        show(sessions[1])
+        try await Task.sleep(for:.seconds(1))
+        guard let other = controller.window?.contentView,
+              let scroll = views(other).max(by:{ ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
+              let document = scroll.documentView else { throw TaskIssue("Missing longest chat") }
+        let clip = scroll.contentView
+        let amount = max(1,min(100, Int((document.frame.height-clip.bounds.height)/31)))
+        print("longest_wheel_points",amount)
+        for phase in ["wheel","resize"] {
+            let start = cpu()
+            let origin = clip.bounds.minY
+            var distance:CGFloat = 0
+            for i in 0..<60 {
+                if phase == "wheel" {
+                    guard let cg = CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,
+                                           wheel1:Int32(i < 30 ? amount : -amount),wheel2:0,wheel3:0),
+                          let event = NSEvent(cgEvent:cg) else { throw TaskIssue("No wheel") }
+                    scroll.scrollWheel(with:event)
+                } else {
+                    let delta = CGFloat(15 - abs(i % 30 - 15)) * 10
+                    window.setContentSize(NSSize(width:originalSize.width + delta,height:originalSize.height))
+                }
+                window.displayIfNeeded()
+                try await Task.sleep(for:.milliseconds(16))
+                distance = max(distance,abs(clip.bounds.minY-origin))
+            }
+            window.setContentSize(originalSize)
+            try await Task.sleep(for:.milliseconds(300))
+            print("longest",phase,"cpu_ms",(cpu()-start)/1000000,"KiB",footprint(),"distance",Int(distance))
+            if phase == "wheel" && distance < 10 { throw TaskIssue("Longest chat did not move") }
+        }
         window.performClose(nil)
     }
 
@@ -496,8 +527,17 @@ private struct StreamFixture: LLMClient {
         let heading = "|Date|Count|Cost|Rate|Orders|Region|Average|Channel|Change|Score|\n|---|---:|---:|---:|---:|---|---:|---|---:|---:|\n"
         let table = heading + (1...80).map { "|2026-12-\($0)|\($0)|27.45|43.6%|159|华东地区|0.5|Web|+0.6%|81|" }.joined(separator:"\n")
         let prose = String(repeating:"这是第一个测试。 **Hello** This is a fairly long paragraph to measure resizing. ",count:10)
-        let turns = (1...180).map { ChatSession.Turn(id:UUID(),question:"Sample \($0)",attachments:[],
-            skill:"Ask",skillID:"free",model:"Test",target:"",notes:"",answer:$0 % 15 == 0 ? table : prose) }
+        let distinct = CommandLine.arguments.contains("--distinct")
+        let turns = (1...180).map { index -> ChatSession.Turn in
+            let answer: String
+            if index.isMultiple(of:15) {
+                answer = distinct ? table.replacingOccurrences(of:"华东",with:"区域\(index)") : table
+            } else {
+                answer = distinct ? "\(index) " + prose : prose
+            }
+            return ChatSession.Turn(id:UUID(),question:"Sample \(index)",attachments:[],
+                skill:"Ask",skillID:"free",model:"Test",target:"",notes:"",answer:answer)
+        }
         func entry(_ name:String) -> HistoryEntry {
             HistoryEntry(kind:.agent,originalText:name,resultText:table,modeOrTargetLang:"free",providerLabel:"Test",modelID:"Test")
         }
@@ -524,6 +564,13 @@ private struct StreamFixture: LLMClient {
         guard let scroll = scrollViews(root).max(by:{ ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
               let document = scroll.documentView, document.bounds.height > 5000 else { throw TaskIssue("Missing transcript") }
         let clip = scroll.contentView
+        func tableCount(_ v:NSView) -> Int {
+            if v is NSTextView { return 1 }
+            return v.subviews.reduce(0) { $0 + tableCount($1) }
+        }
+        let visibleTables = tableCount(document)
+        print("initial_text_views",visibleTables)
+        guard visibleTables < 12 else { throw TaskIssue("All historical tables mounted") }
         // Sample only the synthetic answer area. No snapshots leave memory.
         func checkVisible(_ view: NSScrollView) throws {
             let rect = root.convert(view.bounds, from: view).insetBy(dx: 24, dy: 20)

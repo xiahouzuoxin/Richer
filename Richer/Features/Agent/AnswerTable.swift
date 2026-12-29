@@ -257,10 +257,14 @@ private extension View {
 
 // Streaming rows beyond the visible page must not invalidate TextKit layout.
 private struct TablePage: View, Equatable {
+    static func == (lhs:Self, rhs:Self) -> Bool {
+        lhs.size == rhs.size && lhs.standalone == rhs.standalone && lhs.table == rhs.table
+    }
     let table: AnswerTable
     let size: Int
 
     let standalone: Bool
+    @Environment(\.transcriptLayout) private var layout
 
     private func cell(_ value: String) -> Text {
         guard !value.contains("!["), value.contains("*") || value.contains("`") || value.contains("]("),
@@ -272,7 +276,9 @@ private struct TablePage: View, Equatable {
     var body: some View {
         let visible = table.rows
         let alignments = table.headers.indices.map(table.alignment)
-        if let sheet = TabularText(table:table, rows:visible, size:size, alignments:alignments) {
+        let native = if let layout { layout.sheet(table,size:size,alignments:alignments) }
+                     else { TabularText(table:table,rows:visible,size:size,alignments:alignments) }
+        if let sheet = native {
             SelectableSheet(sheet:sheet,standalone:standalone)
                 .fixedSize(horizontal:false,vertical:true)
                 .frame(maxWidth:sheet.width)
@@ -420,7 +426,8 @@ struct TabularText {
     }
 }
 
-private struct SelectableSheet: NSViewRepresentable {
+struct SelectableSheet: NSViewRepresentable {
+    @Environment(\.transcriptLayout) private var layout
     let sheet: TabularText
     let standalone: Bool
     final class View: NSTextView {
@@ -436,7 +443,13 @@ private struct SelectableSheet: NSViewRepresentable {
     // Let the transcript handle vertical wheels. A single AppKit clip view
     // and text view serve narrow and wide tables without nested hosting trees.
     final class HorizontalScroll: NSScrollView {
-        let text = View(frame:.zero)
+        weak var reuse: TranscriptLayout?
+        let text: View
+        init(text:View) {
+            self.text = text
+            super.init(frame:.zero)
+        }
+        required init?(coder:NSCoder) { return nil }
 
         // A SwiftUI stroke above the AppKit surface allocates a second
         // table-sized backing store. Composite the border on the clip instead.
@@ -467,7 +480,7 @@ private struct SelectableSheet: NSViewRepresentable {
     }
 
     func makeNSView(context:Context) -> HorizontalScroll {
-        let scroll = HorizontalScroll(frame:.zero)
+        let scroll = HorizontalScroll(text:layout?.takeDocument() ?? View(frame:.zero))
         scroll.wantsLayer = true
         scroll.drawsBackground = false
         scroll.hasHorizontalScroller = true
@@ -475,6 +488,7 @@ private struct SelectableSheet: NSViewRepresentable {
         scroll.hasVerticalScroller = false
         scroll.verticalScrollElasticity = .none
         scroll.borderType = .noBorder
+        scroll.reuse = layout
         let view = scroll.text
         scroll.documentView = view
         view.isEditable = false
@@ -485,6 +499,13 @@ private struct SelectableSheet: NSViewRepresentable {
         view.textContainer?.heightTracksTextView = false
         view.textContainer?.lineFragmentPadding = 0
         return scroll
+    }
+
+    static func dismantleNSView(_ scroll:HorizontalScroll, coordinator:()) {
+        guard let layout = scroll.reuse, let view = scroll.documentView as? View,
+              view.window?.firstResponder !== view else { return }
+        scroll.documentView = nil
+        layout.recycle(view)
     }
 
     func updateNSView(_ scroll:HorizontalScroll, context:Context) {

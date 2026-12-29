@@ -3,6 +3,10 @@ import SwiftUI
 /// Parse completed answers only. Keep the original string for copy, history and replay.
 enum MarkdownAnswer {
     nonisolated static func render(_ source: String, size: Int = ChatText.defaultSize) async -> AttributedString? {
+        parse(source,size:size)
+    }
+
+    nonisolated static func parse(_ source: String, size: Int) -> AttributedString? {
         // Keep plain prose (including line breaks) byte-for-byte when no formatting is present.
         guard source.rangeOfCharacter(from: CharacterSet(charactersIn: "*_~#[]>`|-+.")) != nil,
             let parsed = try? AttributedString(markdown: source) else { return nil }

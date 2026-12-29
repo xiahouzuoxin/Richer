@@ -180,13 +180,14 @@ private struct TranscriptScroll: View, Equatable {
     let session: TaskSession
     let store: ProviderStore
     @State private var nearEnd = true
+    @State private var layout = TranscriptLayout()
     @Namespace private var viewport
     @State private var end = UUID()
 
     static func liveTail(_ turns:[ChatSession.Turn]) -> Int {
         var remaining = 12000
         var count = 0
-        for turn in turns.suffix(8).reversed() {
+        for turn in turns.suffix(6).reversed() {
             remaining -= turn.answer.utf8.count + turn.question.utf8.count
             if count >= 2 && (remaining < 0 || turn.answer.utf8.count > 3000
                 || turn.inputs?.isEmpty == false || turn.pictures?.isEmpty == false) { break }
@@ -213,9 +214,10 @@ private struct TranscriptScroll: View, Equatable {
                         }
                     }
                     ForEach(turns.suffix(tail)) { turn in ChatExchange(turn: turn) }
-                    LiveExchange(session:session,store:store)
+                    LiveExchange(session:session,store:store).environment(\.transcriptLayout,nil)
                     Color.clear.frame(height: 1).id(end)
                 }
+                .environment(\.transcriptLayout,layout)
                 .padding(.horizontal, 2).padding(.vertical, 5)
                 .background {
                     if #unavailable(macOS 15) {
@@ -493,7 +495,7 @@ struct TaskResultView: View {
                     }
                 }
             } else {
-                ChatTranscript(session:session,store:store)
+                ChatTranscript(session:session,store:store).id(session.chat.id)
             }
         }.padding(.horizontal,4)
     }

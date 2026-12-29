@@ -515,6 +515,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         defer { board.releaseGlobally() }
         board.writeObjects([text as NSURL, pdf as NSURL])
         precondition(Material.pasteboard(board).map(\.name) == ["notes.md", "plan.pdf"])
+        testLayoutReuse()
         try await testPresentation(png: png, store: store)
         let oversized = folder.appendingPathComponent("large.txt")
         try Data(count: 20 * 1024 * 1024 + 1).write(to: oversized)
@@ -1526,6 +1527,43 @@ private struct EchoFixture: LLMClient {
 }
 
 extension AgentTests {
+    @MainActor static func testLayoutReuse() {
+        let metrics = AnswerTable(headers:["Name","Count"],rules:["---","---:"],
+                                  rows:(0..<12).map { ["row", String($0)] })
+        let alignments = metrics.headers.indices.map(metrics.alignment)
+        let cache = TranscriptLayout()
+        let other = TranscriptLayout()
+        cache.insert(.plain,for:"é",size:16)
+        precondition(cache.lookup("é",size:16) != nil && cache.lookup("é",size:18) == nil)
+        precondition(cache.lookup("e\u{301}",size:16) == nil && other.lookup("é",size:16) == nil)
+        for index in 0..<25 { cache.insert(.plain,for:"text \(index)",size:16) }
+        precondition(cache.lookup("é",size:16) == nil)
+        let longText = String(repeating:"字",count:3000)
+        cache.insert(.plain,for:longText,size:16)
+        precondition(cache.lookup(longText,size:16) == nil)
+        guard case .rich(let styled) = cache.prepared("**bold** text",size:16),
+              String(styled.characters) == "bold text",
+              case .code(let code) = cache.prepared("import Foundation",size:16),
+              code == "import Foundation" else { fatalError("Transcript formatting changed") }
+        precondition(cache.prepared("first\nsecond",size:16) == nil)
+        precondition(cache.prepared(String(repeating:"a",count:1281),size:16) == nil)
+        let firstSheet = cache.sheet(metrics,size:16,alignments:alignments)!
+        precondition(cache.sheet(metrics,size:16,alignments:alignments)?.body === firstSheet.body)
+        precondition(cache.sheet(metrics,size:18,alignments:alignments)?.body !== firstSheet.body)
+        let document = SelectableSheet.View(frame:.zero)
+        document.string = "test"
+        document.setSelectedRange(NSRange(location:1,length:2))
+        let wrapper = SelectableSheet.HorizontalScroll(text:document)
+        wrapper.documentView = document
+        wrapper.reuse = cache
+        cache.recycle(document)
+        precondition(cache.takeDocument() == nil)
+        SelectableSheet.dismantleNSView(wrapper,coordinator:())
+        precondition(other.takeDocument() == nil && cache.takeDocument() === document)
+        precondition(document.selectedRange().length == 0 && cache.takeDocument() == nil)
+        print("PASS: transcript layout bounds, session isolation, text size and TextKit reuse")
+    }
+
     @MainActor static func testPresentation(png: Data, store: ProviderStore) async throws {
         let vm = InputViewModel(providerStore: store, library: SkillLibrary())
         let board = NSPasteboard.withUniqueName()

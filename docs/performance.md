@@ -242,3 +242,38 @@ With four real sessions (3, 9, 2 and 2 turns), each of three passes scrolled 3,0
 A separate history replay ran the new policy first and the default policy second. After reopening, three 60-event width sweeps included a 300 ms settling period each. Default CPU times were 580/595/578 ms and space-efficient times were 582/597/582 ms. Final footprints were 120.4 and 83.0 MiB. Before reopening, closed footprints were 75.1 and 36.3 MiB. Reopen times were 506 and 515 ms. These are small samples from one machine.
 
 All 196 regression checks passed, including marked text and focus on resize. The installed signed arm64 Release started as a single process at 14.7 MiB and settled at 14.3 MiB with 0.0% CPU and zero idle wakeups in a ten-second sample. The live database passed SQLite quick_check. Cold launch measures the actual app, while history replay uses the benchmark process. Their footprints cannot be subtracted to measure leaks.
+
+## Transcript layout and AppKit reuse against 8a5c68d
+
+The retained design keeps the system scroll view and lazy message stack. Six recent short turns can remain eager within the existing byte budget. Each transcript can recycle one detached AppKit table document with no selection or first responder, three small table layouts, and up to 24 formatted paragraphs totaling at most 32 KiB of source. These limits bound the inputs, not the physical cost of attributed strings. Single-line completed paragraphs up to 1,280 UTF-8 bytes use one formatting pass. Longer or multiline cache misses still use the asynchronous renderer. The live reply bypasses the cache.
+
+A custom AppKit canvas with per-message hosting views was rejected. Its first prototype took 2,156 ms of CPU during continuous scrolling. Grouping, retaining adjacent content and custom AppKit prose cells improved it, but reversing direction was still slower. A second framework would also need to preserve native text selection, IME, accessibility, live updates and table interaction. The retained implementation shares the existing components and avoids a second event or rendering loop.
+
+### Preliminary measurements with a locked display
+
+The Mac was locked during these optimized harness runs. Results below do not establish interactive foreground performance. Both binaries exercised the same read-only history and the same 180-turn fixture with --distinct, which changes all answers and tables. The initial synthetic viewport mounted one text view out of twelve tables. The visibility and bottom anchor assertions passed. Each synthetic median includes the initial smoke test and two alternating-order runs. CPU is total process time over 60 events. Paced p95 includes a 16 ms yield. Memory is the end-of-phase physical footprint, not the peak.
+
+| Distinct synthetic workload | CPU ms before → after | Paced p95 ms before → after | MiB before → after |
+| --- | ---: | ---: | ---: |
+| Resize | 975 → 970 | 32.58 → 32.77 | 43.3 → 50.4 |
+| Scroll and reverse | 223 → 208 | 18.36 → 18.26 | 58.3 → 57.1 |
+| Continuous scroll | 376 → 309 | 18.70 → 18.19 | 53.9 → 52.4 |
+
+Resize samples ranged from 43.3 to 52.3 MiB before and 41.3 to 50.8 MiB after. The higher median needs verification on an unlocked display. Settled footprint was 47.3 → 46.4 MiB. Short idle CPU samples were 0.073% → 0.086%. No direct energy measurement was made.
+
+One run per build replayed four real sessions. The largest transcript had three turns, the longest by count had nine. The test switches across all four and separately scrolls and resizes both of those sessions.
+
+| Local history | Before | After |
+| --- | ---: | ---: |
+| Largest content, round-trip CPU median of three passes | 137 ms | 140 ms |
+| Three switches, CPU median of three passes | 326 ms | 307 ms |
+| Largest content, resize CPU median of three passes | 562 ms | 561 ms |
+| Most turns, round-trip CPU | 144 ms | 112 ms |
+| Most turns, resize CPU | 559 ms | 561 ms |
+| Footprint after third scroll | 138.9 MiB | 124.3 MiB |
+| Footprint six seconds after close | 78.0 MiB | 77.8 MiB |
+| Reopen through first layout | 510 ms | 516 ms |
+
+The resize CPU difference is too small to claim an improvement. Closed footprints in this run are higher than in the earlier allocator pass for both binaries. The cause has not been isolated. Two attempts at foreground window regression stopped at the Settings key-window assertion with the console locked. Rerun the original focus check before installing.
+
+The final candidate passed 156 checks in the independently runnable suites (97 agent and input, 49 local state and plugins, 3 writing, 2 provider, 3 Settings navigation, 2 speech). These runs do not replace the full foreground scenario. Both arm64 binaries and the signed Release bundle verified. The candidate occupied 6,812 KiB on disk compared with 6,796 KiB for the installed version.

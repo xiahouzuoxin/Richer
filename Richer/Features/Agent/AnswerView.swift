@@ -25,6 +25,10 @@ enum AnswerFormat {
     case plain, rich(AttributedString), code(String)
 
     static func detect(_ source: String, size: Int = ChatText.defaultSize) async -> AnswerFormat {
+        parse(source,size:size)
+    }
+
+    nonisolated static func parse(_ source: String, size: Int) -> AnswerFormat {
         guard !Task.isCancelled else { return .plain }
         let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= 256_000 else { return .plain }
@@ -44,7 +48,7 @@ enum AnswerFormat {
         if text.contains("![") || text.contains("://") && !text.contains("](") && !text.contains("\n") { return .plain }
         guard text.rangeOfCharacter(from: CharacterSet(charactersIn: "*_~#[]>`|-+")) != nil
             || text.range(of: #"(?m)^\s*\d+\.\s"#, options: .regularExpression) != nil else { return .plain }
-        if let styled = await MarkdownAnswer.render(source, size: size) { return .rich(styled) }
+        if let styled = MarkdownAnswer.parse(source, size: size) { return .rich(styled) }
         return .plain
     }
 }
@@ -104,6 +108,7 @@ private struct AnswerParagraph: View {
     var streaming: Bool = false
     @Environment(\.automaticAnswer) private var automatic
     @Environment(\.chatTextSize) private var size
+    @Environment(\.transcriptLayout) private var layout
     private struct RenderKey: Equatable {
         let source: String
         let size: Int
@@ -120,11 +125,16 @@ private struct AnswerParagraph: View {
                 let key = RenderKey(source: source, size: size)
                 if let rendered, rendered.key == key {
                     AnswerBody(source: source, format: rendered.format)
+                } else if let cached = layout?.prepared(source,size:size) {
+                    AnswerBody(source:source,format:cached)
                 } else {
                     AnswerBody(source: source, format: .plain)
                         .task(id: key) {
                             let next = await AnswerFormat.detect(source, size: size)
-                            if !Task.isCancelled { rendered = (key, next) }
+                            if !Task.isCancelled {
+                                layout?.insert(next,for:source,size:size)
+                                rendered = (key, next)
+                            }
                         }
                 }
             }

@@ -49,7 +49,7 @@ struct MCPServer: Identifiable, Codable, Equatable {
 
 struct MCPTool: Identifiable {
     let name: String
-    let hint: String
+    var hint: String
     let schema: String
     let readOnly: Bool
     var taskSupport: String?

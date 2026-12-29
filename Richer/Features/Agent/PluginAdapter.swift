@@ -34,6 +34,10 @@ struct PluginState {
 }
 
 extension MCPClient {
+    @MainActor func reviewTool(_ tool:MCPTool) -> MCPTool {
+        server.plugin == .shell ? pluginState.shell.reviewTool(tool) : tool
+    }
+
     // Resolve local references before the common review, never from model-supplied paths.
     @MainActor func prepareAction(_ name:String, _ args:Object, materials:[Material] = []) throws -> String? {
         if server.plugin == .shell {

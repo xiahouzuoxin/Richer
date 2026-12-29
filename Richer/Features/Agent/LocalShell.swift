@@ -5,25 +5,29 @@ import Darwin
 /// executable, sandbox profile or environment from an agent.
 struct LocalShell {
     static let binary = "/usr/bin/sandbox-exec"
-    static let tools = [spec("shell", "Read-only Bash in one attached or user-chosen folder. Use find, grep, git, Python etc. No network. Use pwd for absolute paths. 30s, bounded output.", write:false),
+    static let tools = [spec("shell", "Read-only Bash. System queries need no folder. For file operations set workspace:true to use an attached or user-selected folder. No network, 30s, bounded output.", write:false),
                         spec("shell_write", "Bash with folder writes. Requires explicit confirmation. No network. 30s, bounded output.", write:true)]
     private static func spec(_ name:String, _ hint:String, write:Bool) -> MCPTool {
-        MCPTool(name:name,hint:hint,
-            schema:#"{"type":"object","properties":{"command":{"type":"string","maxLength":4096}},"required":["command"],"additionalProperties":false}"#,
+        let option = write ? "" : #","workspace":{"type":"boolean"}"#
+        return MCPTool(name:name,hint:hint,
+            schema:#"{"type":"object","properties":{"command":{"type":"string","maxLength":4096}\#(option)},"required":["command"],"additionalProperties":false}"#,
             readOnly:!write, requiresConfirmation:write)
     }
 
     struct Action {
         let command:String
         let write:Bool
+        let needsFolder:Bool
         init(_ name:String, _ args:AgentObject) throws {
-            guard let spec = tools.first(where:{ $0.name == name }), args.count == 1,
+            guard let spec = tools.first(where:{ $0.name == name }), args.count == (args["workspace"] == nil ? 1 : 2),
+                  args["workspace"] == nil || (spec.readOnly && CFGetTypeID(args["workspace"] as CFTypeRef) == CFBooleanGetTypeID()),
                   let text = args["command"] as? String, text.utf8.count <= 4096,
                   !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
                   !text.unicodeScalars.contains(where:{ ($0.properties.generalCategory == .control && $0 != "\n" && $0 != "\t") || $0.properties.isBidiControl })
             else { throw ToolFailure("Supply one plain command up to 4096 bytes.") }
             command = text
             write = !spec.readOnly
+            needsFolder = write || args["workspace"] as? Bool == true
         }
     }
 
@@ -86,7 +90,7 @@ struct LocalShell {
         (subpath "/usr/share") (subpath "/System/Library") (subpath "/Library/Developer/CommandLineTools")
         (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random")
         (literal "/private/etc/localtime") (literal "/private/etc/gitconfig") (literal "/etc") (literal "/private/etc/paths"))
-    (allow file-read-metadata (literal "/") (literal "/usr") (literal "/Library") (literal "/Library/Developer") (literal "/private") (literal "/private/etc") (literal "/var/empty") (literal "/dev"))
+    (allow file-read-metadata (literal "/") (literal "/System/Volumes/Data") (literal "/usr") (literal "/Library") (literal "/Library/Developer") (literal "/private") (literal "/private/etc") (literal "/var/empty") (literal "/dev"))
     (allow file-write-data (literal "/dev/null"))
     (allow file-read* (subpath (param "ROOT")))
     """#

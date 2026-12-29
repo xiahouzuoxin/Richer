@@ -91,10 +91,21 @@ private struct NoNetwork: LLMClient {
         cache.remember(key())
         precondition(cache.take(key()))
         precondition(!cache.take(key()))
-        for mismatch in [key("other"),key(request:"changed"),key(args:"write"),key(destination:"elsewhere"),different] {
+        for mismatch in [key("other"),key(request:"changed"),key(destination:"elsewhere"),different] {
             cache.remember(key())
             precondition(!cache.take(mismatch) && !cache.take(key()))
         }
+        var checks = 0
+        for i in 0..<8 {
+            let read = key(args:i.isMultiple(of:2) ? "page1" : "page2")
+            if !cache.take(read) { checks += 1 }
+            cache.remember(read)
+        }
+        precondition(checks == 2)
+        precondition(!cache.take(nil) && !cache.take(key(args:"page1")))
+        for i in 0..<9 { cache.remember(key(args:String(i))) }
+        precondition(!cache.take(key(args:"0")) && cache.take(key(args:"8")))
+        print("PASS: 8 alternating exact task reads require 2 scope approvals, bounded eviction and invalidation")
         let manual = Task { @MainActor in
             try await vm.session.authorize("Read",detail:"test",destination:"fixture",taskRead:"verified")
         }
@@ -432,7 +443,26 @@ extension PluginTests {
         let client = MCPClient(server)
         let tools = try await client.connect()
         precondition(tools.count == 3 && tools[1].requiresConfirmation && tools[2].name == "read_documents")
+        var isolated = LocalShell.Session()
+        let system:AgentObject = ["command":"df -h / /System/Volumes/Data; pwd"]
+        let systemTarget = try isolated.prepare("shell",system,materials:[])
+        let stats = try await isolated.run("shell",system)
+        precondition(systemTarget != nil && stats.contains("Filesystem") && stats.contains("/System/Volumes/Data") && stats.contains("/private/var/empty"))
+        let probe = try await isolated.run("shell",["command":"cat '\(outside.path)' || echo blocked"])
+        precondition(probe.contains("blocked") && !probe.contains("forbidden"))
+        let write = try? await isolated.run("shell_write",["command":"pwd"])
+        precondition(write == nil)
+        for invalid in [1,"true",NSNull()] as [Any] {
+            precondition((try? LocalShell.Action("shell",["command":"ls","workspace":invalid])) == nil)
+        }
+        let request = try LocalShell.Action("shell",["command":"ls","workspace":true])
+        precondition(request.needsFolder)
+        print("PASS: isolated disk query with no folder prompt or user file access")
         let folder = Material(name:"Fixture",source:.file(root),folder:try FolderSource(root))
+        let scoped = try isolated.prepare("shell",["command":"ls","workspace":true],materials:[folder])
+        precondition(scoped?.contains(root.path) == true)
+        precondition(isolated.reviewTool(tools[0]).hint.contains("user-chosen folder"))
+        precondition(isolated.reviewTool(tools[1]).requiresConfirmation)
         let args = ["command":"find . -name sample.txt; cat sample.txt | wc -c"]
         let target = try client.prepareAction("shell",args,materials:[folder])
         precondition(target?.contains(root.path) == true)

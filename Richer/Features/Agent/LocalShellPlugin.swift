@@ -12,8 +12,8 @@ extension LocalShell {
         }
         var hint:String {
             switch self {
-            case .all: "Find local files, read documents (PDF, Office, OCR) and run sandboxed commands in one folder."
-            case .commands: "Find local files and run sandboxed commands in one folder."
+            case .all: "Query system status, find files, read documents (PDF, Office, OCR) and run sandboxed commands."
+            case .commands: "Query system status, find files and run sandboxed commands."
             case .documents: "Read local documents (PDF, Office, OCR) by path."
             }
         }
@@ -64,6 +64,15 @@ extension LocalShell {
 
     struct Session {
         private var workspace:LocalShell?
+        private var isolated:LocalShell?
+
+        // The planner sees both modes. Review only the resolved capabilities.
+        func reviewTool(_ tool:MCPTool) -> MCPTool {
+            guard tool.name == LocalShell.tools[0].name, workspace != nil else { return tool }
+            var resolved = tool
+            resolved.hint = "Read-only Bash in one attached or user-chosen folder. Use find, grep, git, Python etc. No network. Use pwd for absolute paths. 30s, bounded output."
+            return resolved
+        }
 
         @MainActor mutating func prepare(_ name:String,_ args:AgentObject,materials:[Material]) throws -> String? {
             if name == Documents.tool.name {
@@ -76,6 +85,14 @@ extension LocalShell {
                 return String(localized:"Read documents and share text with the model") + " · " + workspace.directory.path
             }
             let action = try Action(name,args)
+            if !action.needsFolder, workspace == nil, !materials.contains(where:{ $0.directory != nil }) {
+                let path = "/private/var/empty"
+                let shell = try isolated ?? LocalShell(URL(fileURLWithPath:path,isDirectory:true))
+                guard shell.directory.path == path else { throw ToolFailure("Unavailable system sandbox.") }
+                try shell.verify()
+                isolated = shell
+                return String(localized:"System only · Read only · No network · No user folder")
+            }
             let selected = try workspace ?? LocalShell.choose(materials)
             workspace = selected
             return try selected.target(action)
@@ -93,8 +110,12 @@ extension LocalShell {
                 try workspace?.verify()
                 return text
             }
+            let action = try Action(name,args)
+            if workspace == nil, !action.needsFolder, let isolated {
+                return "[No user folder. For files request workspace:true.]\n" + (try await isolated.run(action))
+            }
             guard let workspace else { throw ToolFailure("Choose a working folder first.") }
-            return try await workspace.run(Action(name,args))
+            return try await workspace.run(action)
         }
     }
 }

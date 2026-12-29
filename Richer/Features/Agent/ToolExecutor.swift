@@ -115,7 +115,7 @@ struct ToolFailure: LocalizedError {
                         try runtime.verify()
                         candidate = prior
                     }
-                    let verdict = await policy.evaluate(session:session,server:server,tool:tool,
+                    let verdict = await policy.evaluate(session:session,server:server,tool:client.reviewTool(tool),
                         arguments:arguments,target:target,destination:destination,canPoll:key != nil,verification:candidate?.proposal,
                         taskRead:key == nil ? taskRead?.proposal : ["sameCall":true])
                     try runtime.verify()
@@ -182,6 +182,8 @@ struct ToolFailure: LocalizedError {
                 throw ToolFailure("Observation target changed. Result discarded.")
             }
             try runtime.verify()
+            // Never carry earlier grants across a mutation, fallback or unverified call.
+            if trusted, observed != nil { cache = cached }
             cache.remember(read.key)
         }
         if trusted, let observed { observation = observed }

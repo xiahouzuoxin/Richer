@@ -73,12 +73,20 @@ struct ActionReview {
                         guard answer.utf8.count <= 64 else { return .ask }
                     }
                     guard let verdict = Verdict(rawValue:answer.trimmingCharacters(in:.whitespacesAndNewlines)),
-                          canPoll || verdict != .poll, canVerify || verdict != .verify, canRemember || verdict != .task else { return .ask }
+                          canPoll || verdict != .poll, canVerify || verdict != .verify, canRemember || verdict != .task else {
+                        NSLog("[Richer] Approval requires confirmation: invalid reply")
+                        return .ask
+                    }
+                    if verdict == .ask { NSLog("[Richer] Approval requires confirmation: reviewer decision") }
                     return verdict
-                } catch { return .ask }
+                } catch {
+                    if !Task.isCancelled { NSLog("[Richer] Approval requires confirmation: reviewer unavailable") }
+                    return .ask
+                }
             }
             group.addTask {
                 try? await Task.sleep(for:.seconds(18))
+                if !Task.isCancelled { NSLog("[Richer] Approval requires confirmation: timeout") }
                 return .ask
             }
             defer { group.cancelAll() }
@@ -119,14 +127,29 @@ struct ObservationGrant {
     }
 }
 
-/// Owned by one executor only. A miss consumes the previous scope. Only a
-/// successful, explicitly scoped action can repopulate it. Never serialized.
+/// Exact task permissions only. The executor checks out the cache for each
+/// action and returns it only after a successful, verified task read.
 struct TaskApprovalCache {
-    private var approved: ObservationGrant.Key?
+    private var approved: [ObservationGrant.Key] = []
 
-    mutating func remember(_ key: ObservationGrant.Key) { approved = key }
+    mutating func remember(_ key: ObservationGrant.Key) {
+        _ = take(key)
+        if approved.count == 8 { approved.removeFirst() }
+        approved.append(key)
+    }
+
     mutating func take(_ key: ObservationGrant.Key?) -> Bool {
-        defer { approved = nil }
-        return key != nil && approved == key
+        guard let key else { approved.removeAll(); return false }
+        if let first = approved.first,
+           first.client != key.client || first.chat != key.chat || first.turn != key.turn ||
+           first.request != key.request || first.skill != key.skill || first.destination != key.destination ||
+           first.reviewer != key.reviewer || first.privateContext != key.privateContext {
+            approved.removeAll()
+            return false
+        }
+        guard let index = approved.firstIndex(where: { $0.signature == key.signature }) else { return false }
+        guard approved[index] == key else { approved.removeAll(); return false }
+        approved.remove(at:index)
+        return true
     }
 }

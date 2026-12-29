@@ -2,7 +2,6 @@
   "sourceLanguage" : "en",
   "strings" : {
     "Agent access is separate from your shortcuts. Screenshots, microphone access and sharing captions require confirmation.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "关闭智能体调用不影响原有快捷键。智能体截图、开启麦克风或分享字幕前会请求确认。"}}}},
-    "Agent access off": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "智能体调用已关闭"}}}},
     "Allow agent access": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "允许智能体调用"}}}},
     "Native tools": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "原生工具"}}}},
     "Allow microphone and speech recognition in Privacy first.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请先在「隐私」中允许麦克风和语音识别。"}}}},
@@ -49,7 +48,7 @@
     "Advanced": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "高级"}}}},
     "Uses the attached project folder. If unclear, Richer asks you to choose one.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "自动使用作为附件添加的项目文件夹。无法确定时，Richer 会请你选择。"}}}},
     "Only choose trusted programs. They run with your macOS user permissions.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "仅选择可信程序。程序将以你的 macOS 用户权限运行。"}}}},
-    "Open Plugins → Installed and click Connect to sign in.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请前往“插件 → 已安装”，点击“连接”登录。"}}}},
+    "Select the plugin in Plugins → Installed and click Connect to sign in.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请在“插件 → 已安装”中选取对应插件，点击“连接”登录。"}}}},
     "Review each address. Imported tools use your approval settings. Existing connections are preserved.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请核对每个地址。导入的工具会遵循你的审批设置，也会保留现有连接。"}}}},
     "HTTPS MCP server URL": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "MCP 服务器的 HTTPS 地址"}}}},
     "Richer reviews plugin actions with the current model. High-risk or unclear requests need confirmation. Each CLI manages its own tools.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Richer 使用当前模型审批插件操作。高风险或无法判断的操作会请你确认。外部智能体自行管理其原生工具权限。"}}}},

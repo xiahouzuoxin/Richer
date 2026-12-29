@@ -371,9 +371,11 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         sortable.remove(created)
         precondition(sortable.list == protectedSkills)
         print("PASS: built-in skill plugins remain editable and protected, custom skills save, edit and remove")
-        let firstSkill = sortable.list[0]
-        sortable.move(fromOffsets: IndexSet(integer: 0), toOffset: sortable.list.count)
-        precondition(SkillLibrary(defaults: orderDefaults).list.last == firstSkill)
+        let firstSkill = sortable.prompts[0]
+        let dictionaryIndex = sortable.list.firstIndex { $0.id == "dictionary" }!
+        sortable.movePrompts(fromOffsets: IndexSet(integer: 0), toOffset: sortable.prompts.count)
+        let restoredOrder = SkillLibrary(defaults:orderDefaults)
+        precondition(restoredOrder.prompts.last == firstSkill && restoredOrder.list[dictionaryIndex].id == "dictionary")
         let orderedProviders = ProviderStore(defaults: orderDefaults)
         var second = config
         second.id = UUID()
@@ -1265,7 +1267,12 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             commandVM.inputText = "/"
             try await snapshot("pluginCommands",InputView(viewModel:commandVM,onPinChanged:{ _ in },onOpenHistory:{}),660,510)
             try await snapshot("pluginPicker",InputView(viewModel:commandVM,onPinChanged:{ _ in },onOpenHistory:{}).skillPicker,282,440)
-            try await snapshot("installed", PluginSettings().defaultAppStorage(uiDefaults), 650, 490, dark:true)
+            try await snapshot("installed", PluginSettings().defaultAppStorage(uiDefaults), 650, 860, dark:true)
+            for server in PluginKind.builtins where server.plugin != .dictionary {
+                try await snapshot(server.plugin!.rawValue + "Detail",PluginSettings(toolID:server.id).defaultAppStorage(uiDefaults),620,420)
+            }
+            try await snapshot("remoteDetail",PluginSettings(toolID:demoServer.id).defaultAppStorage(uiDefaults),620,420,dark:true)
+            print("PASS: shared plugin rows and native and remote detail panes in isolated settings")
             if let port = ProcessInfo.processInfo.environment["RICHER_TEST_PORT"] {
                 let connection = MCPClient(MCPServer(name: "Demo", endpoint: "http://127.0.0.1:\(port)/mcp"))
                 _ = try await connection.connect()

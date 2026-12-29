@@ -3,7 +3,7 @@ import CryptoKit
 
 struct MCPLoginRequired: LocalizedError {
     var challenge: String = ""
-    var errorDescription:String? { String(localized:"Open Plugins → Installed and click Connect to sign in.") }
+    var errorDescription:String? { String(localized:"Select the plugin in Plugins → Installed and click Connect to sign in.") }
 
     func field(_ name:String) -> String? {
         let pattern = "(?i)(?:^|[ ,])" + NSRegularExpression.escapedPattern(for:name) + "\\s*=\\s*\"([^\"]+)\""

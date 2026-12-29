@@ -142,11 +142,6 @@ final class SkillLibrary {
         }
     }
 
-    func move(fromOffsets offsets: IndexSet, toOffset destination: Int) {
-        list.move(fromOffsets: offsets, toOffset: destination)
-        persist()
-    }
-
     var prompts: [Skill] { list.filter { $0.id != "dictionary" } }
 
     func movePrompts(fromOffsets offsets: IndexSet, toOffset destination: Int) {
@@ -189,10 +184,12 @@ struct SkillEditor: View {
     var close: () -> Void
     @State private var deleting = false
     var trySkill: ((Skill) -> Void)?
+    private let dictionaryAccess: Binding<Bool>?
     init(
         library: SkillLibrary, store: ProviderStore, initial: Skill, close: @escaping () -> Void = {},
-        trySkill: ((Skill) -> Void)? = nil
+        trySkill: ((Skill) -> Void)? = nil, dictionaryAccess: Binding<Bool>? = nil
     ) {
+        self.dictionaryAccess = dictionaryAccess
         self.library = library
         self.store = store
         self.close = close
@@ -207,14 +204,13 @@ struct SkillEditor: View {
                 Spacer()
                 if item.id != "dictionary" {
                     ReorderButtons(index:library.prompts.firstIndex { $0.id == item.id },
-                                   count:library.prompts.count,move:library.move)
+                                   count:library.prompts.count,move:library.movePrompts)
+                    Button {
+                        item.id = UUID().uuidString
+                        item.name += " copy"
+                        item.direct = false
+                    } label: { Label("Duplicate", systemImage:"plus.square.on.square") }
                 }
-                Button {
-                    item.id = UUID().uuidString
-                    item.name += " copy"
-                    item.direct = false
-                } label: { Label("Duplicate", systemImage:"plus.square.on.square") }
-                .disabled(item.id == "dictionary")
                 if !item.builtin && library.list.contains(where:{ $0.id == item.id }) {
                     Button("Delete",role:.destructive) { deleting = true }
                 }
@@ -224,6 +220,9 @@ struct SkillEditor: View {
                 Section {
                     TextField("Name", text: $item.name)
                     Toggle("Enabled", isOn: $item.enabled)
+                    if item.id == "dictionary", let dictionaryAccess {
+                        Toggle("Allow agent access",isOn:dictionaryAccess).disabled(!item.enabled)
+                    }
                     if let summary = item.summary { Text(verbatim: summary).foregroundStyle(.secondary) }
                     if let origin = item.origin { Text(verbatim: origin).font(.caption).textSelection(.enabled) }
                     if let hint = item.compatibility { Text(verbatim: hint).font(.caption) }

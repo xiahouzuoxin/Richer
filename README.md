@@ -80,7 +80,7 @@ Use **Installed** to disable or remove a plugin. Existing MCP connections and th
 
 **Settings → Plugins → Discover** can reinstall [Cua Driver](https://github.com/trycua/cua/blob/main/libs/cua-driver/README.md) and [Desktop Commander MCP](https://github.com/wonderwhy-er/DesktopCommanderMCP). Use **Install** once. Richer resolves apps by name and uses the attached project folder. **Access** lets you block apps or limit the target. See [connection and permission details](docs/connections.md).
 
-In **Settings → Plugins → Add plugin**, add a trusted Streamable HTTP or stdio server. You can also paste an HTTPS MCP address into **Discover** and click **Install**. Use **Connect** on the installed row to check the connection. For HTTP, enter a bearer token or follow **Sign in with browser** when the server offers OAuth.
+In **Settings → Plugins → Add plugin**, add a trusted Streamable HTTP or stdio server. You can also paste an HTTPS MCP address into **Discover** and click **Install**. Open the installed plugin and choose **Connect** to check the connection. For HTTP, enter a bearer token or follow **Sign in with browser** when the server offers OAuth.
 
 Describe the task in chat. Richer and the integrated CLI agents can discover configured tools automatically. Review the destination and arguments when prompted. Some read-only operations can run automatically. Stopping a chat may leave a remote job running.
 

@@ -42,7 +42,7 @@ The built-in Capture, Captions and Dictionary tools run inside Richer. Agents di
 
 Under **Settings → Plugins → Add plugin → Add MCP server**, choose a name that describes the service. Agents see service names and can inspect tools as needed. Discovery may start an executable or contact the server. The temporary `richer_task` bridge gives integrated CLI agents access to Richer skills and tools without changing their global configuration.
 
-- **Streamable HTTP** accepts HTTPS or loopback HTTP with JSON and SSE responses. Richer rejects HTTP redirects and query strings in custom MCP URLs. The built-in Parallel connection uses a fixed list of search and fetch tools. Enter a bearer token or use **Installed → Connect** to discover browser authorization.
+- **Streamable HTTP** accepts HTTPS or loopback HTTP with JSON and SSE responses. Richer rejects HTTP redirects and query strings in custom MCP URLs. The built-in Parallel connection uses a fixed list of search and fetch tools. Enter a bearer token or use **Installed → your plugin → Connect** to discover browser authorization.
 - **OAuth** uses PKCE with S256. If the server requires preregistration, enter the public client ID under **Edit → OAuth**. Allow a dynamic port for `http://127.0.0.1:{port}/auth/callback`. Resource metadata must share the MCP origin. Authorization, registration and token endpoints must share the issuer origin. Verify the issuer and scopes before approving. Tokens are stored in Keychain.
 - **stdio** starts the executable under your account. Enter an absolute path and one argument per line. Arguments are stored as plain text. Keep credentials out of them.
 
@@ -70,7 +70,7 @@ Richer advertises the plugin without starting a process. Read-only Bash commands
 
 Local Shell also provides `read_documents`. It accepts one to eight paths and an optional page range. Relative paths resolve inside the same task folder as commands. **Approve for me** reviews scoped reads. Without a selected folder, reading exact home paths requires manual confirmation. Review the filenames and recipient before allowing access. Richer shares the attachment parser for PDF, Office and OCR. The default page setting applies unless a page range is supplied. Long results are excerpted. Links, undownloaded cloud placeholders and files over 20 MB are excluded.
 
-Existing Local documents and Local Shell installations merge on first launch. The enabled capabilities carry over. Choose **Plugins → Local Shell → … → Local tools** to change them. Turning the plugin off leaves direct attachments available.
+Existing Local documents and Local Shell installations merge on first launch. The enabled capabilities carry over. Choose **Plugins → Local Shell → Local tools** to change them. Turning the plugin off leaves direct attachments available.
 
 ### Optional desktop plugins
 

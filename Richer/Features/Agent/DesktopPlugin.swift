@@ -195,6 +195,31 @@ struct DesktopPlugin: Codable, Equatable {
         throw invalid
     }
 
+    // A lookup may propose a follow-up only when the app has exactly one
+    // visible normal window. Never send other window metadata to the reviewer.
+    @MainActor func singleWindow(_ args:AgentObject) -> UInt32? {
+        guard let checked = try? windowArguments("list_windows",args), let pid = checked["pid"] as? Int32,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],0) as? [AgentObject] else { return nil }
+        var candidate: UInt32?
+        for row in windows where row[kCGWindowOwnerPID as String] as? Int32 == pid &&
+            row[kCGWindowLayer as String] as? Int == 0 {
+            guard candidate == nil, let id = row[kCGWindowNumber as String] as? UInt32 else { return nil }
+            candidate = id
+        }
+        return candidate
+    }
+
+    @MainActor func windowIdentity(_ args:AgentObject) -> String? {
+        guard let checked = try? windowArguments("get_window_state",args),
+              let pid = checked["pid"] as? Int32, let id = checked["window_id"] as? UInt32,
+              let app = NSRunningApplication(processIdentifier:pid), let start = app.launchDate,
+              let rows = CGWindowListCopyWindowInfo([.optionIncludingWindow],id) as? [AgentObject],
+              let row = rows.first, row[kCGWindowOwnerPID as String] as? Int32 == pid,
+              row[kCGWindowIsOnscreen as String] as? Bool == true else { return nil }
+        let title = row[kCGWindowName as String] as? String ?? ""
+        return "\(scope):\(pid):\(start.timeIntervalSince1970):\(id):\(title.hashValue)"
+    }
+
     @MainActor func windowArguments(_ name:String,_ args:AgentObject) throws -> AgentObject {
         let invalid = ToolFailure(String(localized:"Open the selected app and inspect its window again."))
         let apps = NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.resolvingSymlinksInPath().path == scope }

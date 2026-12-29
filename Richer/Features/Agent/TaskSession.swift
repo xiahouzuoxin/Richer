@@ -139,7 +139,7 @@ final class TaskSession {
 
     var toolRecords: [ChatSession.ToolRecord] = []
     private(set) var privateTools = false
-    private var consent: CheckedContinuation<Void, Error>?
+    private var consent: CheckedContinuation<Bool, Error>?
 
     func markToolUse() {
         privateTools = true
@@ -161,20 +161,21 @@ final class TaskSession {
         pending?.resume(throwing:ToolFailure("Plugin declined. Continue without this plugin."))
     }
 
-    func authorize(_ title: String, detail: String, destination: String, id:UUID = UUID(), canSkip:Bool = false) async throws {
+    @discardableResult func authorize(_ title: String, detail: String, destination: String, id:UUID = UUID(), canSkip:Bool = false, taskRead:String? = nil) async throws -> Bool {
         try Task.checkCancellation()
         guard consent == nil else { throw TaskIssue("Another approval is pending.") }
-        try await withCheckedThrowingContinuation { continuation in
+        let remember = try await withCheckedThrowingContinuation { continuation in
             consent = continuation
-            grant = ToolGrant(id:id,title: title, detail: detail, destination: destination, canSkip:canSkip)
+            grant = ToolGrant(id:id,title: title, detail: detail, destination: destination, canSkip:canSkip,taskRead:taskRead)
         }
         try Task.checkCancellation()
+        return remember
     }
 
-    func allow(_ id: UUID) {
-        guard grant?.id == id else { return }
+    func allow(_ id: UUID, remember:Bool = false) {
+        guard grant?.id == id, !remember || grant?.taskRead != nil else { return }
         grant = nil
-        consent?.resume()
+        consent?.resume(returning:remember)
         consent = nil
     }
 

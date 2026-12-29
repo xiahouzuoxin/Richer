@@ -12,18 +12,24 @@ struct ToolFailure: LocalizedError {
     private var declined = Set<UUID>()
     private var attempts = 0
     private var grant: ObservationGrant?
+    private var cache = TaskApprovalCache()
     // This describes the last successful local observation. It grants no authority.
     private struct Readback {
         let key: ObservationGrant.Key
         let tool: MCPTool
         let arguments: Object
         let target: String
+        var summary: String {
+            let args = (try? JSONSerialization.data(withJSONObject:arguments,options:[.sortedKeys,.withoutEscapingSlashes]))
+                .map { String(decoding:$0,as:UTF8.self) } ?? ""
+            return target + " · " + tool.name + " " + args
+        }
         var proposal: Object {
             ["tool":tool.name,"args":arguments,"target":target,"description":tool.hint]
         }
     }
     private var observation: Readback?
-    func invalidateObservation() { grant = nil; observation = nil }
+    func invalidateObservation() { grant = nil; observation = nil; cache = TaskApprovalCache() }
     var completedRuns = [String: String]()
     private(set) var pendingGrant: UUID?
     let pause: (Duration) async throws -> Void
@@ -36,6 +42,7 @@ struct ToolFailure: LocalizedError {
 
     func invoke(_ tool: MCPTool, client: MCPClient, arguments: Object, session: TaskSession,
                 destination: String, runtime: TaskRuntime) async throws -> String {
+        var cached = cache
         var previous = grant
         let prior = observation
         invalidateObservation()
@@ -63,6 +70,8 @@ struct ToolFailure: LocalizedError {
         var next: ObservationGrant?
         var observed: Readback?
         var verifyAfterSuccess: Readback?
+        var taskRead: Readback?
+        var remember = false
         let intent = session.chat.pending?.question ?? session.lastInput
         let turn = session.chat.latestID
         var reused = false
@@ -83,7 +92,18 @@ struct ToolFailure: LocalizedError {
                 if let key {
                     observed = Readback(key:key,tool:tool,arguments:arguments,target:target)
                 }
-                if let key, previous?.consume(key) == true {
+                taskRead = observed
+                if key == nil, !submit, let (read,args) = client.relatedRead(tool,arguments),
+                   let identity = await client.observationScope(read,args), let label = client.reviewTarget(args) {
+                    let exact = prefix + read.name + ":" + (try MCPClient.json(args))
+                    taskRead = Readback(key:boundKey(identity,exact),tool:read,arguments:args,target:label)
+                }
+                try runtime.verify()
+                if cached.take(key) {
+                    trusted = true
+                    reused = true
+                    remember = true
+                } else if let key, previous?.consume(key) == true {
                     trusted = true
                     reused = true
                     next = previous
@@ -91,16 +111,18 @@ struct ToolFailure: LocalizedError {
                     // Only a locally attested, unchanged target can be proposed for a second action.
                     // Server-provided readOnlyHint never authorizes reuse.
                     var candidate: Readback?
-                    if key == nil, !tool.repeatableObservation, !submit, !target.isEmpty, let prior,
+                    if taskRead == nil, !tool.repeatableObservation, !submit, !target.isEmpty, let prior,
                        prior.key == boundKey(prior.key.scope,prior.key.signature),
                        await client.observationScope(prior.tool,prior.arguments) == prior.key.scope {
                         try runtime.verify()
                         candidate = prior
                     }
                     let verdict = await policy.evaluate(session:session,server:server,tool:tool,
-                        arguments:arguments,target:target,destination:destination,canPoll:key != nil,verification:candidate?.proposal)
+                        arguments:arguments,target:target,destination:destination,canPoll:key != nil,verification:candidate?.proposal,
+                        taskRead:key == nil ? taskRead?.proposal : ["sameCall":true])
                     try runtime.verify()
                     trusted = verdict != .ask
+                    remember = verdict == .task
                     if verdict == .verify { verifyAfterSuccess = candidate }
                     if verdict == .poll, let key { next = ObservationGrant(key) }
                 }
@@ -111,8 +133,9 @@ struct ToolFailure: LocalizedError {
             pendingGrant = id
             defer { pendingGrant = nil }
             do {
-                try await session.authorize(title, detail:detail, destination:server.endpoint + " → " + destination,
-                                            id:id, canSkip:true)
+                let scope = title == label ? taskRead?.summary : nil
+                remember = try await session.authorize(title, detail:detail, destination:server.endpoint + " → " + destination,
+                                            id:id, canSkip:true, taskRead:scope)
             } catch let error as ToolFailure {
                 declined.insert(server.id)
                 throw error
@@ -126,6 +149,9 @@ struct ToolFailure: LocalizedError {
                 detail += "\n" + String(localized:"Includes status checks for this run (get_run).")
             }
             try await approve(label, detail)
+        }
+        if remember, let read = taskRead, await client.observationScope(read.tool,read.arguments) != read.key.scope {
+            throw ToolFailure("Observation target changed. Re-evaluate the current target.")
         }
         if let next, !reused, await client.observationScope(tool,arguments) != next.key.scope {
             throw ToolFailure("Observation target changed. Re-evaluate the current target.")
@@ -157,6 +183,13 @@ struct ToolFailure: LocalizedError {
             }
             try runtime.verify()
             grant = next
+        }
+        if remember, let read = taskRead {
+            guard await client.observationScope(read.tool,read.arguments) == read.key.scope else {
+                throw ToolFailure("Observation target changed. Result discarded.")
+            }
+            try runtime.verify()
+            cache.remember(read.key)
         }
         if trusted, let observed { observation = observed }
         if let read = verifyAfterSuccess, await client.observationScope(read.tool,read.arguments) == read.key.scope {

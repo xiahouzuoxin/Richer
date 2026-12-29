@@ -138,7 +138,17 @@ final class MCPClient {
         }
         return ""
     }
-    // Only locally constrained observations can request a short polling grant.
+    // Only host adapters can propose additional exact operations. No remote
+    // schema, tool name or read-only hint alone can opt a server in.
+    @MainActor func relatedRead(_ tool:MCPTool,_ arguments:Object) -> (MCPTool,Object)? {
+        guard server.plugin == .cua, tool.name == "list_windows",
+              let desktop = scopedDesktop ?? server.desktop,
+              let id = desktop.singleWindow(arguments),
+              let read = tools.first(where:{ $0.name == "get_window_state" }) else { return nil }
+        return (read,["window_id":id])
+    }
+
+    // Only locally constrained observations can request a grant.
     // Server annotations never create this capability.
     @MainActor func observationScope(_ tool:MCPTool,_ arguments:Object) async -> String? {
         guard tool.repeatableObservation else { return nil }
@@ -147,10 +157,16 @@ final class MCPClient {
             guard arguments.isEmpty, let browser else { return nil }
             return await browser.pageIdentity()
         case .cua:
-            guard let desktop = scopedDesktop ?? server.desktop,
-                  let checked = try? desktop.windowArguments(tool.name, arguments),
-                  let pid = checked["pid"] as? Int32, let id = checked["window_id"] as? UInt32 else { return nil }
-            return "\(desktop.scope):\(pid):\(id)"
+            guard tool.name == "get_window_state" else { return nil }
+            return (scopedDesktop ?? server.desktop)?.windowIdentity(arguments)
+        case .commander:
+            guard tool.name == "read_file", let desktop = scopedDesktop ?? server.desktop,
+                  let checked = try? desktop.fileArguments(tool.name,arguments),
+                  let path = checked["path"] as? String,
+                  let attrs = try? FileManager.default.attributesOfItem(atPath:path),
+                  let device = attrs[.systemNumber], let file = attrs[.systemFileNumber],
+                  let modified = attrs[.modificationDate] as? Date, let size = attrs[.size] else { return nil }
+            return "\(path):\(device):\(file):\(modified.timeIntervalSince1970):\(size)"
         default: return nil
         }
     }

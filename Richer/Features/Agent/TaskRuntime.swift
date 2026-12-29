@@ -11,6 +11,7 @@ struct ToolGrant: Identifiable {
     let detail: String
     let destination: String
     var canSkip = false
+    var taskRead: String?
 }
 
 struct ToolGrantView: View {
@@ -24,6 +25,13 @@ struct ToolGrantView: View {
                 Text(verbatim: grant.detail).font(.system(.callout, design: .monospaced))
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }.frame(minHeight: 60, maxHeight: 132)
+            if let scope = grant.taskRead {
+                HStack {
+                    Text(verbatim:scope).font(.caption).lineLimit(2).truncationMode(.middle).help(scope)
+                    Spacer()
+                    Button("Allow read for this task") { session.allow(grant.id,remember:true) }
+                }
+            }
             HStack {
                 Spacer()
                 Button("Stop") { session.stop() }

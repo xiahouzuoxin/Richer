@@ -1,6 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Allow read for this task": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "本次任务允许此读取"}}}},
     "Use an exact app name or bundle ID. Check access in Plugins.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请使用准确的应用名称或标识符，并检查插件的访问设置。"}}}},
     "Choose an app to block.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择要禁止访问的应用。"}}}},
     "Open apps, inspect windows and edit controls. Requires Accessibility access.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "打开应用、查看窗口和编辑控件。需要辅助功能权限。"}}}},

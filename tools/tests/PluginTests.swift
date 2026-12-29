@@ -76,10 +76,37 @@ import Foundation
         different = key()
         different.privateContext = true
         precondition(!single.consume(different,now:start))
-        precondition(!single.consume(key(),now:start.advanced(by:.seconds(8))))
-        precondition(single.consume(key(),now:start))
+        precondition(single.consume(key(),now:start.advanced(by:.seconds(40))))
+        var cache = TaskApprovalCache()
+        precondition(!cache.take(nil))
+        cache.remember(key())
+        precondition(cache.take(key()))
+        precondition(!cache.take(key()))
+        for mismatch in [key("other"),key(request:"changed"),key(args:"write"),key(destination:"elsewhere"),different] {
+            cache.remember(key())
+            precondition(!cache.take(mismatch) && !cache.take(key()))
+        }
+        let manual = Task { @MainActor in
+            try await vm.session.authorize("Read",detail:"test",destination:"fixture",taskRead:"verified")
+        }
+        while vm.session.grant == nil { await Task.yield() }
+        vm.session.allow(vm.session.grant!.id,remember:true)
+        let scopedDecision = try await manual.value
+        precondition(scopedDecision)
+        let once = Task { @MainActor in
+            try await vm.session.authorize("Write",detail:"test",destination:"fixture")
+        }
+        while vm.session.grant == nil { await Task.yield() }
+        let pending = vm.session.grant!.id
+        vm.session.allow(pending,remember:true)
+        precondition(vm.session.grant?.id == pending)
+        vm.session.allow(pending)
+        let onceDecision = try await once.value
+        precondition(!onceDecision)
+        print("PASS: manual grants require an offered task read, ordinary approval stays single-use")
+        print("PASS: explicit task read cache invalidates on risk, target, intent, arguments or destination change")
         precondition(!single.consume(key(),now:start))
-        print("PASS: exact readback grant expires, binds model and privacy, never renews")
+        print("PASS: next-call readback survives delays, binds model and privacy, never renews")
         print("PASS: only three identical additional observations within the fixed deadline")
 
         do { _ = try await client.call("unknown",arguments:"{}"); fatalError() }

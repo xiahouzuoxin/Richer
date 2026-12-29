@@ -169,3 +169,38 @@ The first key window appeared in 197.70 → 159.13 ms. Across 100 interactions t
 194 checks reported PASS across the offline loopback and local-state suites, writing, subscription transport, settings and speech. No live provider or billing benchmark was performed.
 
 After a normal restart the signed 0.4.1 build 15 had one arm64 process. Its physical footprint settled at 19.4 MiB, matching the earlier installed baseline. The ten-second sample recorded 0.0% CPU and zero idle wakeups. No plugin helper was running. This sample and the batch energy figures do not measure whole-machine battery life.
+
+## Scroll and memory follow-up against 0f04460
+
+A two-turn eager tail deferred too much work to the first direction reversal. Keep up to eight recent turns ready, stop extending the tail when its byte budget runs out or an older message has a large answer or image, and leave earlier turns lazy. The initial scroll anchor and explicit jump button replace continuous tracking of a target ID on macOS 15 and later. The prior geometry fallback remains on macOS 14.
+
+Dense tables now use a horizontal AppKit scroll view with one selectable TextKit document. Inline bold substrings share the same layout with regular text. Wider prose, links and unsupported styles still use the wrapping grid. A standalone sheet uses its native backing layer for the rounded border. A table with more rows keeps a single border around both sheet and expansion control. An experiment that tore down distant sheets and re-created them on demand increased scrolling CPU and was discarded. Reusing the entire editor host also failed to improve switching consistently.
+
+### Local history
+
+The explicitly requested test read four samples from a 55-entry store. The samples had 3, 9, 2 and 2 turns, covering the largest stored transcript, the most turns, SVG text and an image. All decoding took place locally. The isolated harness used a new window, read-only SQLite access, in-memory navigation and no model calls. Each cycle scrolled the largest transcript 3,000 points up and back in 60 wheel events, then switched to the remaining three samples. CPU measurements exclude loading the initial fixture. Results below are medians over three cycles unless otherwise stated.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Round-trip CPU ms | 197 | 157 |
+| CPU ms for three switches | 374 | 355 |
+| Footprint after first scroll, KiB | 134,289 | 119,937 |
+| Footprint after third scroll, KiB | 148,449 | 148,065 |
+| Footprint after final switches, KiB | 93,505 | 84,241 |
+| Six seconds after closing, KiB | 81,345 | 75,137 |
+
+The third scroll showed little memory improvement. A separate vmmap sample four seconds after close measured 75.9 MiB of physical footprint, including 144 KiB of Core Animation and 640 KiB of IOSurface dirty memory. The default heap had 21.6 MiB allocated and 30.4 MiB reported as fragmentation. Allocator fragmentation and framework state remain significant. A settled post-close process cannot be expected to match a fresh launch from these measurements.
+
+### Matched stress runs
+
+Three alternating runs per build without concurrent compilation. Each synthetic session has 180 turns and twelve 80-row tables. Entries are medians across runs. Paced intervals include a 16 ms yield. Each phase reports its ending footprint, not the maximum over the run.
+
+| Phase | Process CPU ms, before → after | Paced P95 ms, before → after | Footprint KiB, before → after |
+| --- | ---: | ---: | ---: |
+| Resize | 1,011 → 1,057 | 33.41 → 33.21 | 51,153 → 57,825 |
+| Bidirectional scroll | 334 → 268 | 19.10 → 18.24 | 66,288 → 70,369 |
+| Continuous scroll | 520 → 499 | 21.26 → 22.12 | 67,264 → 75,024 |
+
+Bidirectional CPU was 370, 334, 328 ms before and 261, 277, 268 ms after. The longer ready tail trades transient layout memory and 4.5% more resize CPU for lower scroll CPU. Continuous P95 worsened by 0.86 ms. Median footprint after switching to the streaming fixture and settling dropped from 98,897 to 90,049 KiB. All six runs passed bottom-anchor and nonblank viewport checks. The offline suite reported 195 passing checks, including mixed bold spans, fallback formatting and narrow-window table selection.
+
+The installed Apple Silicon Release settled at 19.5 MiB after a normal restart. The ten-second idle sample showed 0.0% CPU and zero idle wakeups. Signature verification, single-process verification and SQLite quick_check succeeded.

@@ -2,6 +2,7 @@ import AppKit
 import Darwin
 import QuartzCore
 import SwiftData
+import SQLite3
 
 private struct StreamFixture: LLMClient {
     func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
@@ -211,6 +212,10 @@ private struct StreamFixture: LLMClient {
                 keychainKeyId: nil))
         let container = try ModelContainer(
             for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        if let i = CommandLine.arguments.firstIndex(of:"--local-history"), i+1 < CommandLine.arguments.count {
+            try await localHistory(CommandLine.arguments[i+1],store,preferences,container)
+            return
+        }
         if CommandLine.arguments.contains("--transcript") {
             try await transcript(store, preferences, container)
             return
@@ -373,6 +378,85 @@ private struct StreamFixture: LLMClient {
 
     // Drive real AppKit events in an isolated process. Report paced event-loop
     // latency including the 16 ms yield, not display frame times.
+    // Explicit opt-in. Read only the selected rows, keep decoded data in process,
+    // use the isolated store for navigation and never print text, paths or IDs.
+    func localHistory(_ path:String,_ store:ProviderStore,_ prefs:UserDefaults,_ db:ModelContainer) async throws {
+        var handle:OpaquePointer?
+        defer { sqlite3_close(handle) }
+        guard sqlite3_open_v2(path,&handle,SQLITE_OPEN_READONLY,nil) == SQLITE_OK else { throw TaskIssue("History unavailable") }
+        func query(_ sql:String,_ read:(OpaquePointer)throws->Void) throws {
+            var statement:OpaquePointer?
+            guard sqlite3_prepare_v2(handle,sql,-1,&statement,nil) == SQLITE_OK, let statement else { throw TaskIssue("History schema mismatch") }
+            defer { sqlite3_finalize(statement) }
+            while sqlite3_step(statement) == SQLITE_ROW { try read(statement) }
+        }
+        func blob(_ row:OpaquePointer,_ column:Int32)->Data {
+            guard let p = sqlite3_column_blob(row,column) else { return Data() }
+            return Data(bytes:p,count:Int(sqlite3_column_bytes(row,column)))
+        }
+        var sessions = [[ChatSession.Turn]]()
+        for order in ["length(ZTRANSCRIPT)","ZTURNCOUNT","instr(ZSEARCHTEXT,'svg')>0","exists(select 1 from ZHISTORYIMAGE where ZOWNER=e.Z_PK)"] {
+            try query("SELECT Z_PK,ZTRANSCRIPT FROM ZHISTORYENTRY e WHERE ZTRANSCRIPT IS NOT NULL ORDER BY (\(order)) DESC,length(ZTRANSCRIPT) DESC,Z_PK LIMIT 1") { row in
+                var images = [String:Data]()
+                try query("SELECT ZKEY,ZBYTES FROM ZHISTORYIMAGE WHERE ZOWNER=\(sqlite3_column_int64(row,0))") { r in
+                    images[String(cString:sqlite3_column_text(r,0))] = blob(r,1)
+                }
+                let turns = try HistoryEntry.decode(blob(row,1),images:images)
+                guard !turns.isEmpty else { throw TaskIssue("Empty fixture") }
+                sessions.append(turns)
+                print("turns",turns.count,"image count",images.count)
+            }
+        }
+        guard sessions.count == 4 else { throw TaskIssue("Missing history") }
+        let coordinator = Coordinator(providerStore:store)
+        coordinator.modelContainer = db
+        defer { coordinator.stop() }
+        func show(_ turns:[ChatSession.Turn]) {
+            let vm = InputViewModel(providerStore:store,library:SkillLibrary(defaults:prefs),toolDefaults:prefs)
+            let entry = HistoryEntry(kind:.agent,originalText:"Offline",resultText:"",modeOrTargetLang:"free",providerLabel:"Offline",modelID:"Test")
+            vm.session.restore(entry,turns:turns,vm:vm)
+            coordinator.openInputWindow(transferred:vm)
+            if coordinator.inputController.window == nil { vm.switchWindow() }
+            precondition(vm.session.chat.turns.count == turns.count)
+        }
+        func views(_ v:NSView)->[NSScrollView] {
+            if let view = v as? NSScrollView { return [view] }
+            return v.subviews.flatMap(views)
+        }
+        func cpu()->UInt64 { clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) }
+        show(sessions[0])
+        let controller = coordinator.inputController
+        controller.window?.setContentSize(NSSize(width:1040,height:720))
+        try await Task.sleep(for:.seconds(1))
+        for cycle in 0..<3 {
+            if cycle > 0 { show(sessions[0]); try await Task.sleep(for:.milliseconds(380)) }
+            guard let root = controller.window?.contentView,
+                  let scroll = views(root).max(by:{ ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
+                  let doc = scroll.documentView,doc.bounds.height > scroll.contentView.bounds.height else { throw TaskIssue("No scrollable history") }
+            let start = cpu()
+            let before = scroll.contentView.bounds.minY
+            var distance:CGFloat = 0
+            for i in 0..<60 {
+                let event = CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,wheel1:i < 30 ? 100 : -100,wheel2:0,wheel3:0)!
+                scroll.scrollWheel(with:NSEvent(cgEvent:event)!)
+                controller.window?.displayIfNeeded()
+                try await Task.sleep(for:.milliseconds(16))
+                distance = max(distance,abs(scroll.contentView.bounds.minY-before))
+            }
+            guard distance > 100 else { throw TaskIssue("Missing movement") }
+            print("scroll_ms",(cpu()-start)/1000000,"distance",Int(distance),"KiB",footprint())
+            let switching = cpu()
+            for group in sessions.dropFirst() {
+                show(group)
+                try await Task.sleep(for:.milliseconds(380))
+            }
+            print("switch_ms",(cpu()-switching)/1000000,"KiB",footprint())
+        }
+        controller.window?.performClose(nil)
+        try await Task.sleep(for:.seconds(6))
+        print("closed_KiB",footprint())
+    }
+
     func transcript(_ store:ProviderStore, _ prefs:UserDefaults, _ db:ModelContainer) async throws {
         let vm = InputViewModel(providerStore:store,library:SkillLibrary(defaults:prefs),toolDefaults:prefs)
         let heading = "|Date|Count|Cost|Rate|Orders|Region|Average|Channel|Change|Score|\n|---|---:|---:|---:|---:|---|---:|---|---:|---:|\n"

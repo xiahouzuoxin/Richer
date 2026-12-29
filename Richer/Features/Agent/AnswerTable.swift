@@ -235,23 +235,32 @@ struct TableCard: View, Equatable {
 
     var body: some View {
         let page = table.rows.count <= limit ? table : AnswerTable(headers: table.headers, rules: table.rules, rows: Array(table.rows.prefix(limit)))
-        VStack(spacing: 0) {
-            TablePage(table: page, size: size).equatable()
-            if table.rows.count > limit {
+        if table.rows.count <= limit {
+            TablePage(table:page,size:size,standalone:true).equatable()
+        } else {
+            VStack(spacing: 0) {
+                TablePage(table:page,size:size,standalone:false).equatable()
                 Divider()
                 Button("Show more rows") { limit += 40 }.buttonStyle(.link).padding(8)
             }
+            .tableBorder()
         }
-        .clipShape(.rect(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.12)))
     }
+}
 
+private extension View {
+    func tableBorder() -> some View {
+        clipShape(.rect(cornerRadius:10))
+            .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(.primary.opacity(0.12)))
+    }
 }
 
 // Streaming rows beyond the visible page must not invalidate TextKit layout.
 private struct TablePage: View, Equatable {
     let table: AnswerTable
     let size: Int
+
+    let standalone: Bool
 
     private func cell(_ value: String) -> Text {
         guard !value.contains("!["), value.contains("*") || value.contains("`") || value.contains("]("),
@@ -264,11 +273,11 @@ private struct TablePage: View, Equatable {
         let visible = table.rows
         let alignments = table.headers.indices.map(table.alignment)
         if let sheet = TabularText(table:table, rows:visible, size:size, alignments:alignments) {
-            ScrollView(.horizontal) {
-                SelectableSheet(sheet:sheet)
-                    .frame(width:sheet.width)
-            }.fixedSize(horizontal:false,vertical:true)
+            SelectableSheet(sheet:sheet,standalone:standalone)
+                .fixedSize(horizontal:false,vertical:true)
                 .frame(maxWidth:sheet.width)
+        } else if standalone {
+            wrappingGrid(visible, alignments:alignments).tableBorder()
         } else {
             wrappingGrid(visible, alignments:alignments)
         }
@@ -318,7 +327,7 @@ private struct TablePage: View, Equatable {
 }
 
 // Dense single-line tables share one TextKit layout and one selection range.
-// Keep the wrapping SwiftUI grid for prose, inline markup and links.
+// Keep the wrapping SwiftUI grid for prose, links and unsupported styles.
 struct TabularText {
     let body: NSAttributedString
     let width: CGFloat
@@ -332,7 +341,7 @@ struct TabularText {
         let headerFont = NSFont.monospacedDigitSystemFont(ofSize:CGFloat(size), weight:.semibold)
         var widths = Array(repeating:CGFloat.zero, count:table.headers.count)
         var measured = [String:CGFloat]()
-        var boldCells = [String:String]()
+        var boldCells = [String:(String,[NSRange])]()
         var boldRanges = [NSRange]()
         var text = ""
         var utf16Offset = 0
@@ -342,34 +351,49 @@ struct TabularText {
             for (c, raw) in row.enumerated() {
                 guard raw.utf8.count <= 120, !raw.contains("`"),
                       !raw.contains("]("), !raw.contains("\t") else { return nil }
-                // A bold total should not force hundreds of individual SwiftUI
-                // cells. Leave mixed styles, links and wrapping to the grid.
+                // TextKit offsets use UTF-16, including emoji and combining marks.
                 let value: String
-                let bold = raw.contains("*")
-                if !bold { value = raw }
-                else if let cached = boldCells[raw] { value = cached }
+                let runs: [NSRange]
+                if !raw.contains("*") { value = raw; runs = [] }
+                else if let cached = boldCells[raw] { (value,runs) = cached }
                 else {
-                    guard raw.hasPrefix("**"), raw.hasSuffix("**"), !raw.contains("!["),
-                          let styled = try? AttributedString(markdown: raw,
-                              options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)),
-                          styled.runs.count == 1, styled.runs.first?.inlinePresentationIntent == .stronglyEmphasized,
-                          styled.runs.first?.link == nil else { return nil }
-                    value = String(styled.characters)
-                    guard !value.contains(where: \.isNewline), !value.contains("\t") else { return nil }
-                    boldCells[raw] = value
+                    guard !raw.contains("!["), let styled = try? AttributedString(markdown:raw,
+                        options:.init(interpretedSyntax:.inlineOnlyPreservingWhitespace)) else { return nil }
+                    var plain = ""
+                    var ranges = [NSRange]()
+                    for run in styled.runs {
+                        let intent = run.inlinePresentationIntent
+                        guard run.link == nil, intent == nil || intent == .stronglyEmphasized else { return nil }
+                        let fragment = String(styled[run.range].characters)
+                        if intent == .stronglyEmphasized {
+                            ranges.append(NSRange(location:plain.utf16.count,length:fragment.utf16.count))
+                        }
+                        plain.append(fragment)
+                    }
+                    guard !ranges.isEmpty, !plain.contains(where:\.isNewline), !plain.contains("\t") else { return nil }
+                    (value,runs) = (plain,ranges)
+                    boldCells[raw] = (value,runs)
                 }
                 let length: CGFloat
                 if i > 0, let cached = measured[raw] { length = cached }
                 else {
-                    let font = bold ? boldFont : (i == 0 ? headerFont : bodyFont)
-                    length = ceil((value as NSString).size(withAttributes:[.font:font]).width)
+                    let font = i == 0 ? headerFont : bodyFont
+                    if runs.isEmpty {
+                        length = ceil((value as NSString).size(withAttributes:[.font:font]).width)
+                    } else {
+                        let label = NSMutableAttributedString(string:value,attributes:[.font:font])
+                        for run in runs { label.addAttribute(.font,value:boldFont,range:run) }
+                        length = ceil(label.size().width)
+                    }
                     if i > 0 { measured[raw] = length }
                 }
                 guard length <= CGFloat(size * 16) else { return nil }
                 widths[c] = max(widths[c], length + 26, CGFloat(size * 3 + 20))
                 text.append("\t")
                 let count = value.utf16.count
-                if bold { boldRanges.append(NSRange(location:utf16Offset + 1, length:count)) }
+                for run in runs {
+                    boldRanges.append(NSRange(location:utf16Offset + 1 + run.location,length:run.length))
+                }
                 utf16Offset += 1 + count
                 text.append(value)
             }
@@ -398,6 +422,7 @@ struct TabularText {
 
 private struct SelectableSheet: NSViewRepresentable {
     let sheet: TabularText
+    let standalone: Bool
     final class View: NSTextView {
         var stripes = [CGRect]()
         var contentHeight: CGFloat = 0
@@ -408,8 +433,50 @@ private struct SelectableSheet: NSViewRepresentable {
             }
         }
     }
-    func makeNSView(context:Context) -> View {
-        let view = View(frame:.zero)
+    // Let the transcript handle vertical wheels. A single AppKit clip view
+    // and text view serve narrow and wide tables without nested hosting trees.
+    final class HorizontalScroll: NSScrollView {
+        let text = View(frame:.zero)
+
+        // A SwiftUI stroke above the AppKit surface allocates a second
+        // table-sized backing store. Composite the border on the clip instead.
+        var bordered = false {
+            didSet { if oldValue != bordered { updateBorder() } }
+        }
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            updateBorder()
+        }
+        private func updateBorder() {
+            guard let layer else { return }
+            layer.cornerRadius = bordered ? 10 : 0
+            layer.cornerCurve = .continuous
+            layer.masksToBounds = true
+            layer.borderWidth = bordered ? 1 : 0
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                layer.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
+            }
+        }
+        override func scrollWheel(with event:NSEvent) {
+            if abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) || text.frame.width <= contentSize.width {
+                nextResponder?.scrollWheel(with:event)
+            } else {
+                super.scrollWheel(with:event)
+            }
+        }
+    }
+
+    func makeNSView(context:Context) -> HorizontalScroll {
+        let scroll = HorizontalScroll(frame:.zero)
+        scroll.wantsLayer = true
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.hasVerticalScroller = false
+        scroll.verticalScrollElasticity = .none
+        scroll.borderType = .noBorder
+        let view = scroll.text
+        scroll.documentView = view
         view.isEditable = false
         view.isSelectable = true
         view.drawsBackground = false
@@ -417,10 +484,12 @@ private struct SelectableSheet: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = false
         view.textContainer?.heightTracksTextView = false
         view.textContainer?.lineFragmentPadding = 0
-        return view
+        return scroll
     }
 
-    func updateNSView(_ view:View, context:Context) {
+    func updateNSView(_ scroll:HorizontalScroll, context:Context) {
+        scroll.bordered = standalone
+        let view = scroll.text
         guard let manager = view.layoutManager, let container = view.textContainer,
               container.size.width != sheet.width || view.textStorage?.isEqual(to:sheet.body) != true else { return }
         container.size = NSSize(width:sheet.width,height:CGFloat.greatestFiniteMagnitude)
@@ -435,11 +504,15 @@ private struct SelectableSheet: NSViewRepresentable {
             row += 1
         }
         view.contentHeight = ceil(manager.usedRect(for:container).maxY)
-        view.invalidateIntrinsicContentSize()
+        view.setFrameSize(NSSize(width:sheet.width,height:view.contentHeight))
+        scroll.invalidateIntrinsicContentSize()
         view.needsDisplay = true
     }
 
-    func sizeThatFits(_ proposal:ProposedViewSize, nsView:View, context:Context) -> CGSize? {
-        CGSize(width:sheet.width,height:nsView.contentHeight)
+    func sizeThatFits(_ proposal:ProposedViewSize, nsView:HorizontalScroll, context:Context) -> CGSize? {
+        let width = min(sheet.width,proposal.width ?? sheet.width)
+        let extra = width < sheet.width && nsView.scrollerStyle == .legacy
+            ? NSScroller.scrollerWidth(for:.regular,scrollerStyle:.legacy) : 0
+        return CGSize(width:width,height:nsView.text.contentHeight + extra)
     }
 }

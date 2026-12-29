@@ -73,6 +73,12 @@ tools/tests/run-native-bench.sh "$products" --pipeline
 
 The script compiles optimized app sources with a benchmark entry point. The default run exercises panel presentation, typing, cancellation and repeated window lifecycles. The transcript run resizes and scrolls 180 synthetic turns, including twelve 80-row tables, then checks for blank viewports while streaming. Timings include a 16 ms yield per event. Measure idle CPU and memory separately on the packaged app.
 
+For an explicitly authorized local history comparison, run the following command on a Mac with the matching 0.4.1 schema. This opt-in benchmark displays private conversations in a visible window. Keep the display private. It opens the supplied SQLite file read-only and uses an isolated in-memory store for the test window. It selects the largest transcript, most turns, SVG text and stored images where available. Categories may overlap. The benchmark logs counts, movement, CPU and memory. It makes no inference requests and saves no screenshots. The standard synthetic runs do not open local history.
+
+~~~sh
+tools/tests/run-native-bench.sh "$products" --local-history "$HOME/Library/Application Support/default.store"
+~~~
+
 Run each pipeline mode in a separate process for a fresh peak RSS counter. The reference mode uses full-image JSON serialization, one function per service, unmodified tool results and full-prefix history fetches. The optimized mode uses the production request builder, discovery and incremental page queries. Both verify the resulting 300 session IDs against a single fetch. Payload counts are serialized JSON bytes. These fixtures use synthetic inputs and an in-memory store without model calls.
 
 ## Source layout

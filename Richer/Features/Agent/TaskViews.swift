@@ -182,7 +182,18 @@ private struct TranscriptScroll: View, Equatable {
     @State private var nearEnd = true
     @Namespace private var viewport
     @State private var end = UUID()
-    @State private var position: UUID?
+
+    static func liveTail(_ turns:[ChatSession.Turn]) -> Int {
+        var remaining = 12000
+        var count = 0
+        for turn in turns.suffix(8).reversed() {
+            remaining -= turn.answer.utf8.count + turn.question.utf8.count
+            if count >= 2 && (remaining < 0 || turn.answer.utf8.count > 3000
+                || turn.inputs?.isEmpty == false || turn.pictures?.isEmpty == false) { break }
+            count += 1
+        }
+        return count
+    }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.session === rhs.session && lhs.store === rhs.store
@@ -193,8 +204,9 @@ private struct TranscriptScroll: View, Equatable {
             let transcript = ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     let turns = session.chat.turns
-                    // Keep a stable live tail. Older rich replies are measured only near the viewport.
-                    let tail = 2
+                    // Keep nearby short turns ready for wheel reversals. A single
+                    // large answer can already fill several screens.
+                    let tail = Self.liveTail(turns)
                     if turns.count > tail {
                         LazyVStack(alignment: .leading, spacing: 16) {
                             ForEach(turns.dropLast(tail)) { turn in ChatExchange(turn: turn) }
@@ -204,7 +216,7 @@ private struct TranscriptScroll: View, Equatable {
                     LiveExchange(session:session,store:store)
                     Color.clear.frame(height: 1).id(end)
                 }
-                .scrollTargetLayout().padding(.horizontal, 2).padding(.vertical, 5)
+                .padding(.horizontal, 2).padding(.vertical, 5)
                 .background {
                     if #unavailable(macOS 15) {
                         GeometryReader { content in
@@ -223,8 +235,9 @@ private struct TranscriptScroll: View, Equatable {
                 if #available(macOS 15, *) {
                     transcript
                         .environment(\.deferTranscriptPlots, true)
-                        .scrollPosition(id:$position, anchor:.bottom)
-                        .onAppear { position = end }
+                        // Only the bottom sentinel is a scroll destination. Avoid
+                        // tracking a target ID for every wheel event.
+                        .defaultScrollAnchor(.bottom, for:.initialOffset)
                         .defaultScrollAnchor(nearEnd && session.running ? .bottom : nil, for:.sizeChanges)
                         .onScrollGeometryChange(for: Bool.self) { geometry in
                             geometry.visibleRect.maxY + 48 >= geometry.contentSize.height

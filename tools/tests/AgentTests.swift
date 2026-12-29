@@ -761,6 +761,26 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
                 let file = URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension(name + ".png")
                 try bitmap.representation(using: .png, properties: [:])!.write(to: file)
                 print("Snapshot", name, host.bounds)
+                if name == "denseDark" {
+                    func tableView(_ view:NSView) -> NSScrollView? {
+                        if let scroll = view as? NSScrollView, scroll.documentView is NSTextView { return scroll }
+                        for child in view.subviews {
+                            if let match = tableView(child) { return match }
+                        }
+                        return nil
+                    }
+                    guard let scroll = tableView(host), let text = scroll.documentView as? NSTextView,
+                          text.isSelectable, !text.isEditable, text.frame.width > scroll.contentSize.width,
+                          text.frame.height > 300, scroll.contentSize.height >= text.frame.height - 1
+                    else { fatalError("Clipped or missing native table") }
+                    let range = (text.string as NSString).range(of:"华东地区")
+                    precondition(range.location != NSNotFound)
+                    text.setSelectedRange(range)
+                    scroll.contentView.scroll(to:NSPoint(x:100,y:0))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                    precondition(scroll.contentView.bounds.minX > 0 && text.selectedRange() == range)
+                    print("PASS: narrow table scrolls horizontally with selection and all rows intact")
+                }
                 panel.contentView = nil
             }
             let tableSample = """
@@ -789,9 +809,19 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let smaller = Array(metrics.rows.prefix(2))
             precondition(TabularText(table:metrics,rows:smaller,size:16,alignments:metrics.headers.indices.map(metrics.alignment)) != nil)
             var mixed = metrics.rows
-            mixed[0][0] = "Test **bold**"
-            precondition(TabularText(table:metrics,rows:mixed,size:16,alignments:metrics.headers.indices.map(metrics.alignment)) == nil)
-            print("PASS: dense tables retain bold totals and mixed styles keep wrapping layout")
+            mixed[0][0] = "测🙂 **bold** + **二**"
+            let alignments = metrics.headers.indices.map(metrics.alignment)
+            let rich = TabularText(table:metrics,rows:mixed,size:16,alignments:alignments)!
+            for label in ["bold","二","测🙂"] {
+                let location = (rich.body.string as NSString).range(of:label).location
+                let style = rich.body.attribute(.font,at:location,effectiveRange:nil) as! NSFont
+                precondition(style.fontDescriptor.symbolicTraits.contains(.bold) == (label != "测🙂"))
+            }
+            for sample in ["*italic*","[link](https://example.com)",String(repeating:"字",count:35)] {
+                mixed[0][0] = sample
+                precondition(TabularText(table:metrics,rows:mixed,size:16,alignments:alignments) == nil)
+            }
+            print("PASS: selectable mixed bold totals preserve UTF-16 runs, wrapping and links fall back")
             try await snapshot("dense",AnswerView(source:emphasis),860,515)
             try await snapshot("denseDark",AnswerView(source:wide),480,515,dark:true)
             let cliTask = TaskSession()

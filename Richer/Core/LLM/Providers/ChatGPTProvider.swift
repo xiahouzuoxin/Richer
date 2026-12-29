@@ -46,7 +46,15 @@ struct ChatGPTProvider: LLMClient {
                                let result = item["result"] as? String, let image = OutputPicture.decode(result) {
                                 continuation.yield(TextDelta(text: "", image: image))
                             }
-                        case "response.completed": completed = true
+                        case "response.completed":
+                            if let report = request.reportUsage,
+                               let response = event["response"] as? [String:Any],
+                               let usage = response["usage"] as? [String:Any],
+                               let input = usage["input_tokens"] as? Int, let output = usage["output_tokens"] as? Int {
+                                let details = usage["input_tokens_details"] as? [String:Any]
+                                report(input,output,details?["cached_tokens"] as? Int ?? 0)
+                            }
+                            completed = true
                         case "response.failed", "response.incomplete", "error":
                             throw ChatGPTAuthError.message("ChatGPT could not complete this request. Check your plan usage and selected model.")
                         default: break

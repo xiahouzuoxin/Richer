@@ -48,6 +48,10 @@ The same review applies to browser, desktop and custom plugin calls. Only explic
 
 For active monitoring, the reviewer may explicitly approve up to four consecutive observations within 15 seconds. This applies only to an isolated browser page or a selected app window. Richer rechecks the target and scope. A new request, different target, intervening action, failure or timeout ends reuse. A normal approval covers one action. Clicks, typing, file access, custom MCP tools and manual approvals never use the polling grant.
 
+A separate **VERIFY** decision can cover one immediate readback after an approved operation. Richer proposes only the previous successful, locally scoped observation. The reviewer must approve the operation and that exact readback together. The grant expires after eight seconds, applies only to the next call, and requires the same connection, task, intent, skill, reviewer, destination, privacy context, arguments and target. An ordinary **ALLOW** covers only one call. A plugin's read-only hint cannot create a grant. Tools without local scope verification still receive independent reviews.
+
+Approval diagnostics record elapsed time and scoped reuse. ChatGPT also reports input, output and cached input token counts when available. These diagnostics exclude requests, tool arguments and replies.
+
 Opening a visible page hands the URL to your own Google Chrome. Your existing browser profile and normal history apply. Richer does not read the resulting tab. Background automation uses a separate profile that closes after the turn.
 
 ### Optional desktop plugins

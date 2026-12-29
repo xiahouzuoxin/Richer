@@ -69,6 +69,17 @@ import Foundation
         precondition(!observations.consume(key(),now:start.advanced(by:.seconds(15))))
         for _ in 0..<3 { precondition(observations.consume(key(),now:start.advanced(by:.seconds(1)))) }
         precondition(!observations.consume(key()))
+        var single = ObservationGrant(key(),singleUse:true,now:start)
+        var different = key()
+        different.reviewer = "changed"
+        precondition(!single.consume(different,now:start))
+        different = key()
+        different.privateContext = true
+        precondition(!single.consume(different,now:start))
+        precondition(!single.consume(key(),now:start.advanced(by:.seconds(8))))
+        precondition(single.consume(key(),now:start))
+        precondition(!single.consume(key(),now:start))
+        print("PASS: exact readback grant expires, binds model and privacy, never renews")
         print("PASS: only three identical additional observations within the fixed deadline")
 
         do { _ = try await client.call("unknown",arguments:"{}"); fatalError() }

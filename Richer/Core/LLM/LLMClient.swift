@@ -42,6 +42,7 @@ struct LLMRequest: Sendable {
     var tools: [FunctionSpec] = []
     var exchanges: [ToolExchange] = []
     let maxTokens: Int?
+    var reportUsage: (@Sendable (Int,Int,Int) -> Void)?
 
     init(model: String, messages: [ChatMessage], temperature: Double = 0.3, maxTokens: Int? = 2048) {
         self.model = model

@@ -2166,6 +2166,13 @@ extension AgentTests {
         let unsafe = await poll.review("{}")
         let authorized = await poll.review("{}",canPoll:true)
         precondition(unsafe == .ask && authorized == .poll)
+        let verify = ActionReview(client:ApprovalFixture(reply:"VERIFY"),model:"fixture")
+        let unsolicited = await verify.review("{}")
+        let paired = await verify.review("{}",canVerify:true)
+        let wrongScope = await poll.review("{}",canVerify:true)
+        let conflicting = await verify.review("{}",canPoll:true,canVerify:true)
+        precondition(unsolicited == .ask && paired == .verify && wrongScope == .ask && conflicting == .ask)
+        print("PASS: paired review requires explicit verdict and a local readback proposal")
         print("PASS: explicit polling verdict only works on constrained observations")
         print("PASS: isolated tool-free generic review, strict verdict and fail-closed parsing")
         let suite = "richer.loop."+UUID().uuidString

@@ -43,6 +43,18 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     static let webEndpoint = "https://mcp.parallel.ai/mcp?tools=web_search,web_fetch"
     static let webNames: Set<String> = ["web_search","web_fetch"]
 
+    // Only called by the owner of a newly created instance lock. Never repair
+    // or merge an existing registry, even if empty, disabled or unreadable.
+    static func seedDefaults(in defaults:UserDefaults) {
+        guard defaults.object(forKey:MCPServer.key) == nil,
+              defaults.object(forKey:"richer.providers.v1") == nil else { return }
+        var driver = PluginKind.cua.preset()
+        driver.endpoint = MCPServer.managedDriver
+        driver.desktop = DesktopPlugin(scope:"",digest:Data(),node:nil,nodeDigest:nil)
+        let servers = [PluginKind.web.preset(),PluginKind.browser.preset(),driver,PluginKind.shell.preset()]
+        if let data = try? JSONEncoder().encode(servers) { defaults.set(data,forKey:MCPServer.key) }
+    }
+
     func preset() -> MCPServer {
         var server = MCPServer(name:title)
         server.plugin = self
@@ -87,6 +99,8 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
 }
 
 extension MCPServer {
+    static let managedDriver = "managed:cua"
+    var deferredDriver:Bool { plugin == .cua && endpoint == Self.managedDriver }
     var capability: String {
         switch plugin {
         case .shell: shellAccess.hint
@@ -151,6 +165,45 @@ enum PluginProcess {
         }
         try Task.checkCancellation()
         throw URLError(.timedOut)
+    }
+}
+
+/// Coalesce concurrent first uses. Retain neither a helper nor a completed
+/// result. Each connection verifies its executable before launching it.
+actor PluginProvisioner {
+    static let shared = PluginProvisioner()
+    private struct Download {
+        let task: Task<MCPServer,Error>
+        var callers = Set<UUID>()
+    }
+    private var pending: [PluginKind:Download] = [:]
+    private let install: @Sendable (PluginKind) async throws -> MCPServer
+
+    init(install:@escaping @Sendable (PluginKind) async throws -> MCPServer = { try await $0.install() }) {
+        self.install = install
+    }
+
+    func resolve(_ kind:PluginKind) async throws -> MCPServer {
+        try Task.checkCancellation()
+        let caller = UUID()
+        var download = pending[kind] ?? Download(task: Task { try await install(kind) })
+        download.callers.insert(caller)
+        pending[kind] = download
+        defer { release(kind,caller) }
+        return try await withTaskCancellationHandler {
+            let result = try await download.task.value
+            try Task.checkCancellation()
+            return result
+        } onCancel: {
+            Task { await self.release(kind,caller) }
+        }
+    }
+
+    private func release(_ kind:PluginKind,_ caller:UUID) {
+        guard pending[kind]?.callers.remove(caller) != nil else { return }
+        if pending[kind]?.callers.isEmpty == true {
+            pending.removeValue(forKey:kind)?.task.cancel()
+        }
     }
 }
 

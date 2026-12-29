@@ -11,6 +11,7 @@ private struct NoNetwork: LLMClient {
 
 @main struct PluginTests {
     @MainActor static func main() async throws {
+        try await testFreshInstall()
         try await testLocalTools()
         let suite = "test.richer.plugins." + UUID().uuidString
         let defaults = UserDefaults(suiteName:suite)!
@@ -357,6 +358,69 @@ extension PluginTests {
             }
         }
         print("PASS: eight legacy enablement combinations preserve scopes, IDs and unrelated plugins")
+    }
+
+    @MainActor static func testFreshInstall() async throws {
+        let suite = "test.fresh."+UUID().uuidString
+        let prefs = UserDefaults(suiteName:suite)!
+        defer { prefs.removePersistentDomain(forName:suite) }
+        prefs.set(Data(),forKey:"richer.providers.v1")
+        PluginKind.seedDefaults(in:prefs)
+        precondition(prefs.object(forKey:MCPServer.key) == nil)
+        prefs.removeObject(forKey:"richer.providers.v1")
+        PluginKind.seedDefaults(in:prefs)
+        let data = prefs.data(forKey:MCPServer.key)!
+        let servers = try JSONDecoder().decode([MCPServer].self,from:data)
+        precondition(servers.compactMap(\.plugin) == [.web,.browser,.cua,.shell])
+        precondition(servers.allSatisfy(\.available) && servers[3].shellAccess == .all)
+        precondition(servers[2].deferredDriver && servers[2].desktop?.scope == "")
+        for server in servers {
+            try server.validate()
+            if server.local {
+                let tools = try await MCPClient(server).connect()
+                precondition(!tools.isEmpty)
+            }
+        }
+        var invalid = servers[2]
+        invalid.plugin = nil
+        precondition((try? invalid.validate()) == nil)
+        invalid = servers[1]
+        invalid.endpoint = "/usr/bin/true"
+        precondition((try? invalid.validate()) == nil)
+        for previous in [data,Data("[]".utf8),Data("invalid".utf8)] {
+            prefs.set(previous,forKey:MCPServer.key)
+            PluginKind.seedDefaults(in:prefs)
+            precondition(prefs.data(forKey:MCPServer.key) == previous)
+        }
+        print("PASS: four fresh defaults, local discovery without helpers, endpoint validation and upgrade preservation")
+        actor Fixture {
+            var launches = 0
+            func load(_ kind:PluginKind) async throws -> MCPServer {
+                launches += 1
+                try await Task.sleep(for:.milliseconds(40))
+                if launches == 1 { throw CancellationError() }
+                return kind.preset()
+            }
+        }
+        let fixture = Fixture()
+        let provisioner = PluginProvisioner { try await fixture.load($0) }
+        let failed = try? await provisioner.resolve(.browser)
+        precondition(failed == nil)
+        async let a = provisioner.resolve(.browser)
+        async let b = provisioner.resolve(.browser)
+        let pair = try await (a,b)
+        let count = await fixture.launches
+        precondition(pair.0 == pair.1 && count == 2)
+        let first = Task { try await provisioner.resolve(.cua) }
+        while await fixture.launches == count { await Task.yield() }
+        let second = Task { try await provisioner.resolve(.cua) }
+        try await Task.sleep(for:.milliseconds(5))
+        first.cancel()
+        let remaining = try await second.value
+        let cancelled = try? await first.value
+        let finalCount = await fixture.launches
+        precondition(remaining.plugin == .cua && cancelled == nil && finalCount == count+1)
+        print("PASS: failed setup retry, coalesced first use and independent cancellation")
     }
 
     @MainActor static func testLocalTools() async throws {

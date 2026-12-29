@@ -13,7 +13,7 @@ extension MCPServer {
         default: nil
         }
     }
-    var approvalSource: String { plugin == .shell ? displayName : endpoint }
+    var approvalSource: String { plugin == .shell || deferredDriver ? displayName : endpoint }
     var shellAccess: LocalShell.Access { localAccess ?? .commands }
 
     func adaptCatalog(_ discovered:[MCPTool]) -> [MCPTool] {
@@ -158,7 +158,7 @@ extension MCPClient {
     }
 
     func performPluginAction(_ name:String, _ args:Object,
-        connectIfNeeded: (() throws -> AgentPipe) async throws -> Void,
+        connectIfNeeded: (() async throws -> AgentPipe) async throws -> Void,
         send: (Object) async throws -> Object) async throws -> Object? {
         switch server.plugin {
         case .shell:
@@ -170,7 +170,12 @@ extension MCPClient {
                 return ["content":[["type":"text","text":receipt]]]
             }
             if pluginState.browser == nil, name == "inspect_page", let url = args["url"] as? String {
-                pluginState.browser = try BrowserTurn(host:PluginKind.publicHost(url))
+                let host = try PluginKind.publicHost(url)
+                if !FileManager.default.isExecutableFile(atPath:BrowserPackage.binary.path) {
+                    _ = try await PluginProvisioner.shared.resolve(.browser)
+                }
+                try Task.checkCancellation()
+                pluginState.browser = try BrowserTurn(host:host)
             }
             guard let browser = pluginState.browser else { throw ToolFailure("Open the public page first.") }
             let result = try await browser.perform(name,args)
@@ -195,7 +200,16 @@ extension MCPClient {
                 try await desktop.validateApp(name,args:args)
                 if name == "launch_app" { return try await desktop.launchApp() }
             }
-            try await connectIfNeeded { try desktop.launch(server) }
+            try await connectIfNeeded {
+                if server.deferredDriver {
+                    let linked = try await PluginProvisioner.shared.resolve(.cua)
+                    try Task.checkCancellation()
+                    try await desktop.validateApp(name,args:args)
+                    guard let driver = linked.desktop else { throw ToolFailure("Missing driver.") }
+                    return try driver.launch(linked)
+                }
+                return try desktop.launch(server)
+            }
             if let projectRoot = pluginState.projectRoot, !projectRoot.matches(URL(fileURLWithPath:desktop.scope)) {
                 throw ToolFailure("Project changed.")
             }

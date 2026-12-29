@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(EXIT_SUCCESS)
             }
             self.lease = lease
+            if lease.firstLaunch { PluginKind.seedDefaults(in:.standard) }
         } catch {
             NSLog("[Richer] Cannot acquire the instance lock: %@", error.localizedDescription)
             exit(EXIT_FAILURE)

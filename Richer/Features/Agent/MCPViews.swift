@@ -172,6 +172,9 @@ struct PluginSettings: View {
                 }
             } footer: {
                 Text("Agents choose enabled tools when needed. Check the destination before sharing private information.")
+                if !discover && registry.servers.contains(where:{ $0.deferredDriver || $0.plugin == .browser }) {
+                    Text("Browser and desktop helpers download on first use if needed. Browser automation requires Google Chrome.")
+                }
             }
             if !discover {
                 Section {
@@ -267,12 +270,13 @@ struct PluginSettings: View {
                 registry.servers.removeAll { $0.id == server.id }
                 if let kind = server.plugin, kind.isDesktop {
                     let managed = DesktopInstaller(kind:kind)
-                    if managed.binary.resolvingSymlinksInPath().path == server.endpoint {
+                    if server.deferredDriver || managed.binary.resolvingSymlinksInPath().path == server.endpoint {
                         Task.detached(priority:.utility) { try? FileManager.default.removeItem(at:managed.root) }
                     }
                 }
                 if server.plugin == .browser {
                     do { try FileManager.default.removeItem(at: BrowserPackage.binary) }
+                    catch CocoaError.fileNoSuchFile {}
                     catch { self.error = error.localizedDescription }
                 }
             }
@@ -605,7 +609,7 @@ private struct DesktopSetup: View {
                             panel.resolvesAliases = false
                             if panel.runModal() == .OK { binary = panel.url }
                         }
-                        Text(verbatim:binary?.path ?? original.endpoint).lineLimit(1).truncationMode(.middle)
+                        Text(verbatim:binary?.path ?? (original.deferredDriver ? String(localized:"Automatic") : original.endpoint)).lineLimit(1).truncationMode(.middle)
                     }
                     Text("Only choose trusted programs. They run with your macOS user permissions.").font(.caption)
                     Link("Official installation guide",destination:kind.documentation)

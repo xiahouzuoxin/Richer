@@ -84,10 +84,10 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         print("PASS: GitHub tree and blob resolution, local YAML, CRLF, untrusted tool declarations and invalid input")
         var lease = try InstanceLease(directory: folder)
         let contender = try InstanceLease(directory: folder)
-        precondition(lease != nil && contender == nil)
+        precondition(lease?.firstLaunch == true && contender == nil)
         lease = nil
         let successor = try InstanceLease(directory: folder)
-        precondition(successor != nil)
+        precondition(successor?.firstLaunch == false)
         print("PASS: exclusive instance and clean reacquisition")
         let text = folder.appendingPathComponent("notes.md")
         try "Release date: June 19".write(to: text, atomically: true, encoding: .utf8)

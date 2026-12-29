@@ -1,6 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Browser and desktop helpers download on first use if needed. Browser automation requires Google Chrome.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "首次使用时按需下载浏览器和桌面操作组件。浏览器自动化需要 Google Chrome。"}}}},
     "Show temporary folder in Finder": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在访达中显示临时文件夹"}}}},
     "System only · Read only · No network · No user folder": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "仅查询系统 · 只读 · 无法访问网络或用户文件夹"}}}},
     "Read from this folder": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "读取此文件夹"}}}},

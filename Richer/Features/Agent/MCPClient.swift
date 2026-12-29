@@ -34,6 +34,13 @@ struct MCPServer: Identifiable, Codable, Equatable {
                 throw TaskIssue("Invalid plugin configuration.")
             }
         }
+        // Validated host adapters have a static catalog. Only execution needs
+        // their pinned helper. Custom executables still require an absolute path.
+        if deferredDriver {
+            guard desktop?.digest.isEmpty == true, desktop?.nodeDigest == nil else { throw TaskIssue("Invalid driver configuration.") }
+            return
+        }
+        if plugin == .browser { return }
         if local {
             guard endpoint.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: endpoint),
                   !hasToken else { throw TaskIssue(String(localized: "Choose an executable by absolute path.")) }
@@ -167,9 +174,9 @@ final class MCPClient {
         try Self.content(await begin(name, arguments: arguments, allowTask: false))
     }
 
-    private func connectIfNeeded(_ launch: () throws -> AgentPipe) async throws {
+    private func connectIfNeeded(_ launch: () async throws -> AgentPipe) async throws {
         guard process == nil else { return }
-        process = try launch()
+        process = try await launch()
         do {
             let names = Set(try await handshake().map(\.name))
             guard tools.allSatisfy({ names.contains($0.name) }) else {

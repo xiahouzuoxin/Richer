@@ -1032,6 +1032,16 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let end = (ime.string as NSString).length
             ime.setMarkedText("ni",selectedRange:NSRange(location:2,length:0),replacementRange:NSRange(location:end,length:0))
             precondition(ime.hasMarkedText() && ime.inputContext != nil)
+            let originalFrame = standard.frame
+            for offset in [40, 80, 20, 0] {
+                var frame = originalFrame
+                frame.size.width += CGFloat(offset)
+                standard.setFrame(frame, display:true)
+                precondition(standard.firstResponder === ime && ime.hasMarkedText())
+            }
+            try await Task.sleep(for:.milliseconds(120))
+            precondition(ime.hasMarkedText() && abs(editorHost.frame.maxX - split.bounds.maxX) < 1)
+            print("PASS: resize burst preserves marked text, input focus and editor bounds")
             let caret = ime.firstRect(forCharacterRange:ime.markedRange(),actualRange:nil)
             precondition(standard.frame.contains(caret.origin), "IME outside standard window")
             ime.insertText("",replacementRange:ime.markedRange())

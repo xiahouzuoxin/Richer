@@ -22,6 +22,7 @@ private struct StreamFixture: LLMClient {
 
 @main @MainActor final class NativeBench: NSObject, NSApplicationDelegate {
     static func main() {
+        unsetenv("MallocSpaceEfficient")
         let app = NSApplication.shared
         let delegate = NativeBench()
         app.setActivationPolicy(.accessory)
@@ -424,6 +425,8 @@ private struct StreamFixture: LLMClient {
             return v.subviews.flatMap(views)
         }
         func cpu()->UInt64 { clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) }
+        let cold = footprint()
+        print("before_window_KiB",cold)
         show(sessions[0])
         let controller = coordinator.inputController
         controller.window?.setContentSize(NSSize(width:1040,height:720))
@@ -452,9 +455,40 @@ private struct StreamFixture: LLMClient {
             }
             print("switch_ms",(cpu()-switching)/1000000,"KiB",footprint())
         }
+        weak var previousRoot = controller.window?.contentView
         controller.window?.performClose(nil)
         try await Task.sleep(for:.seconds(6))
+        guard controller.window == nil, previousRoot == nil else { throw TaskIssue("Retained workspace") }
         print("closed_KiB",footprint())
+        let reopen = now()
+        show(sessions[0])
+        guard let window = controller.window, window.isVisible, let root = window.contentView else {
+            throw TaskIssue("Cannot reopen history")
+        }
+        root.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        print("reopen_ms",now()-reopen)
+        try await Task.sleep(for:.milliseconds(500))
+        guard views(root).contains(where:{ ($0.documentView?.frame.height ?? 0) > 3000 }) else {
+            throw TaskIssue("Missing reopened transcript")
+        }
+        let originalSize = root.bounds.size
+        for pass in 1...3 {
+            let start = cpu()
+            for i in 0..<60 {
+                let delta = CGFloat(15 - abs(i % 30 - 15)) * 10
+                window.setContentSize(NSSize(width:originalSize.width + delta,height:originalSize.height))
+                window.displayIfNeeded()
+                try await Task.sleep(for:.milliseconds(16))
+            }
+            window.setContentSize(originalSize)
+            try await Task.sleep(for:.milliseconds(300))
+            print("history_resize_ms",(cpu()-start)/1000000,"pass",pass,"KiB",footprint())
+            guard views(root).contains(where:{ ($0.documentView?.frame.height ?? 0) > 3000 }) else {
+                throw TaskIssue("Missing resized transcript")
+            }
+        }
+        window.performClose(nil)
     }
 
     func transcript(_ store:ProviderStore, _ prefs:UserDefaults, _ db:ModelContainer) async throws {

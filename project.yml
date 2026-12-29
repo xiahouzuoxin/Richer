@@ -59,6 +59,10 @@ targets:
     info:
       path: Richer/Resources/Info.plist
       properties:
+        # Launch Services sets this before libmalloc initializes. Unsupported
+        # allocators can ignore the hint without changing app behavior.
+        LSEnvironment:
+          MallocSpaceEfficient: "1"
         CFBundleIconName: AppIcon
         CFBundleIconFile: AppIcon
         CFBundleShortVersionString: "$(MARKETING_VERSION)"

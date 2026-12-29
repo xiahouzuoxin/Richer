@@ -6,6 +6,14 @@ import SwiftUI
 struct RicherApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
+    init() {
+        // Keep the launch-time allocator preference local to Richer. In
+        // particular, external agents and plugin processes own their heaps.
+        if let setting = getenv("MallocSpaceEfficient"), String(cString:setting) == "1" {
+            unsetenv("MallocSpaceEfficient")
+        }
+    }
+
     var body: some Scene {
         Settings {
             SettingsScene()

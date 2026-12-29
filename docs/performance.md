@@ -204,3 +204,41 @@ Three alternating runs per build without concurrent compilation. Each synthetic 
 Bidirectional CPU was 370, 334, 328 ms before and 261, 277, 268 ms after. The longer ready tail trades transient layout memory and 4.5% more resize CPU for lower scroll CPU. Continuous P95 worsened by 0.86 ms. Median footprint after switching to the streaming fixture and settling dropped from 98,897 to 90,049 KiB. All six runs passed bottom-anchor and nonblank viewport checks. The offline suite reported 195 passing checks, including mixed bold spans, fallback formatting and narrow-window table selection.
 
 The installed Apple Silicon Release settled at 19.5 MiB after a normal restart. The ten-second idle sample showed 0.0% CPU and zero idle wakeups. Signature verification, single-process verification and SQLite quick_check succeeded.
+
+## Allocator and layout pass against 767b43f
+
+### Separating live allocations from dirty pages
+
+A controlled experiment used one unmodified benchmark executable on macOS 26.4.1 arm64. Only its process launch environment differed. Each run reopened four locally authorized transcripts in memory, scrolled the largest and cycled across the others three times. No network calls, writes to history or conversation snapshots were required.
+
+| Same executable, separate processes | Default | Space-efficient allocation |
+| --- | ---: | ---: |
+| Physical footprint, vmmap after closing | 78.5 MiB | 35.6 MiB |
+| Peak physical footprint | 172.9 MiB | 136.9 MiB |
+| Default heap live allocations | 21.1 MiB | 20.9 MiB |
+| Default heap dirty pages | 53.3 MiB | 20.4 MiB |
+| Default heap reported fragmentation | 32.3 MiB | 0 KiB |
+| Core Animation after closing | 128 KiB | 128 KiB |
+
+The zero is vmmap's reported dirty fragmentation for a single sample. It does not imply a perfectly packed heap. Live allocations changed little. More of the allocator's resident pages became reclaimable. A separate heap sample identified Swift metadata, glyph advance caches and Objective-C method caches among remaining allocations. The app leaves those shared framework structures intact.
+
+The app requests the space-efficient policy before launch via [Launch Services](https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/LaunchServicesKeys.html) and clears the variable at startup to avoid passing it to external agents. [Apple libmalloc](https://github.com/apple-oss-distributions/libmalloc/blob/main/src/malloc.c) reads MallocSpaceEfficient during initialization. This is implementation-dependent and may have a different effect or no effect on other OS builds. The app continues to work with the default allocator. No private framework calls, allocator replacement, process restart on close or background polling are involved. A separately signed benchmark bundle opened through Launch Services settled at 36,497 KiB after closing.
+
+### Matched measurements
+
+Three runs per policy on the same Mac used the same optimized harness binary. The run order was default first, space-efficient first, default first. CPU time covers 60 events per phase. Paced p95 includes the 16 ms yield and is not frame rendering time. Memory is physical footprint sampled at the end of the phase. The 180-turn fixture includes 12 large tables.
+
+| Median | Default CPU ms | New CPU ms | Default p95 ms | New p95 ms | Default MiB | New MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Resize | 1059 | 1071 | 34.44 | 33.77 | 56.7 | 50.1 |
+| Scroll and reverse | 264 | 282 | 18.36 | 20.92 | 69.0 | 55.6 |
+| Continuous scroll | 501 | 506 | 22.29 | 22.88 | 70.2 | 58.0 |
+| Settled after streaming | | | | | 89.0 | 47.8 |
+
+The tradeoff includes higher CPU for direction changes and a slightly higher resize CPU median. No consistent resize CPU win was established. The production layout stays unchanged. A separate hosting graph and viewport-dependent action buttons increased scrolling work. Reducing the prelaid tail to five items slowed direction changes. Grouped lazy layout lost the bottom anchor. None shipped.
+
+With four real sessions (3, 9, 2 and 2 turns), each of three passes scrolled 3,000 points out and back, then switched through the other sessions. Final scroll footprint fell from 138.4 to 105.3 MiB. Six seconds after closing, footprint fell from 78.3 to 37.4 MiB. Reopening through the test coordinator and laying out the complex transcript took 507 and 512 ms respectively. Each process used its own in-memory store. The reopen timer includes switching to the standard window. It does not measure the global hotkey.
+
+A separate history replay ran the new policy first and the default policy second. After reopening, three 60-event width sweeps included a 300 ms settling period each. Default CPU times were 580/595/578 ms and space-efficient times were 582/597/582 ms. Final footprints were 120.4 and 83.0 MiB. Before reopening, closed footprints were 75.1 and 36.3 MiB. Reopen times were 506 and 515 ms. These are small samples from one machine.
+
+All 196 regression checks passed, including marked text and focus on resize. The installed signed arm64 Release started as a single process at 14.7 MiB and settled at 14.3 MiB with 0.0% CPU and zero idle wakeups in a ten-second sample. The live database passed SQLite quick_check. Cold launch measures the actual app, while history replay uses the benchmark process. Their footprints cannot be subtracted to measure leaks.

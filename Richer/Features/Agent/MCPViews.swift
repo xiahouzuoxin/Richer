@@ -2,63 +2,209 @@ import SwiftUI
 
 private struct MCPRegistry: DynamicProperty {
     @AppStorage(MCPServer.key) private var data = Data()
+    var valid: Bool { data.isEmpty || (try? JSONDecoder().decode([MCPServer].self, from:data)) != nil }
     var servers: [MCPServer] {
         get { (try? JSONDecoder().decode([MCPServer].self, from: data)) ?? [] }
-        nonmutating set { if let encoded = try? JSONEncoder().encode(newValue) { data = encoded } }
+        nonmutating set {
+            guard valid, let encoded = try? JSONEncoder().encode(newValue) else { return }
+            data = encoded
+        }
     }
 }
 
-struct MCPSettings: View {
+struct PluginSettings: View {
     let addServer: Bool
-    init(addServer:Bool = false) { self.addServer = addServer }
+    init(addServer: Bool = false, discover: Bool = false) {
+        self.addServer = addServer
+        _discover = State(initialValue:discover)
+    }
     private var registry = MCPRegistry()
     @State private var editing: MCPServer?
     @State private var testing: MCPServer?
     @State private var deleting: MCPServer?
     @State private var error = ""
+    @State private var discover = false
+    @State private var importing = false
+    @State private var installingSkill = false
+    @Environment(Coordinator.self) private var coordinator
+    @Environment(\.openSettings) private var openSettings
+    @State private var busy: PluginKind?
+    @State private var job: Task<Void,Never>?
+    @State private var shortcuts: [ShortcutChoice] = []
+    @State private var choosing = false
+
+    private func install(_ plugin:PluginKind) {
+        guard busy == nil else { return }
+        error = ""
+        busy = plugin
+        job = Task {
+            defer { busy = nil; job = nil }
+            do {
+                if plugin == .shortcut {
+                    shortcuts = try await ShortcutChoice.list()
+                    try Task.checkCancellation()
+                    choosing = true
+                } else {
+                    let candidate = try await plugin.install()
+                    if !registry.servers.contains(where:{ $0.plugin == plugin }) {
+                        registry.servers.append(candidate)
+                    }
+                    discover = false
+                }
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    @ViewBuilder private func installedRow(_ server: MCPServer) -> some View {
+        HStack(spacing:10) {
+            Image(systemName: server.plugin?.icon ?? (server.local ? "terminal" : "network"))
+                .font(.title3).frame(width:24).foregroundStyle(.tint)
+            VStack(alignment:.leading,spacing:3) {
+                Text(verbatim:server.displayName).fontWeight(.medium).lineLimit(1)
+                Text(verbatim:server.plugin == .shortcut ? String(localized:"Apple Shortcuts") : server.plugin?.summary ?? server.endpoint)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+                    .help(server.endpoint)
+            }
+            Spacer()
+            if server.oauth == true { Image(systemName:"person.crop.circle.badge.checkmark").foregroundStyle(.green).help("OAuth") }
+            Toggle("Enabled",isOn:Binding(get:{ server.available },set:{ enabled in
+                var list = registry.servers
+                if let i = list.firstIndex(where:{ $0.id == server.id }) {
+                    list[i].disabled = !enabled
+                    registry.servers = list
+                    if !enabled { PluginActivity.revoke(server.id) }
+                }
+            })).toggleStyle(SettingsSwitch()).controlSize(.mini).accessibilityLabel(Text(verbatim:server.displayName))
+            Menu {
+                Button("Tools…") { testing = server }.disabled(!server.available)
+                if server.plugin == nil { Button("Edit") { editing = server } }
+                Divider()
+                Button("Remove…",role:.destructive) { deleting = server }
+            } label: { Image(systemName:"ellipsis.circle") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More actions")
+        }.padding(.vertical,3)
+    }
+
+    @ViewBuilder private var catalog: some View {
+        ForEach(PluginKind.allCases) { plugin in
+            HStack(spacing:12) {
+                Image(systemName:plugin.icon).font(.title2).frame(width:28).foregroundStyle(.tint)
+                VStack(alignment:.leading,spacing:4) {
+                    Text(verbatim:plugin.title).fontWeight(.medium)
+                    Text(verbatim:plugin.summary).font(.caption).foregroundStyle(.secondary)
+                    if plugin == .browser {
+                        Text(verbatim:"Vercel · agent-browser \(BrowserPackage.version) · 10 MB ↓")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if busy == plugin {
+                    ProgressView().controlSize(.small)
+                    Button("Cancel") { job?.cancel() }
+                } else if plugin != .shortcut && registry.servers.contains(where: { $0.plugin == plugin }) {
+                    Label("Installed",systemImage:"checkmark").foregroundStyle(.secondary)
+                } else {
+                    Button { install(plugin) } label: {
+                        switch plugin {
+                        case .shortcut: Text("Choose…")
+                        case .web: Text("Connect")
+                        case .browser: Text("Install")
+                        }
+                    }.disabled(busy != nil)
+                }
+            }.padding(.vertical,5)
+        }
+    }
+
     var body: some View {
         Form {
             Section {
-                ForEach(registry.servers) { server in
-                    HStack {
-                        Image(systemName: server.local ? "terminal" : "network")
-                        VStack(alignment: .leading) {
-                            Text(verbatim: server.name).fontWeight(.medium)
-                            Text(verbatim: server.endpoint).foregroundStyle(.secondary).font(.caption).lineLimit(1)
-                        }
-                        Spacer()
-                        if server.oauth == true { Image(systemName:"person.crop.circle.badge.checkmark").foregroundStyle(.green).help("OAuth") }
-                        Button("Tools…") { testing = server }
-                        Button("Edit") { editing = server }
-                        Button(role: .destructive) { deleting = server } label: { Image(systemName: "trash") }
-                            .help("Delete")
-                    }
+                Picker("Plugins",selection:$discover) {
+                    Text("Installed").tag(false)
+                    Text("Discover").tag(true)
+                }.pickerStyle(.segmented).labelsHidden().disabled(busy != nil)
+                if !registry.valid {
+                    Text("Could not read saved connections. Changes are disabled.").foregroundStyle(.red)
+                } else if discover {
+                    catalog
+                } else if registry.servers.isEmpty {
+                    Button("Discover plugins") { discover = true }
+                } else {
+                    ForEach(registry.servers) { installedRow($0) }
                 }
-                Button { editing = MCPServer() } label: { Label("Add MCP server…", systemImage: "plus") }
-                if !error.isEmpty { Text(verbatim: error).foregroundStyle(.red) }
-            } header: { Text("MCP servers") } footer: {
-                Text("Agents choose configured servers as needed. Review calls before they run.")
+            } footer: {
+                Text("Agents choose enabled tools when needed. Check the destination before sharing private information.")
             }
-        }.formStyle(.grouped)
-        .onAppear { if addServer { editing = MCPServer() } }
+            if registry.valid {
+                Section {
+                    Menu {
+                        Button("Add MCP server…") { editing = MCPServer() }
+                        Button("Import MCP connections…") { importing = true }
+                        Button("Install skill…") { installingSkill = true }
+                    } label: { Label("Add plugin",systemImage:"plus") }.fixedSize().disabled(busy != nil)
+                    if !error.isEmpty { Text(verbatim:error).foregroundStyle(.red).textSelection(.enabled) }
+                }
+            }
+        }.formStyle(.grouped).tint(.blue)
+        .onAppear { if addServer && registry.valid { editing = MCPServer() } }
+        .onDisappear { job?.cancel() }
+        .sheet(isPresented:$choosing,onDismiss:{ shortcuts = [] }) {
+            VStack(alignment:.leading,spacing:12) {
+                Text("Apple Shortcuts").font(.headline)
+                Text("Only the selected shortcut is shared. Review its actions in Shortcuts before enabling it.")
+                    .foregroundStyle(.secondary)
+                List(shortcuts) { choice in
+                    HStack {
+                        Text(verbatim:choice.name)
+                        Spacer()
+                        Button("Add") {
+                            registry.servers.append(choice.server)
+                            choosing = false
+                            discover = false
+                        }.disabled(registry.servers.contains(where:{ $0.shortcutID == choice.id }))
+                    }
+                }.overlay { if shortcuts.isEmpty { Text("No shortcuts found.") } }
+                Button("Cancel") { choosing = false }.keyboardShortcut(.cancelAction)
+            }.padding(20).frame(width:440,height:390).richerSurface()
+        }
+        .sheet(isPresented:$importing) {
+            PluginImportView(existing:registry.servers) { entries in
+                registry.servers += entries
+                discover = false
+            }
+        }
+        .sheet(isPresented:$installingSkill) {
+            SkillInstaller(library:coordinator.skills) { skill in
+                SettingsNavigator.shared.show(.init(pane:.skills,skill:skill),using:openSettings)
+            }
+        }
         .sheet(item: $editing) { server in
             MCPServerEditor(server: server, existing: registry.servers) { saved in
                 var list = registry.servers
-                if let i = list.firstIndex(where: { $0.id == server.id }) { list[i] = saved }
-                else { list.append(saved) }
+                if let i = list.firstIndex(where: { $0.id == server.id }) {
+                    PluginActivity.revoke(server.id)
+                    list[i] = saved
+                } else { list.append(saved) }
                 registry.servers = list
                 error = ""
             }
         }
         .sheet(item: $testing) { MCPTools(server: $0) }
-        .confirmationDialog("Delete MCP server?", isPresented: Binding(get: { deleting != nil },
+        .confirmationDialog("Remove this plugin?", isPresented: Binding(get: { deleting != nil },
             set: { if !$0 { deleting = nil } }), presenting: deleting) { server in
-            Button("Delete", role: .destructive) {
+            Button("Remove", role: .destructive) {
                 guard !server.hasToken || KeychainStore.shared.delete(account: server.account) else {
                     error = String(localized: "Could not remove the token from Keychain.")
                     return
                 }
+                PluginActivity.revoke(server.id)
                 registry.servers.removeAll { $0.id == server.id }
+                if server.plugin == .browser {
+                    do { try FileManager.default.removeItem(at: BrowserPackage.binary) }
+                    catch { self.error = error.localizedDescription }
+                }
             }
         }
     }
@@ -189,11 +335,11 @@ struct MCPTools: View {
     private var tool: MCPTool? { tools.first { $0.name == name } }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("MCP Tools", systemImage: "wrench.and.screwdriver").font(.title2.bold())
+            Label("Plugin tools", systemImage: "wrench.and.screwdriver").font(.title2.bold())
             if let current {
                 HStack {
                     Picker("Server", selection: Binding(get: { current.id }, set: { selected = $0 })) {
-                        ForEach(servers) { Text(verbatim: $0.name).tag($0.id) }
+                        ForEach(servers) { Text(verbatim: $0.displayName).tag($0.id) }
                     }
                     Button(client == nil ? "Connect" : "Reconnect") { connect(current) }
                 }.disabled(job != nil)
@@ -209,7 +355,7 @@ struct MCPTools: View {
                     }
                 }
                 Text(verbatim: current.endpoint).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
-                if current.local {
+                if current.local && current.plugin == nil {
                     Text("Connect starts a local program. Check its path and arguments.")
                     ScrollView { Text(verbatim: current.arguments).textSelection(.enabled) }.frame(maxHeight: 52)
                 }

@@ -72,9 +72,14 @@ Drag files onto the window or menu bar icon, click **＋**, paste with **⌘V** 
 - **Folders** — drop a repository and ask *Where is the retry policy defined? Cite the file and line numbers.* The built-in agent requests listings, searches and excerpts as needed.
 - **Follow-ups** — attachments belong to the message that sent them. Click a submitted file to open the original with its default macOS app, or right-click to reveal it in Finder. Vision models can refer to earlier uploaded images. Richer keeps short excerpts of documents in the active conversation. Reattach a document to read it again in full. Pasted images without a file path open in a preview.
 
-### MCP
+### Plugins
 
-In **Settings → MCP**, add a trusted Streamable HTTP or stdio server. Open **Tools → Connect** to check the connection. For HTTP, enter a bearer token or follow **Sign in with browser** when the server offers OAuth.
+Open **Settings → Plugins → Discover**. Connect **Search & read the web** to use [Parallel](https://docs.parallel.ai/integrations/agent-frameworks) for public queries and pages. Requests go to Parallel and anonymous usage has rate limits. **Browser automation** downloads a verified [agent-browser](https://github.com/vercel-labs/agent-browser) binary and uses an isolated Chrome session for one site per turn. Clicks and filling fields require approval. **Apple Shortcuts** exposes only the shortcuts you select, with confirmation on every run.
+
+Use **Installed** to disable or remove a plugin. Existing MCP connections and their credentials stay in place. **Add plugin** also accepts HTTPS server definitions from a local or remote mcp.json file. Install reusable instructions from SKILL.md and manage them under **Skills**.
+
+
+In **Settings → Plugins → Add plugin**, add a trusted Streamable HTTP or stdio server. Open **Tools → Connect** to check the connection. For HTTP, enter a bearer token or follow **Sign in with browser** when the server offers OAuth.
 
 Describe the task in chat. Richer and the integrated CLI agents can discover configured tools automatically. Review the destination and arguments when prompted. Some read-only operations can run automatically. Stopping a chat may leave a remote job running.
 

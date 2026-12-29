@@ -11,11 +11,22 @@ struct MCPServer: Identifiable, Codable, Equatable {
     var oauth:Bool?
     var oauthClientID:String?
     var credentialRevision: UUID?
+    var plugin: PluginKind?
+    var disabled: Bool?
+    var shortcutID: UUID?
     var account: String { "mcp." + id.uuidString + (oauth == true ? ".oauth" : "") }
     static let key = "richer.mcp.servers.v1"
 
     func validate() throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TaskIssue("Enter a server name.") }
+        guard available else { throw TaskIssue("Plugin disabled.") }
+        if let plugin {
+            let expected = plugin.preset()
+            guard endpoint == expected.endpoint, local == expected.local, arguments.isEmpty,
+                  !hasToken, oauth != true, plugin != .shortcut || shortcutID != nil else {
+                throw TaskIssue("Invalid plugin configuration.")
+            }
+        }
         if local {
             guard endpoint.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: endpoint),
                   !hasToken else { throw TaskIssue(String(localized: "Choose an executable by absolute path.")) }
@@ -23,7 +34,7 @@ struct MCPServer: Identifiable, Codable, Equatable {
         }
         guard let url = URL(string: endpoint), let host = url.host, !host.isEmpty,
               url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host)),
-              url.user == nil, url.password == nil, url.fragment == nil, url.query == nil else {
+              url.user == nil, url.password == nil, url.fragment == nil, url.query == nil || (plugin == .web && endpoint == PluginKind.webEndpoint) else {
             throw TaskIssue(String(localized: "Use HTTPS or localhost HTTP, without credentials or query parameters."))
         }
     }
@@ -54,6 +65,13 @@ final class MCPClient {
     let server: MCPServer
     private let session: URLSession?
     private var process: AgentPipe?
+    private var browser: BrowserTurn?
+    var activity: PluginActivity?
+    func browserTarget(_ arguments:Object) -> String? {
+        guard let browser else { return nil }
+        guard let ref = arguments["ref"] as? String, let label = browser.target(ref) else { return browser.host }
+        return browser.host + " · " + label
+    }
     private var sessionID: String?
     private var version: String?
     private var token: String?
@@ -83,6 +101,8 @@ final class MCPClient {
 
     func connect() async throws -> [MCPTool] {
         try server.validate()
+        if server.plugin == .browser { tools = BrowserTurn.tools; return tools }
+        if server.plugin == .shortcut { tools = [ShortcutChoice.tool]; return tools }
         if server.local {
             process = try AgentPipe(binary:URL(fileURLWithPath:server.endpoint),
                                     arguments:server.arguments.split(separator:"\n").map(String.init),
@@ -128,8 +148,8 @@ final class MCPClient {
                     taskSupport: (row["execution"] as? Object)?["taskSupport"] as? String))
             }
             guard let cursor = page["nextCursor"] as? String, !cursor.isEmpty else {
-                tools = found
-                return found
+                tools = server.plugin == .web ? found.filter { PluginKind.webNames.contains($0.name) } : found
+                return tools
             }
             params["cursor"] = cursor
         }
@@ -142,11 +162,43 @@ final class MCPClient {
 
     func begin(_ name: String, arguments: String, allowTask: Bool = true) async throws -> Object {
         guard let tool = tools.first(where: { $0.name == name }) else { throw TaskIssue("Unknown MCP tool.") }
-        var params: Object = ["name": name, "arguments": try Self.arguments(arguments)]
+        let args = try Self.arguments(arguments)
+        switch server.plugin {
+        case .browser:
+            if browser == nil, name == "open_page", let url = args["url"] as? String {
+                browser = try BrowserTurn(host:PluginKind.publicHost(url))
+            }
+            guard let browser else { throw ToolFailure("Open the public page first.") }
+            let result = try await browser.perform(name,args)
+            return ["content":[["type":"text","text":result]]]
+        case .shortcut:
+            let result = try await ShortcutChoice.run(server,text:args["text"] as? String ?? "")
+            return ["content":[["type":"text","text":result]]]
+        case .web:
+            if name == "web_fetch" {
+                guard let urls = args["urls"] as? [String], (1...4).contains(urls.count) else { throw ToolFailure("Read one to four URLs.") }
+                for url in urls { _ = try PluginKind.publicHost(url) }
+            }
+        case nil: break
+        }
+        var params: Object = ["name": name, "arguments": args]
         if allowTask && supportsTasks && ["required", "optional"].contains(tool.taskSupport ?? "") {
             params["task"] = Object()
         }
-        return try await rpc("tools/call", params)
+        let reply = try await rpc("tools/call", params)
+        guard server.plugin == .web, reply["isError"] as? Bool != true else { return reply }
+        // Avoid passing duplicate markdown, request IDs and large service metadata into the model.
+        let rows = (reply["structuredContent"] as? Object)?["results"] as? [Object]
+        guard let rows, !rows.isEmpty else { return reply }
+        let compact = rows.prefix(8).compactMap { row -> String? in
+            guard let url = row["url"] as? String else { return nil }
+            let title = row["title"] as? String ?? ""
+            let date = row["publish_date"] as? String ?? ""
+            let text = row["full_content"] as? String ?? (row["excerpts"] as? [String])?.joined(separator:"\n") ?? ""
+            return "\(title) \(date)\n\(url)\n" + AgentContext.excerpt(text,bytes:name == "web_search" ? 2200 : 16000)
+        }
+        guard !compact.isEmpty else { return reply }
+        return ["content":[["type":"text","text":compact.joined(separator:"\n\n")]]]
     }
 
     func task(_ id: String, result: Bool) async throws -> Object {

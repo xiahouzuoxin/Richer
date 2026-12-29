@@ -30,13 +30,13 @@ In a saved conversation Richer binds each CLI to its own thread or session ID. R
 
 During a run, Richer can forward text through Codex steering, Claude Code streaming input or OpenCode ACP. Support depends on the installed CLI. Recover unconfirmed text from the queue before resending.
 
-## Skills and MCP
+## Skills and plugins
 
 Richer imports the name, description, compatibility information and Markdown instructions from an [Agent Skills](https://agentskills.io/specification) file. The import limit is 96 KB of UTF-8 text. Installation takes a snapshot. Companion scripts, automatic updates and permissions are excluded.
 
-Under **Settings → MCP**, choose a name that describes the service. Agents see service names and can inspect tools as needed. Discovery may start an executable or contact the server. The temporary `richer_task` bridge gives integrated CLI agents access to Richer skills and tools without changing their global configuration.
+Under **Settings → Plugins → Add plugin → Add MCP server**, choose a name that describes the service. Agents see service names and can inspect tools as needed. Discovery may start an executable or contact the server. The temporary `richer_task` bridge gives integrated CLI agents access to Richer skills and tools without changing their global configuration.
 
-- **Streamable HTTP** accepts HTTPS or loopback HTTP with JSON and SSE responses. Richer rejects HTTP redirects and MCP URLs containing query strings. Enter a bearer token or use **Tools → Connect** to discover browser authorization.
+- **Streamable HTTP** accepts HTTPS or loopback HTTP with JSON and SSE responses. Richer rejects HTTP redirects and query strings in custom MCP URLs. The built-in Parallel connection uses a fixed list of search and fetch tools. Enter a bearer token or use **Tools → Connect** to discover browser authorization.
 - **OAuth** uses PKCE with S256. If the server requires preregistration, enter the public client ID under **Edit → OAuth**. Allow a dynamic port for `http://127.0.0.1:{port}/auth/callback`. Resource metadata must share the MCP origin. Authorization, registration and token endpoints must share the issuer origin. Verify the issuer and scopes before approving. Tokens are stored in Keychain.
 - **stdio** starts the executable under your account. Enter an absolute path and one argument per line. Arguments are stored as plain text. Keep credentials out of them.
 

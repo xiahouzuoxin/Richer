@@ -74,7 +74,7 @@ final class InputViewModel {
             return []
         }
         if let cachedServers, cachedServers.data == data { return cachedServers.servers }
-        let servers = (try? JSONDecoder().decode([MCPServer].self, from:data)) ?? []
+        let servers = (try? JSONDecoder().decode([MCPServer].self, from:data))?.filter(\.available) ?? []
         cachedServers = (data,servers)
         return servers
     }

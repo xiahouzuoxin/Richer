@@ -50,7 +50,7 @@ import Network
                 "inputSchema":["type":"object","properties":["id":["type":"string","enum":runtime.candidates.map(\.id)]],"required":["id"]]])
         }
         if !runtime.servers.isEmpty {
-            let names = runtime.servers.enumerated().map { "\($0.offset) \($0.element.name.prefix(128))" }
+            let names = runtime.servers.enumerated().map { "\($0.offset) \($0.element.capability.prefix(128))" }
             catalog.append(["name":"richer_discover","description":"List tools by server index. " + names.joined(separator:", "),
                 "inputSchema":["type":"object","properties":["server":["type":"integer"]],"required":["server"]]])
             catalog.append(["name":"richer_call","description":"Execute a tool returned by richer_discover with its exact name and JSON arguments.",
@@ -65,6 +65,7 @@ import Network
         guard runtime.servers.indices.contains(index) else { throw TaskIssue("Invalid server.") }
         let server = runtime.servers[index]
         let client = MCPClient(server)
+        PluginActivity.track(client, session:session)
         let specs = try await client.connect()
         try check()
         var rows = [Object]()

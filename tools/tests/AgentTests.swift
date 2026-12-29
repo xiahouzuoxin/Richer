@@ -1159,7 +1159,9 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await snapshot("darkAbout", SettingsScene(initial:.about), 930, 640, dark:true)
             print("PASS: About pane, bundle version and build in both appearances")
             let demoServer = MCPServer(name: "Demo", endpoint: "https://example.org/mcp")
-            uiDefaults.set(try JSONEncoder().encode([demoServer]), forKey: MCPServer.key)
+            uiDefaults.set(try JSONEncoder().encode([demoServer, PluginKind.web.preset(), PluginKind.browser.preset()]), forKey: MCPServer.key)
+            try await snapshot("discover", PluginSettings(discover:true).defaultAppStorage(uiDefaults), 650, 490)
+            try await snapshot("installed", PluginSettings().defaultAppStorage(uiDefaults), 650, 490, dark:true)
             if let port = ProcessInfo.processInfo.environment["RICHER_TEST_PORT"] {
                 let connection = MCPClient(MCPServer(name: "Demo", endpoint: "http://127.0.0.1:\(port)/mcp"))
                 _ = try await connection.connect()

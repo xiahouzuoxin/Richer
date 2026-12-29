@@ -9,6 +9,7 @@ struct ToolFailure: LocalizedError {
 @MainActor final class ToolExecutor {
     typealias Object = MCPClient.Object
     private var calls = Set<String>()
+    private var attempts = 0
     var completedRuns = [String: String]()
     private(set) var pendingGrant: UUID?
     let pause: (Duration) async throws -> Void
@@ -29,15 +30,18 @@ struct ToolFailure: LocalizedError {
         let decision = policy.classify(client, tool:tool, arguments:arguments, session:session,
                                        runtime:runtime, submit:submit)
         let args = try MCPClient.json(decision.payload)
-        guard args.utf8.count < 64000, calls.count < 24 else { throw TaskIssue("Tool budget reached.") }
+        attempts += 1
+        guard args.utf8.count < 64000, attempts <= 24 else { throw TaskIssue("Tool budget reached.") }
         let prefix = server.id.uuidString + ":"
         let signature = prefix + tool.name + ":" + args
-        guard calls.insert(signature).inserted else {
+        // A click or a page update can change the same observation's result.
+        let observe = server.plugin == .browser && tool.name == "snapshot"
+        guard observe || calls.insert(signature).inserted else {
             throw ToolFailure("Already attempted this exact action. Use its previous result or explain what is missing. Do not resubmit.")
         }
         if tool.name == "get_run", let id = arguments["run_id"] as? String,
            let cached = completedRuns[prefix + id] { return cached }
-        let label = server.name + " · " + tool.name
+        let label = server.displayName + " · " + tool.name
         var trusted = decision.trusted || (runtime.folders.isEmpty && server.trustReadOnly != false &&
             (server.trustReadOnly == true || !session.hasPrivateContext) &&
             tool.readOnly && (!submit || (server.trustReadOnly == true && monitor?.readOnly == true)))
@@ -52,8 +56,16 @@ struct ToolFailure: LocalizedError {
             try await session.authorize(title, detail: detail, destination: server.endpoint + " → " + destination, id: id)
             try runtime.verify()
         }
+        if server.plugin == .web || server.plugin == .browser {
+            // A public search must not silently receive data from internal or local tools.
+            let internalData = session.toolRecords.contains { !$0.name.hasPrefix(server.displayName + " · ") }
+                || session.chat.contextTurns.contains { $0.tools?.isEmpty == false }
+            if internalData { trusted = false }
+        }
+        if server.plugin == .shortcut || (server.plugin == .browser && !tool.readOnly) { trusted = false }
         if !trusted {
             var detail = args
+            if let target = client.browserTarget(arguments) { detail = target + "\n" + detail }
             if submit {
                 detail += "\n" + String(localized:"Includes status checks for this run (get_run).")
                 if decision.review { detail += "\n" + String(localized:"Could not verify an aggregate query.") }

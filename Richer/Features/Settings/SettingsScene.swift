@@ -18,7 +18,7 @@ struct SettingsScene: View {
             case .agents: "Agents"
             case .skills: "Skills"
             case .providers: "Providers"
-            case .mcp: "MCP"
+            case .mcp: "Plugins"
             case .hotkeys: "Hotkeys"
             case .privacy: "Privacy"
             case .about: "About App"
@@ -31,7 +31,7 @@ struct SettingsScene: View {
             case .agents: "cpu"
             case .skills: "sparkles"
             case .providers: "server.rack"
-            case .mcp: "wrench.and.screwdriver"
+            case .mcp: "puzzlepiece.extension"
             case .hotkeys: "keyboard"
             case .privacy: "hand.raised"
             case .about: "info.circle"
@@ -60,7 +60,7 @@ struct SettingsScene: View {
         case .skills:
             skillEditor.id(route?.id)
         case .providers: ProvidersSettingsView(initial:route?.provider, saved:route?.saved).id(route?.id)
-        case .mcp: MCPSettings(addServer:route?.addServer == true).id(route?.id)
+        case .mcp: PluginSettings(addServer:route?.addServer == true).id(route?.id)
         case .hotkeys: HotkeysSettingsView()
         case .privacy: PrivacySettingsView()
         case .about: AboutSettingsView()

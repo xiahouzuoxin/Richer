@@ -1,0 +1,329 @@
+import Foundation
+import CryptoKit
+
+// A plugin can expose a remote MCP connection or a small, fixed native adapter.
+// Keep using MCPServer.id for credentials, permissions and in-flight invalidation.
+enum PluginKind: String, Codable, CaseIterable, Identifiable {
+    case web, browser, shortcut
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .web: String(localized:"Search & read the web")
+        case .browser: String(localized:"Browser automation")
+        case .shortcut: String(localized:"Apple Shortcuts")
+        }
+    }
+    var icon: String {
+        switch self {
+        case .web: "globe"
+        case .browser: "safari"
+        case .shortcut: "square.stack.3d.up"
+        }
+    }
+    var summary: String {
+        switch self {
+        case .web: String(localized:"Parallel · Search public information and read pages. Queries and URLs go to Parallel.")
+        case .browser: String(localized:"agent-browser · Operate a separate Chrome session on one site per turn. Requires Chrome.")
+        case .shortcut: String(localized:"Choose a shortcut. Richer asks before running it with text input.")
+        }
+    }
+    static let webEndpoint = "https://mcp.parallel.ai/mcp?tools=web_search,web_fetch"
+    static let webNames: Set<String> = ["web_search","web_fetch"]
+
+    func preset() -> MCPServer {
+        var server = MCPServer(name:title)
+        server.plugin = self
+        server.local = self != .web
+        switch self {
+        case .web: server.endpoint = Self.webEndpoint
+        case .browser: server.endpoint = BrowserPackage.binary.path
+        case .shortcut: server.endpoint = "/usr/bin/shortcuts"
+        }
+        return server
+    }
+
+    func install() async throws -> MCPServer {
+        let server = preset()
+        switch self {
+        case .web:
+            let tools = try await MCPClient(server).connect()
+            guard Set(tools.map(\.name)) == Self.webNames else { throw TaskIssue("Parallel tools unavailable.") }
+        case .browser: try await BrowserPackage.install()
+        case .shortcut: throw TaskIssue("Choose a shortcut.")
+        }
+        try Task.checkCancellation()
+        return server
+    }
+
+    static func publicHost(_ text: String) throws -> String {
+        guard let url = URL(string:text), url.scheme == "https",
+              url.user == nil, url.password == nil, url.port == nil || url.port == 443,
+              let host = url.host?.lowercased(), host.count <= 253,
+              host.range(of: #"^([a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,63}$"#,options:.regularExpression) != nil,
+              !["local","internal","lan","localhost","home","arpa"].contains(String(host.split(separator:".").last!))
+        else { throw ToolFailure("Use a public HTTPS URL without credentials.") }
+        return host
+    }
+}
+
+extension MCPServer {
+    var capability: String {
+        switch plugin {
+        case .web: "Parallel: search current public information or read public URLs. Cite source links."
+        case .browser: "Interact with one public website in isolated Chrome. Prefer web search for facts."
+        case .shortcut: "Run the user-approved Apple shortcut: " + name
+        case nil: name
+        }
+    }
+    var displayName: String { plugin == .shortcut ? name : plugin?.title ?? name }
+    var available: Bool { disabled != true }
+}
+
+enum PluginProcess {
+    static func directory() throws -> URL {
+        let url = URL(fileURLWithPath:"/tmp/richer-" + UUID().uuidString, isDirectory:true)
+        try FileManager.default.createDirectory(at:url, withIntermediateDirectories:false, attributes:[.posixPermissions:0o700])
+        return url
+    }
+
+    // No shell, inherited credentials or open-ended process lifetime.
+    static func run(_ binary: URL, _ args: [String], in folder: URL, env: [String:String] = [:],
+                    maxBytes: Int = 2_000_000, timeout: Duration = .seconds(45)) async throws -> Data {
+        try Task.checkCancellation()
+        let output = folder.appendingPathComponent(UUID().uuidString)
+        try Data().write(to:output)
+        defer { try? FileManager.default.removeItem(at:output) }
+        let handle = try FileHandle(forWritingTo:output)
+        defer { try? handle.close() }
+        let task = Process()
+        task.executableURL = binary
+        task.currentDirectoryURL = folder
+        task.arguments = args
+        task.environment = ["PATH":"/usr/bin:/bin", "LANG":"en_US.UTF-8","HOME":NSHomeDirectory(),"TMPDIR":folder.path]
+            .merging(env) { _, new in new }
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = handle
+        task.standardError = FileHandle.nullDevice
+        let (events, signal) = AsyncStream<Int32>.makeStream()
+        task.terminationHandler = { child in signal.yield(child.terminationStatus); signal.finish() }
+        try task.run()
+        let timer = Task {
+            try await Task.sleep(for:timeout)
+            signal.finish()
+        }
+        defer {
+            timer.cancel()
+            if task.isRunning { task.terminate() }
+        }
+        for await status in events {
+            try Task.checkCancellation()
+            guard try handle.offset() <= maxBytes else { throw TaskIssue("Plugin output too large.") }
+            let data = try Data(contentsOf:output,options:.mappedIfSafe)
+            guard status == 0 else {
+                if let response = try? JSONSerialization.jsonObject(with:data) as? AgentObject,
+                   let message = response["error"] as? String { throw ToolFailure(String(message.prefix(500))) }
+                throw TaskIssue("Plugin exited (\(status)).")
+            }
+            return data
+        }
+        try Task.checkCancellation()
+        throw URLError(.timedOut)
+    }
+}
+
+enum BrowserPackage {
+    static let version = "0.45.1"
+    static let chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    static let binary = URL.applicationSupportDirectory
+        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "com.zuoxin.Richer")
+        .appendingPathComponent("Plugins/agent-browser/\(version)/agent-browser")
+    #if arch(arm64)
+    static let arch = "arm64"
+    static let integrity = "aXZ6WQx0vTf+vnxytm1B7ycprkcJ82NA8PzCXj9XisvhTeD0OqlJGMeKxgXXtEdZWY1/CI0oEUbMotcX4p2mfg=="
+    static let checksum = "2d066f18d715ef7e89eb5bd4026cd2a266e9532c9e1dcd07fe018bdf87183fc7"
+    #else
+    static let arch = "x64"
+    static let integrity = "p8oXKsVm0upt1GrE0tWNouL4PtrBpW3GI0vfhzACjF8hDodB8kvEdDLj22OrolLUy+Gl0SskbbtAaKQ/hAWYJg=="
+    static let checksum = "8bedfd15ffc822f171ea835272d2afb0524489ecbf1204ea4d52d8c8dcf17e7b"
+    #endif
+
+    static func verified(_ data: Data) -> Bool {
+        SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined() == checksum
+    }
+
+    static func install() async throws {
+        let fm = FileManager.default
+        guard fm.isExecutableFile(atPath: chrome) else { throw TaskIssue(String(localized:"Install Google Chrome first.")) }
+        if fm.isExecutableFile(atPath:binary.path), verified(try Data(contentsOf:binary,options:.mappedIfSafe)) { return }
+        let package = "cli-darwin-" + arch
+        let url = URL(string:"https://registry.npmjs.org/@agent-browser/\(package)/-/\(package)-\(version).tgz")!
+        let session = DirectConnection.session()
+        defer { session.invalidateAndCancel() }
+        let (file, response) = try await session.download(from:url)
+        defer { try? fm.removeItem(at:file) }
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              Data(SHA512.hash(data:try Data(contentsOf:file,options:.mappedIfSafe))).base64EncodedString() == integrity
+        else { throw TaskIssue("Package verification failed.") }
+        let work = try PluginProcess.directory()
+        defer { try? fm.removeItem(at:work) }
+        let bytes = try await PluginProcess.run(URL(fileURLWithPath:"/usr/bin/tar"),
+            ["-xOf",file.path,"package/bin/agent-browser"], in:work,maxBytes:40_000_000)
+        guard verified(bytes) else { throw TaskIssue("Binary verification failed.") }
+        try Task.checkCancellation()
+        try fm.createDirectory(at:binary.deletingLastPathComponent(),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        try bytes.write(to:binary,options:.atomic)
+        try fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:binary.path)
+        _ = try await PluginProcess.run(binary,["--version"],in:work)
+    }
+}
+
+final class BrowserTurn {
+    static let tools = [
+        MCPTool(name:"open_page",hint:"Open a public HTTPS page. One host per turn. Returns a snapshot with @eN element IDs.",
+                schema:#"{"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false}"#,readOnly:true),
+        MCPTool(name:"snapshot",hint:"Read the current page after an update.",
+                schema:#"{"type":"object","properties":{},"additionalProperties":false}"#,readOnly:true),
+        MCPTool(name:"click",hint:"Click an element in the latest snapshot. Check the returned page.",
+                schema:#"{"type":"object","properties":{"ref":{"type":"string"}},"required":["ref"],"additionalProperties":false}"#,readOnly:false),
+        MCPTool(name:"fill",hint:"Fill a text field in the latest snapshot. Never enter secrets.",
+                schema:#"{"type":"object","properties":{"ref":{"type":"string"},"text":{"type":"string"}},"required":["ref","text"],"additionalProperties":false}"#,readOnly:false)
+    ]
+    private let folder: URL
+    private let executable: URL
+    private let environment: [String:String]
+    let host: String
+    private var refs = [String:String]()
+    func target(_ ref:String) -> String? {
+        guard let value = refs[ref] else { return nil }
+        return String(value.filter { !$0.isNewline }.prefix(140))
+    }
+    init(host: String) throws {
+        self.host = host
+        let binary = BrowserPackage.binary
+        folder = try PluginProcess.directory()
+        executable = folder.appendingPathComponent("agent-browser")
+        do {
+            // Keep a private link for cleanup even if the package is uninstalled mid-turn.
+            do { try FileManager.default.linkItem(at: binary, to: executable) }
+            catch { try FileManager.default.copyItem(at: binary, to: executable) }
+            guard BrowserPackage.verified(try Data(contentsOf:executable,options:.mappedIfSafe)) else {
+                throw TaskIssue("Reinstall the browser plugin.")
+            }
+        } catch {
+            try? FileManager.default.removeItem(at:folder)
+            throw error
+        }
+        let config = folder.appendingPathComponent("config.json")
+        try Data("{}".utf8).write(to:config)
+        environment = ["HOME":folder.path,"AGENT_BROWSER_SOCKET_DIR":folder.path,
+            "AGENT_BROWSER_CONFIG":config.path,"AGENT_BROWSER_EXECUTABLE_PATH":BrowserPackage.chrome,
+            "AGENT_BROWSER_ALLOWED_DOMAINS":host,"AGENT_BROWSER_SESSION":"richer",
+            "AGENT_BROWSER_DOWNLOAD_PATH":folder.path,"AGENT_BROWSER_IDLE_TIMEOUT_MS":"90000"]
+    }
+    deinit {
+        let directory = folder, env = environment, cli = executable
+        Task.detached(priority:.utility) {
+            _ = try? await PluginProcess.run(cli,["--json","close"],in:directory,env:env,timeout:.seconds(10))
+            try? FileManager.default.removeItem(at:directory)
+        }
+    }
+
+    private func command(_ args: [String]) async throws -> AgentObject {
+        let data = try await PluginProcess.run(executable,["--json"] + args,in:folder,env:environment)
+        guard let root = try JSONSerialization.jsonObject(with:data) as? AgentObject,
+              let value = root["data"] as? AgentObject else { throw ToolFailure("No browser result.") }
+        return value
+    }
+
+    func perform(_ name: String, _ args: AgentObject) async throws -> String {
+        if name == "open_page", let url = args["url"] as? String {
+            guard try PluginKind.publicHost(url) == host else { throw ToolFailure("Open another site in a new turn.") }
+            _ = try await command(["open",url])
+        } else if name != "snapshot" {
+            guard let ref = args["ref"] as? String, refs[ref] != nil else {
+                throw ToolFailure("Use a current element reference such as @e1.")
+            }
+            switch name {
+            case "click": _ = try await command(["click",ref])
+            case "fill":
+                guard let text = args["text"] as? String, !text.hasPrefix("-"), text.utf8.count < 4096, !text.contains("\0")
+                else { throw ToolFailure("Invalid field text.") }
+                _ = try await command(["fill",ref,text])
+            default: throw ToolFailure("Unknown browser operation.")
+            }
+        }
+        refs.removeAll()
+        let page = try await command(["snapshot","-c"])
+        guard let text = page["snapshot"] as? String else { throw ToolFailure("No page snapshot.") }
+        if let items = page["refs"] as? AgentObject {
+            for (key,item) in items where key.range(of:"^e[0-9]+$",options:.regularExpression) != nil {
+                guard let fields = item as? AgentObject, let role = fields["role"] as? String else { continue }
+                refs["@" + key] = role + " " + (fields["name"] as? String ?? "")
+            }
+        }
+        let url = (page["origin"] as? String) ?? host
+        return url + "\n" + String(text.prefix(16000))
+    }
+}
+
+struct ShortcutChoice: Identifiable {
+    let id: UUID
+    let name: String
+    var server: MCPServer {
+        var value = PluginKind.shortcut.preset()
+        value.shortcutID = id
+        value.name = name
+        return value
+    }
+    static let tool = MCPTool(name:"run_shortcut",hint:"Run this selected Apple shortcut with optional plain text.",
+        schema:#"{"type":"object","properties":{"text":{"type":"string"}},"additionalProperties":false}"#,readOnly:false)
+
+    static func list() async throws -> [Self] {
+        let work = try PluginProcess.directory()
+        defer { try? FileManager.default.removeItem(at:work) }
+        let data = try await PluginProcess.run(URL(fileURLWithPath:"/usr/bin/shortcuts"),
+                                               ["list","--show-identifiers"],in:work)
+        return String(decoding:data,as:UTF8.self).split(separator:"\n").compactMap { line in
+            guard let start = line.lastIndex(of:"("), line.hasSuffix(")"),
+                  let id = UUID(uuidString:String(line[start...].dropFirst().dropLast())) else { return nil }
+            return Self(id:id,name:String(line[..<start]).trimmingCharacters(in:.whitespaces))
+        }
+    }
+
+    static func run(_ server:MCPServer, text:String) async throws -> String {
+        guard let id = server.shortcutID, try await list().contains(where: { $0.id == id && $0.name == server.name })
+        else { throw ToolFailure("Shortcut changed or unavailable. Select it again.") }
+        let work = try PluginProcess.directory()
+        defer { try? FileManager.default.removeItem(at:work) }
+        let input = work.appendingPathComponent("input.txt"), output = work.appendingPathComponent("output.txt")
+        try Data(text.utf8).write(to:input)
+        _ = try await PluginProcess.run(URL(fileURLWithPath:"/usr/bin/shortcuts"),
+            ["run",id.uuidString,"-i",input.path,"-o",output.path,"--output-type","public.plain-text"],in:work,timeout:.seconds(120))
+        guard FileManager.default.fileExists(atPath:output.path) else { return "Shortcut finished." }
+        let file = try FileHandle(forReadingFrom:output)
+        defer { try? file.close() }
+        let data = try file.read(upToCount:64000) ?? Data()
+        return data.isEmpty ? "Shortcut finished." : String(decoding:data,as:UTF8.self)
+    }
+}
+
+// Live clients own a weakly registered cancellation handle, never the session.
+@MainActor final class PluginActivity {
+    private static let active = NSHashTable<PluginActivity>.weakObjects()
+    private weak var session: TaskSession?
+    private let serverID: UUID
+    private init(_ id:UUID, _ session:TaskSession) {
+        self.serverID = id
+        self.session = session
+    }
+    static func track(_ client:MCPClient, session:TaskSession) {
+        let handle = PluginActivity(client.server.id,session)
+        client.activity = handle
+        active.add(handle)
+    }
+    static func revoke(_ id:UUID) {
+        for handle in active.allObjects where handle.serverID == id {
+            if let session = handle.session, session.running { session.stop() }
+        }
+    }
+}

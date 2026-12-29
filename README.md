@@ -1,38 +1,34 @@
 # Richer
 
-**A lightweight, native Mac agent you can call from any app.** Press **⌥A** to ask a question where you’re working. Select a paragraph to rewrite it, paste a screenshot to explain it, or drop a project folder to explore it. When a quick question grows into a longer task, expand the same chat into a full window.
+**Press ⌥A anywhere on your Mac.** Richer opens a small floating window near your pointer, right over the app you’re using. Ask a question, work with selected text, or give the agent a task. Press **Esc** when you’re done.
+
+<img src="image/floating-window.jpg" width="660" alt="Richer’s floating window with a temporary chat asking what’s new in the latest Swift release">
 
 [Download for Apple silicon](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.1/Richer-0.4.1-arm64.zip) · [Download for Intel](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.1/Richer-0.4.1-x86_64.zip) · [Release notes and checksums](https://github.com/xiahouzuoxin/Richer/releases/tag/v0.4.1)
 
+## From a selection to an answer
+
+Reading an email? Select a passage and press **⌥A**. Type *What do I need to do by Friday?* and press **Return**. Richer brings the selection into the floating window. You can copy the answer or pin the window while you write back.
+
+For common tasks, use a shortcut directly on the selection. **⌥⇧T** translates, **⌥⇧R** polishes a draft, and **⌥⇧P** drafts a reply. Enable **Accessibility** in **Settings → Privacy** to let Richer read selections.
+
 ## Get started
 
-1. **Choose your download.** Richer requires macOS 14 or later. In ** → About This Mac**, choose **Apple silicon** for an Apple M-series chip or **Intel** for an Intel processor.
+1. **Choose your download.** Richer requires macOS 14 or later. In **Apple menu → About This Mac**, choose **Apple silicon** for an Apple M-series chip or **Intel** for an Intel processor.
 2. **Install Richer.** Unzip the download, quit any older copy and move `Richer.app` to **Applications**. Open it and look for the Richer icon in the menu bar.
 3. **Connect a model.** Press **⌥A** and open the model menu at the bottom. Sign in with ChatGPT, add an API key or connect to a running Ollama server. Already use Codex, Claude Code or OpenCode? Choose your installed, signed-in CLI agent instead.
-4. **Try a task.** Paste a paragraph and type *Summarize this in three bullets and flag anything I need to do.* Press **Return** to send. Use **Shift-Return** for a new line.
+4. **Ask your first question.** Type *What’s new in the latest Swift release?* and press **Return**. Try **Shift-Return** for a new line. When the answer is ready, press **Esc** to hide the window.
 
 The GitHub downloads are ad hoc signed and have no Apple notarization. macOS may block the first launch. Check the archive against its SHA-256 file on the release page. If you trust the download, review the warning in **System Settings → Privacy & Security**.
 
-![Richer showing a CSV conversation, an inline chart and searchable chat history](image/chat.png)
+## More you can do in the floating window
 
-## Work where you are
-
-| What you want to do | How to do it |
+| Task | Try it |
 | --- | --- |
-| Ask about selected text | Select it in another app and press **⌥A**. Enable **Accessibility** in **Settings → Privacy** for selection capture. |
-| Rewrite an email | Select the draft and press **⌥⇧R**. For a reply, select the incoming message and press **⌥⇧P**. |
-| Read text from an image | Paste with **⌘V**, or press **⌥⇧S** and drag over a screen region to recognize text. |
-| Analyze documents | Drop files into chat. Click an attachment to inspect it or choose pages. Richer starts with the first 10 pages, slides or sheets by default. Change this in **Settings → General → Input & output**. |
-| Explore a codebase | Drop a trusted project folder and ask *Where is the retry policy defined? Cite the file and line numbers.* Richer can search and read excerpts as needed. |
-| Look up current information | Ask *Find the latest release notes for Swift and link to the source.* Review tool activity and any requested permissions in the chat. |
-
-### Take a quick task further
-
-The floating window starts a **temporary chat** by default. Pin it to keep it in view or expand it to keep working with the same draft, attachments and running task. Expanding a temporary chat keeps it temporary. Choose **Save chat** after the first reply to add it to history.
-
-For a saved conversation, choose **Open Standard Window** from the menu bar and press **⌘N**. Search chats and actions with **⌘K**. Click a history row and use **↑ / ↓** to browse. You can group chats by date or agent.
-
-Send another instruction while a task runs. Richer queues follow-ups or forwards them to a compatible running agent. Closing the standard window lets work continue while Richer is running. Use the stop button to interrupt it.
+| Explain a screenshot | Paste it with **⌘V** and ask *What does this error mean?* For quick text extraction, press **⌥⇧S** and drag over a region. |
+| Check a document | Drop a PDF and ask *When does this agreement renew? Show me the clause.* Click the attachment to choose pages. The default is 10 pages, slides or sheets per file. |
+| Explore a codebase | Drop a trusted folder and ask *Where is the retry policy defined? Cite the file and line numbers.* Richer searches and reads excerpts as needed. |
+| Research a question | Ask for sources and follow up in the same window. Review tool activity and approve actions in the chat when prompted. |
 
 ### Choose an agent and combine plugins
 
@@ -42,6 +38,12 @@ Send another instruction while a task runs. Richer queues follow-ups or forwards
 - Choose **Select multiple plugins** to apply several plugins to one input. Try **Translate** and **Refine** together for a polished translation. You get one answer from the selected agent.
 - Open **Settings → Plugins** to edit prompts, assign shortcuts, import a `SKILL.md`, connect an MCP server or discover new tools. Review imported instructions and connect accounts when prompted.
 - Choose **Ask** to return to automatic tool selection. A local CLI can still use a remote model.
+
+### When you need more room
+
+The floating window starts a **temporary chat** by default. Click **Save chat** after the first reply to keep it. The expand button opens the same task in a standard window with your draft, attachments and running work intact. The chat stays temporary until you save it.
+
+Press **⌘K** in either window to find actions or saved chats. For longer conversations, browse history with **↑ / ↓** in the standard window’s sidebar.
 
 ## Shortcuts
 

@@ -60,6 +60,10 @@ import SwiftData
       }
       print("round", j, footprint(), "KiB", c.liveSessions.count)
     }
+    for vm in c.liveSessions.dropFirst() {
+      print("unexpected retained session flags", vm.hasDraft, vm.executing, vm.session.temporary,
+            vm.session.error != nil, vm.session.saveFailed, vm.session.materials.items.count)
+    }
     weak var old = c.inputController.viewModel
     let id = entries[29].id
     c.inputController.window!.performClose(nil)

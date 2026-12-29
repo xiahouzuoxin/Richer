@@ -97,6 +97,38 @@ final class TaskSession {
     var progressDetail = ""
     var temporary = false
     var saveFailed = false
+    private(set) var savingTemporary = false
+
+    func saveTemporary(in context: ModelContext) async {
+        guard temporary, !running, !savingTemporary, let last = chat.turns.last,
+              let provider = chat.provider, let first = chat.turns.first else { return }
+        guard !HistoryWriter.offline, HistoryWriter.savesChats,
+              !privateTools || UserDefaults.standard.object(forKey: HistoryWriter.toolsKey) as? Bool != false
+        else {
+            error = String(localized: "Enable chat history and applicable MCP history in Settings to save this chat.")
+            return
+        }
+        let id = chat.id
+        let kind = HistoryKind(rawValue: last.skillID) ?? .agent
+        savingTemporary = true
+        defer {
+            savingTemporary = false
+            if !temporary { didFinish?() }
+        }
+        let stored = await HistoryWriter.record(in: context, kind: kind, original: first.question,
+            result: last.answer, modeOrTargetLang: kind == .agent ? last.skillID : last.target,
+            provider: provider, refineOptions: options, replyContext: last.notes,
+            chat: chat, promoteTemporary: true)
+        guard chat.id == id else { return }
+        saveFailed = !stored
+        if stored {
+            temporary = false
+            if error == String(localized: "Enable chat history and applicable MCP history in Settings to save this chat.") {
+                error = nil
+            }
+        }
+    }
+
     var hasPrivateContext: Bool {
         !requestMaterials.items.isEmpty || chat.contextTurns.contains {
             $0.liveExcerpt != nil || $0.inputs?.contains(where:{ !$0.ocrOnly }) == true
@@ -586,7 +618,7 @@ final class TaskSession {
 
     func run(_ plan: TaskPlan, store: ProviderStore, context: ModelContext) {
         pending = nil
-        guard plan.revision == materials.revision, provider(store) == plan.provider, plan.skill == skill, plan.routing == nil || plan.routing == routing, !running
+        guard !savingTemporary, plan.revision == materials.revision, provider(store) == plan.provider, plan.skill == skill, plan.routing == nil || plan.routing == routing, !running
         else {
             error = "Inputs or connection changed. Run again."
             return
@@ -780,6 +812,7 @@ final class TaskSession {
                 } else { self.retry = nil }
             }
             self.releaseSubmittedFiles()
+            self.sharedText = nil
             self.agentInput.close()
             self.running = false
             self.finished?()

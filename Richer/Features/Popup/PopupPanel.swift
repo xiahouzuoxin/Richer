@@ -25,7 +25,7 @@ final class PopupPanel: NSPanel {
         self.isOpaque = false
         self.backgroundColor = .clear
         self.level = .floating
-        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        self.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .transient]
         self.hidesOnDeactivate = false
         self.isReleasedWhenClosed = false
     }

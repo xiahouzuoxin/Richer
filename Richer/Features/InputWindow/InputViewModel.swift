@@ -41,7 +41,7 @@ final class InputViewModel {
     var awaitingApproval: Bool { session.grant != nil || lanes.contains { $0.session.grant != nil } }
     var executing: Bool { session.running || parallelBusy }
     var inProgress: Bool {
-        session.saveFailed || executing || !followUps.isEmpty || !session.agentInput.unconfirmed.isEmpty || hasDraft || session.pending != nil || session.retry != nil ||
+        session.saveFailed || session.savingTemporary || executing || !followUps.isEmpty || !session.agentInput.unconfirmed.isEmpty || hasDraft || session.pending != nil || session.retry != nil ||
         !session.materials.items.isEmpty
     }
     var pinned: Bool = false

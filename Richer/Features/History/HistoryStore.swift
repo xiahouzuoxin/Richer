@@ -50,7 +50,7 @@ enum HistoryWriter {
         modeOrTargetLang: String,
         provider: ProviderConfig,
         refineOptions: RefineOptions? = nil,
-        replyContext: String? = nil, chat: ChatSession? = nil
+        replyContext: String? = nil, chat: ChatSession? = nil, promoteTemporary: Bool = false
     ) async -> Bool {
         guard !offline else { return false }
         let id = chat?.id ?? UUID()
@@ -63,7 +63,7 @@ enum HistoryWriter {
             do {
                 let turns = chat?.turns ?? []
                 let existing = try context.fetch(query).first
-                guard turns.count <= 1 || existing != nil else { return false }
+                guard promoteTemporary || turns.count <= 1 || existing != nil else { return false }
                 let title = existing?.customTitle
                 let paths = UserDefaults.standard.object(forKey: referencesKey) as? Bool != false
                 let images = UserDefaults.standard.object(forKey: imagesKey) as? Bool != false

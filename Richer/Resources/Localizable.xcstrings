@@ -1,6 +1,12 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Save chat": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "保存会话"}}}},
+    "Discard temporary chat": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "丢弃临时会话"}}}},
+    "Discard this temporary chat?": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "丢弃此临时会话？"}}}},
+    "More actions": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "更多操作"}}}},
+    "Enable chat history and applicable MCP history in Settings to save this chat.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请在设置中开启会话历史。若使用了 MCP，也需开启 MCP 会话保存。"}}}},
+
     "Save compressed input images": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "保存压缩后的输入图片"}}}},
     "Check the connection before sending.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "发送前请检查当前连接。"}}}},
     "Check the connection and reattach any files you need.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请检查连接，并重新添加所需附件。"}}}},

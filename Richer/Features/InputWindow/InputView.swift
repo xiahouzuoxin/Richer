@@ -14,6 +14,7 @@ struct InputView: View {
 
     @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     @AppStorage("richer.markdown") private var markdown = true
+    @State private var confirmDiscard = false
     @State private var showCodex = false
     @State private var composer = CodexComposer()
     private var workspace: Material? { session.materials.items.first { $0.directory != nil } }
@@ -127,6 +128,13 @@ struct InputView: View {
             return true
         }
         .onDisappear { composer.dismiss() }
+        .confirmationDialog("Discard this temporary chat?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Discard temporary chat", role: .destructive) {
+                guard session.temporary, !viewModel.executing, !session.savingTemporary else { return }
+                viewModel.resetForFreshInput()
+                session.temporary = true
+            }
+        }
         .onChange(of:engine, initial:true) { _, current in
             composer.dismiss()
             showPalette = current == nil && viewModel.inputText.hasPrefix("/")
@@ -410,7 +418,7 @@ struct InputView: View {
 
 
     private var canSubmit: Bool {
-        if pendingDrops > 0 { return false }
+        if pendingDrops > 0 || session.savingTemporary { return false }
         if viewModel.isRecording || completing || showPalette { return true }
         if viewModel.inputText.contains(where: { !$0.isWhitespace }) { return true }
         guard !session.running, !viewModel.parallelBusy else { return false }
@@ -516,7 +524,7 @@ struct InputView: View {
                 .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 8))
         }.buttonStyle(.plain)
         .disabled(viewModel.parallelBusy || (session.running && parallel))
-        .popover(isPresented: $choosingSkill, arrowEdge: .bottom) { skillPicker }
+        .windowPopover(isPresented: $choosingSkill, arrowEdge: .bottom) { skillPicker }
     }
 
     var skillPicker: some View {
@@ -562,7 +570,7 @@ struct InputView: View {
             selection: viewModel, select: viewModel.chooseModel
         )
         .disabled(session.running || viewModel.parallelBusy)
-        .popover(isPresented:$showCodex) { CodexSettings(session: session) }
+        .windowPopover(isPresented:$showCodex) { CodexSettings(session: session) }
     }
 
     private func saveSkill() {
@@ -600,7 +608,7 @@ struct InputView: View {
             }
             if viewModel.selectedSkills.contains(where: \.writing) {
                 iconButton(systemName: "slider.horizontal.3", help: "Writing options") { writingOptions = true }
-                    .popover(isPresented: $writingOptions) {
+                    .windowPopover(isPresented: $writingOptions) {
                         VStack(alignment: .leading, spacing: 12) {
                             ForEach(viewModel.selectedSkills.filter(\.writing)) { skill in
                                 HStack {
@@ -634,12 +642,27 @@ struct InputView: View {
             iconButton(systemName: viewModel.standard ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                        help: viewModel.standard ? "Switch to floating window" : "Open standard window",
                        enabled: pendingDrops == 0, action: viewModel.switchWindow)
-            Menu {
-                if !viewModel.standard {
-                    Toggle("Keep window on top", isOn: Binding(get: { viewModel.pinned }, set: {
-                        viewModel.pinned = $0
-                        onPinChanged($0)
-                    }))
+            if !viewModel.standard {
+                iconButton(systemName: viewModel.pinned ? "pin.fill" : "pin",
+                           help: viewModel.pinned ? "Unpin" : "Keep window on top", active: viewModel.pinned) {
+                    viewModel.pinned.toggle()
+                    onPinChanged(viewModel.pinned)
+                }
+            }
+            WindowMenu {
+                if session.temporary && !session.chat.turns.isEmpty {
+                    Button {
+                        Task { @MainActor in
+                            await session.saveTemporary(in: modelContext)
+                            if !session.temporary {
+                                for lane in viewModel.lanes { lane.session.temporary = false }
+                            }
+                        }
+                    } label: { Label("Save chat", systemImage: "tray.and.arrow.down") }
+                    .disabled(viewModel.executing || session.savingTemporary || HistoryWriter.offline)
+                    Button("Discard temporary chat", role: .destructive) { confirmDiscard = true }
+                        .disabled(viewModel.executing || session.savingTemporary || viewModel.isRecording || pendingDrops > 0)
+                    Divider()
                 }
                 if !session.running && !viewModel.parallelBusy && session.chat.turns.isEmpty &&
                     session.pending == nil && session.retry == nil && session.lastInput.isEmpty && viewModel.lanes.isEmpty {
@@ -660,8 +683,9 @@ struct InputView: View {
                 Divider()
                 Button("Settings…") { SettingsNavigator.shared.show(nil,using:openSettings) }
             } label: {
-                Image(systemName: "ellipsis.circle")
-            }.menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden)
+                Image(systemName: "ellipsis.circle").font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary).frame(width: 26, height: 26)
+            }.help("More actions").accessibilityLabel("More actions").menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden)
 
         }
     }
@@ -703,7 +727,7 @@ struct InputView: View {
             }
             .foregroundStyle(viewModel.isRecording ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
 
-            Menu {
+            WindowMenu {
                 Section("Language") {
                     ForEach(STTLocaleOption.allCases) { option in
                         Button {
@@ -845,7 +869,7 @@ struct InputView: View {
                 Text(verbatim:String(viewModel.followUps.count)).monospacedDigit()
                 Text(verbatim:String(first.text.prefix(90))).lineLimit(1).foregroundStyle(.secondary)
                 Spacer(minLength:0)
-                Menu {
+                WindowMenu {
                     ForEach(viewModel.followUps) { item in
                         Section(String(item.text.prefix(60))) {
                             Button("Move to input") { viewModel.removeFollowUp(item.id,edit:true) }

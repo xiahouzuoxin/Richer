@@ -23,7 +23,7 @@ Requires **macOS 14 or later**.
 2. Launch Richer and press **⌥A**. Open the model menu to sign in with ChatGPT, add an API key or connect to Ollama. You can also choose an installed CLI agent.
 3. Type a request and press **Return**. Use **Shift-Return** for a new line. To work with selected text, enable Accessibility in **Settings → Privacy**.
 
-Typing, pasting and attaching files work without Accessibility, Screen Recording or microphone permissions. Richer requests additional access for the features you use. When an editor does not expose the selection through Accessibility, a writing shortcut may copy it to the clipboard and prefill a draft for review. Check the installed version in **Settings → About App**.
+Typing, pasting and attaching files work without Accessibility, Screen Recording or microphone permissions. Richer requests additional access for the features you use. When an editor does not expose the selection through Accessibility, a writing shortcut may copy it to the clipboard. Direct skills run on matching Google Docs HTML and plain text. Other clipboard fallbacks prefill a draft for review. Check the installed version in **Settings → About App**.
 
 ## Using Richer
 
@@ -31,7 +31,7 @@ Typing, pasting and attaching files work without Accessibility, Screen Recording
 
 Open the floating window for a fresh temporary chat. For example, select an email, press **⌥⇧P** and add a note such as *Decline politely and suggest Friday*. Use the sliders to adjust writing options for one task. To translate the latest answer, switch to **Translate**, leave the editor empty and press **Return**.
 
-Use the expand button to keep working in the same chat. **Switching windows preserves the chat’s temporary status.** To start a saved conversation, choose **Open Standard Window** from the menu bar and press **⌘N**. Search with **⌘P**, group chats by agent or date, and right-click a conversation to rename or pin it.
+Use the expand button to keep working in the same chat. **Switching windows preserves the chat’s temporary status.** Use the pin to keep the floating window visible while working in another app. Choose **… → Save chat** to keep an existing temporary conversation, or **Discard temporary chat** to clear it. To start a saved conversation, choose **Open Standard Window** from the menu bar and press **⌘N**. Search with **⌘P**, group chats by agent or date, and right-click a conversation to rename or pin it.
 
 You can send a follow-up while an answer streams. Richer queues messages in order and forwards compatible follow-ups to a running CLI agent. Use the stop button to interrupt a task. Closing the standard window lets it continue in the background while Richer is running.
 

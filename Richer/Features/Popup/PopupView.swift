@@ -45,7 +45,7 @@ struct PopupView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Menu {
+            WindowMenu {
                 ForEach([WriteIntent.translate, .refine, .reply, .dictionary], id: \.self) { intent in
                     Button {
                         viewModel.switchTo(intent, modelContext: modelContext)

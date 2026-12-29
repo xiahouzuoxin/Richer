@@ -126,7 +126,7 @@ extension InputViewModel {
     }
 
     func prepareLanes(submitted:String? = nil) -> RunBatch? {
-        guard parallel, !parallelBusy, !session.running else { return nil }
+        guard parallel, !parallelBusy, !session.running, !session.savingTemporary else { return nil }
         let models = selectedModels.map { model in
             guard var current = providerStore.providers.first(where: { $0.id == model.id }) else { return model }
             current.defaultModel = model.defaultModel

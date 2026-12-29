@@ -41,6 +41,8 @@ tools/tests/run-local-state-tests.sh "$products"
 RICHER_SNAPSHOT="$TMPDIR/Richer.png" python3 tools/tests/run-loopback-tests.py "$products"
 ```
 
+To check overlay ordering on a Mac with a logged-in desktop, run `tools/tests/run-fullscreen-tests.sh "$products"` separately. It briefly opens a native full-screen application and checks the status menu, floating window, Save chat action, pin, skill picker and model picker against the on-screen window order. Leave the test app in front until it exits.
+
 The writing tests seed a temporary store with the original history schema, then read and update it using the current app. The loopback suite runs the agent tests with scripted responses, temporary documents and an in-memory history store. Setting `RICHER_SNAPSHOT` also exercises the native interface with synthetic data. The windows can take focus. Browser sign-in, model eligibility and real external tools require separate manual checks.
 
 You can also test settings navigation and speech synthesis in memory.

@@ -6,12 +6,6 @@ final class StatusItemController: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let coordinator: Coordinator
     private let container: ModelContainer
-    private lazy var popover: NSPopover = {
-        let popover = NSPopover()
-        popover.behavior = .transient
-        return popover
-    }()
-
     init(coordinator: Coordinator, container: ModelContainer) {
         self.coordinator = coordinator
         self.container = container
@@ -40,19 +34,18 @@ final class StatusItemController: NSObject {
 
     @objc private func toggle() {
         guard let button = item.button else { return }
-        if popover.isShown {
-            popover.performClose(nil)
-        } else {
-            // Read current bindings when the menu opens, including newly assigned shortcuts.
-            popover.contentViewController = NSHostingController(
-                rootView: MenuBarContent(closeMenu: { [weak popover] in popover?.close() })
-                    .environment(coordinator).modelContainer(container))
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            if let menu = popover.contentViewController?.view.window {
-                menu.level = .popUpMenu
-                menu.orderFrontRegardless()
-            }
-        }
+        // Native menu tracking works in the frontmost Space without stealing
+        // the selection from the app underneath the status item.
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let row = NSMenuItem()
+        let content = NSHostingView(rootView:
+            MenuBarContent(closeMenu: { [weak menu] in menu?.cancelTracking() })
+                .environment(coordinator).modelContainer(container))
+        content.setFrameSize(content.fittingSize)
+        row.view = content
+        menu.addItem(row)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.height : 0), in: button)
     }
 }
 

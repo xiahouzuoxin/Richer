@@ -31,6 +31,28 @@ final class SelectionCapture {
         return nil
     }
 
+    // A Docs copy provides the same selection as plain text and tagged HTML.
+    // Never auto-submit an arbitrary pasteboard update during the copy wait.
+    static func matchesDocsCopy(_ board: NSPasteboard, text: String, browser: String?) -> Bool {
+        guard let browser, ["com.google.Chrome", "com.google.Chrome.canary", "com.apple.Safari",
+            "com.microsoft.edgemac", "org.mozilla.firefox", "company.thebrowser.Browser",
+            "com.brave.Browser", "com.vivaldi.Vivaldi", "com.openai.atlas"].contains(browser),
+            let items = board.pasteboardItems, items.count == 1,
+            let data = items[0].data(forType: .html), data.count <= 2_000_000,
+            let html = String(data: data, encoding: .utf8),
+            let marker = html.range(of: #"(?i)\bid\s*=\s*["']docs-internal-guid-[a-f0-9-]+["']"#, options: .regularExpression)
+        else { return false }
+        let body = String(html[marker.upperBound...].drop(while: { $0 != ">" }).dropFirst())
+            .replacingOccurrences(of: #"<[^>]*>"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&amp;", with: "&")
+        return usable(text) && body.filter { !$0.isWhitespace } == text.filter { !$0.isWhitespace }
+    }
+
     private var capturing = false
 
     func capture(from source: NSRunningApplication?, allowCopy: Bool) async throws -> [Material] {
@@ -69,7 +91,7 @@ final class SelectionCapture {
         requiresReview = true
         postCommandC(pid)
         // There is no reliable owner token for the general pasteboard. Never
-        // write a snapshot back over another app's copy or submit it directly.
+        // write a snapshot back over another app's copy.
         var change: Int?
         for delay in [18,24,36,48,70,100,150,210,260] {
             try await Task.sleep(for:.milliseconds(delay))
@@ -85,6 +107,13 @@ final class SelectionCapture {
             } else { values = Material.pasteboard(board) }
             guard !values.isEmpty else { continue }
             guard board.changeCount == count, !IsSecureEventInputEnabled() else { break }
+            if case .selection(let text) = values[0].source,
+               Self.matchesDocsCopy(board, text: text, browser: app.bundleIdentifier) {
+                try await Task.sleep(for: .milliseconds(24))
+                guard board.changeCount == count, app == NSWorkspace.shared.frontmostApplication,
+                      !IsSecureEventInputEnabled() else { throw SelectionCaptureError.noSelection }
+                requiresReview = false
+            }
             return values
         }
         throw SelectionCaptureError.noSelection

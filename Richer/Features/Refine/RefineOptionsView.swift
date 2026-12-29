@@ -37,7 +37,7 @@ struct RefineOptionsView: View {
                     }
                     .help(String(localized: "Adjust tone and length"))
                     .accessibilityLabel("Adjust tone and length")
-                    .popover(isPresented: $showAdjustments, arrowEdge: .bottom) {
+                    .windowPopover(isPresented: $showAdjustments, arrowEdge: .bottom) {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Adjust tone and length").font(.headline)
                             tonePicker

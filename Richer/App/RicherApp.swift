@@ -54,7 +54,7 @@ struct MenuBarContent: View {
 
             Divider()
 
-            Button("Settings…") { SettingsNavigator.shared.show(nil, using: openSettings) }
+            Button("Settings…") { closeMenu(); SettingsNavigator.shared.show(nil, using: openSettings) }
                 .keyboardShortcut(",")
             Button("Quit Richer") { NSApp.terminate(nil) }
                 .keyboardShortcut("q")

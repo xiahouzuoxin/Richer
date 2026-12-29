@@ -67,7 +67,7 @@ struct CaptionView: View {
     // MARK: - Language + microphone chooser (reuses STTLocaleOption from InputView)
 
     private var languageDeviceMenu: some View {
-        Menu {
+        WindowMenu {
             Section("Language") {
                 ForEach(STTLocaleOption.allCases) { option in
                     Button {

@@ -42,10 +42,10 @@ struct ConnectionMenu: View {
         } label: {
             AccentMenuLabel(title: title, limit: 210)
         }.buttonStyle(.plain)
-            .popover(isPresented: $choosing, arrowEdge: .bottom) {
+            .windowPopover(isPresented: $choosing, arrowEdge: .bottom) {
                 pickerContent
             }
-            .popover(isPresented: $codexDetails) {
+            .windowPopover(isPresented: $codexDetails) {
                 if let codexSession { CodexSettings(session: codexSession) }
             }
             .help(selected?.destination ?? String(localized: "Choose model"))
@@ -104,7 +104,7 @@ struct ConnectionMenu: View {
                         Spacer(minLength: 0)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                Menu {
+                WindowMenu {
                     if !dictionary {
                         Button("Enter model ID…") {
                             modelID = current
@@ -160,7 +160,7 @@ struct ConnectionMenu: View {
     }
 
     private func modelMenu(_ config: ProviderConfig, options: [String], current: String) -> some View {
-        Menu {
+        WindowMenu {
             ForEach(options, id: \.self) { model in
                 Button {
                     var choice = config

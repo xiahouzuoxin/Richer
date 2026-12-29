@@ -212,7 +212,6 @@
     "Search chats": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索会话"}}}},
     "New temporary chat": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "新建临时会话"}}}},
     "Read-only tools": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "只读工具"}}}},
-    "Automatic (no attachments)": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "自动（无附件时）"}}}},
     "Always ask": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "每次询问"}}}},
     "Could not verify an aggregate query.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未能确认这是汇总查询，请检查请求。"}}}},
     "Finalizing results…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在整理结果…"}}}},
@@ -259,7 +258,6 @@
     "OAuth issuer mismatch or missing PKCE support.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "OAuth 签发方不匹配或不支持 PKCE。"}}}},
     "OAuth metadata unavailable. Check the URL or use a Bearer token.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "无法获取 OAuth 信息。请检查地址或使用 Bearer 令牌。"}}}},
     "Unexpected OAuth endpoint.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "OAuth 地址与预期不符。"}}}},
-    "Sign in from MCP Tools → Connect.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请在 MCP 工具中点按「连接」并登录。"}}}},
     "The CLI uses its own permissions and may keep a separate history. Attach only trusted workspaces.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "命令行工具使用自身的权限设置，可能单独保存历史。请仅添加受信任的工作目录。"}}}},
     " · / commands · @ files · $ plugins": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": " · / 命令 · @ 文件 · $ 插件"}}}},
     "Choose one workspace.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择一个工作目录。"}}}},
@@ -290,8 +288,6 @@
     "Not installed": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未安装"}}}},
     "Built in": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "内置"}}}},
     "Default agent": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "默认智能体"}}}},
-    "Codex tools": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Codex 工具"}}}},
-    "Use Codex for new tasks": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "新任务默认使用 Codex"}}}},
     "Not signed in": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未登录"}}}},
     "Refresh": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "刷新"}}}},
     "Agents": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "智能体"}}}},
@@ -312,7 +308,6 @@
     "Local CLI": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "本机 CLI"}}}},
     "CLI default": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "跟随 CLI"}}}},
     "Codex plugins…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Codex 插件…"}}}},
-    "Codex settings": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Codex 设置"}}}},
     "On demand": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "按需读取"}}}},
     "Folder unavailable. Choose a local folder directly.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "无法访问此文件夹，请直接选择本地目录。"}}}},
     "Only attach trusted folders. Hidden files, links and common keys are excluded. Other private files may still be readable.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请仅添加可信文件夹。已排除隐藏文件、链接和常见密钥文件，其他私密文件仍可能被读取。"}}}},
@@ -334,8 +329,6 @@
     "Rich text": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "富文本"}}}},
     "Property list": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "属性列表"}}}},
     "Unavailable": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "不可用"}}}},
-    "Remove unavailable servers": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "移除已失效的服务器"}}}},
-    "Trust read-only tools": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "信任只读工具"}}}},
     "Allow once": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "允许一次"}}}},
     "The model returned an invalid action. Try another model.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "模型返回的操作格式无效，请换一个模型重试。"}}}},
     "Connecting…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在连接…"}}}},
@@ -349,7 +342,6 @@
     "Check the plugin name, description and Markdown instructions.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请检查插件名称、描述和 Markdown 指令。"}}}},
     "Use an HTTPS link to SKILL.md or a GitHub folder.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请输入 SKILL.md 的 HTTPS 链接或 GitHub 目录链接。"}}}},
     "Cannot download SKILL.md. Check the public file or folder link.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "无法下载 SKILL.md，请检查公开文件或目录链接。"}}}},
-    "MCP Tools": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "MCP 工具"}}}},
     "MCP servers": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "MCP 服务器"}}}},
     "MCP server": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "MCP 服务器"}}}},
     "Add MCP server…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "添加 MCP 服务器…"}}}},
@@ -369,7 +361,6 @@
     "Remove saved token": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "移除已保存的令牌"}}}},
     "Bearer token": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "访问令牌"}}}},
     "Back": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "返回"}}}},
-    "Delete MCP server?": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "删除 MCP 服务器？"}}}},
     "Could not remove the token from Keychain.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "无法从钥匙串删除令牌。"}}}},
     "Could not read the MCP token from Keychain.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "无法从钥匙串读取 MCP 令牌。"}}}},
     "Choose a different server name.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请换一个服务器名称。"}}}},
@@ -379,7 +370,6 @@
     "This server does not support a compatible MCP tools session.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "此服务器不支持兼容的 MCP 工具会话。"}}}},
     "This tool returned no text or JSON.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "此工具未返回文本或 JSON。"}}}},
     "MCP process closed. Check the executable and arguments.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "MCP 进程已退出，请检查可执行文件和参数。"}}}},
-    "Agents choose configured servers as needed. Review calls before they run.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "智能体会按需选择已配置的服务。工具执行前会请你确认，已信任的只读工具除外。"}}}},
     "Connect starts a local program. Check its path and arguments.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "连接将启动本机程序，请核对路径和参数。"}}}},
     "Connecting runs this program with your macOS account. Only use trusted executables. Arguments are stored as plain text.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "连接时会以你的 macOS 账户运行此程序，请仅使用可信程序。参数以明文存储。"}}}},
     "Optional token stored in Keychain. Leave blank to keep it for the same URL.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "令牌可选，保存在钥匙串中。地址不变时留空可保留原令牌。"}}}},
@@ -398,10 +388,7 @@
     "Reset caption colors": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "重置字幕颜色"}}}},
     "Text color": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "文字颜色"}}}},
     "Background color": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "背景颜色"}}}},
-    "Export answer as image": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "导出回答图片"}}}},
     "Save as PNG…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "存储为 PNG…"}}}},
-    "Copy as image": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "复制为图片"}}}},
-    "Could not create image.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "无法生成图片。"}}}},
     "Draft a response": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "起草回复"}}}},
     "Improve the wording": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "改进文字表达"}}}},
     "Attach screenshot": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "截图并添加"}}}},
@@ -415,7 +402,6 @@
     "Dark": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "深色"}}}},
     "Light": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "浅色"}}}},
     "Theme": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "主题"}}}},
-    "Render Markdown": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "渲染 Markdown"}}}},
     "Show source": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "显示原文"}}}},
     "Sessions older than the selected period will be deleted permanently. The period starts after the last answer.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "保留时间从最后一次回答开始计算，超期会话将永久删除。"}}}},
     "Apply and delete": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "应用并删除"}}}},
@@ -494,7 +480,6 @@
     "Search models or accounts" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索模型或账号"}}}},
     "Privacy" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "隐私"}}}},
     "Translate extracted text" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "翻译提取出的文本"}}}},
-    "Extract conclusions and next steps" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "提取结论和待办"}}}},
     "Ask or type / or $ for plugins" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "提问，或输入 / 或 $ 选择插件"}}}},
     "Allow Apple to process audio online when on-device recognition is unavailable" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "设备端识别不可用时，允许 Apple 在线处理音频"}}}},
     "Drop to attach" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "松开以添加附件"}}}},
@@ -528,7 +513,6 @@
     "Move right" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Move right"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "右移"}}}},
     "Include image with OCR text (requires vision)" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Include image with OCR text (requires vision)"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "同时发送图片与识别文本（需要视觉模型）"}}}},
     "Review before sending" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Review before sending"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "发送前检查"}}}},
-    "Review recipients" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Review recipients"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "确认接收方"}}}},
     "Send and run" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Send and run"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "发送并运行"}}}},
     "Sources" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Sources"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "来源"}}}},
     "Done" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Done"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "完成"}}}},
@@ -571,22 +555,6 @@
       "stringUnit": {
         "state": "translated",
         "value": "写作"
-      }
-    }
-  }
-},
-"Reply prompt": {
-  "localizations": {
-    "en": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "Reply prompt"
-      }
-    },
-    "zh-Hans": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "回复提示词"
       }
     }
   }
@@ -651,22 +619,6 @@
       "stringUnit": {
         "state": "translated",
         "value": "回复"
-      }
-    }
-  }
-},
-"Richer • Reply": {
-  "localizations": {
-    "en": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "Richer • Reply"
-      }
-    },
-    "zh-Hans": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "Richer • 回复"
       }
     }
   }
@@ -763,22 +715,6 @@
       "stringUnit": {
         "state": "translated",
         "value": "回复选中内容"
-      }
-    }
-  }
-},
-"Type something to refine, translate, or reply to.": {
-  "localizations": {
-    "en": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "Type something to refine, translate, or reply to."
-      }
-    },
-    "zh-Hans": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "请输入要润色、翻译或回复的内容。"
       }
     }
   }
@@ -1007,22 +943,6 @@
         }
       }
     },
-    "Connected. Save this provider and select Set Active to use it.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connected. Save this provider and select Set Active to use it."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已连接。保存此供应商并设为当前供应商即可使用。"
-          }
-        }
-      }
-    },
     "Use your eligible ChatGPT plan. No API key required. Usage is subject to your plan and app limits.": {
       "localizations": {
         "en": {
@@ -1206,22 +1126,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "操作"
-          }
-        }
-      }
-    },
-    "Add a provider in the Providers tab first." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Add a provider in the Providers tab first."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请先在「服务商」标签页添加服务商。"
           }
         }
       }
@@ -1748,22 +1652,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "词典服务缺少身份验证。"
-          }
-        }
-      }
-    },
-    "Enter to run · Shift↵ for newline" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter to run · Shift↵ for newline"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "回车运行 · Shift↵ 换行"
           }
         }
       }

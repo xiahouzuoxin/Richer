@@ -1,6 +1,5 @@
 import AppKit
 import SwiftData
-import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -41,7 +40,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
     }()
-    private var privacyWindow: NSWindow?
     private var statusItem: StatusItemController?
     private let servicesHandler = ServicesHandler()
 
@@ -57,16 +55,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.start()
         statusItem = StatusItemController(coordinator: coordinator, container: modelContainer)
         if CommandLine.arguments.contains("--new-task") { coordinator.openInputWindow() }
-        if CommandLine.arguments.contains("--review-permissions") {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: PrivacySettingsView().richerSurface()))
-            window.title = "Richer · " + String(localized: "Privacy")
-            window.setContentSize(NSSize(width: 650, height: 650))
-            window.isReleasedWhenClosed = false
-            window.center()
-            privacyWindow = window
-            NSApp.activate()
-            window.makeKeyAndOrderFront(nil)
-        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

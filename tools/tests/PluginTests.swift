@@ -50,6 +50,22 @@ import Foundation
         precondition(BrowserTurn.tools.map(\.name) == ["open_in_chrome","inspect_page","snapshot","click","fill"])
         precondition(BrowserTurn.tools.filter { !$0.readOnly }.map(\.name) == ["open_in_chrome","click","fill"])
         let client = MCPClient(web)
+        let conversation = UUID()
+        func key(_ scope:String = "page", request:String = "monitor", args:String = "snapshot", destination:String = "model") -> ObservationGrant.Key {
+            .init(client:ObjectIdentifier(client),chat:conversation,turn:nil,scope:scope,request:request,
+                  skill:"ask",signature:args,destination:destination)
+        }
+        let start = ContinuousClock.now
+        var observations = ObservationGrant(key(),now:start)
+        precondition(!observations.consume(key("different page")))
+        precondition(!observations.consume(key(request:"stop")))
+        precondition(!observations.consume(key(args:"click")))
+        precondition(!observations.consume(key(destination:"another model")))
+        precondition(!observations.consume(key(),now:start.advanced(by:.seconds(15))))
+        for _ in 0..<3 { precondition(observations.consume(key(),now:start.advanced(by:.seconds(1)))) }
+        precondition(!observations.consume(key()))
+        print("PASS: only three identical additional observations within the fixed deadline")
+
         do { _ = try await client.call("unknown",arguments:"{}"); fatalError() }
         catch { precondition(error.localizedDescription == "Unknown MCP tool.") }
         let temp = try PluginProcess.directory()
@@ -141,6 +157,18 @@ import Foundation
         precondition(prompts == 1 && !FileManager.default.fileExists(atPath:marker.path))
         prefs.set(true,forKey:TaskRuntime.approvalsKey)
         precondition((try? runtime.verify()) == nil)
+        store.setActive(config.id)
+        precondition(vm.pluginReviewer == config)
+        vm.session.override = .codex("fixture")
+        let bridge = try vm.session.makePlan(vm).runtime!
+        precondition(bridge.bridgeProvider == config)
+        let alternate = ProviderConfig(id:UUID(),kind:.ollama,label:"Other",baseURL:config.baseURL,defaultModel:"test",keychainKeyId:nil)
+        store.add(alternate)
+        store.setActive(alternate.id)
+        precondition(!bridge.current())
+        prefs.set(false,forKey:TaskRuntime.approvalsKey)
+        precondition(vm.pluginReviewer == nil)
+        print("PASS: CLI plugin requests follow the default model and reject a changed approval destination")
         print("PASS: deny plugin before launch, no repeated prompt, changing policy invalidates pending calls")
         let file = try await localClient.call("read_file",arguments:#"{"path":"mock.py"}"#)
         precondition(file == "fixture")

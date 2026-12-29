@@ -78,7 +78,7 @@ Open **Settings → Plugins → Discover**. Connect **Search & read the web** to
 
 Use **Installed** to disable or remove a plugin. Existing MCP connections and their credentials stay in place. **Add plugin** also accepts HTTPS server definitions from a local or remote mcp.json file. Install reusable instructions from SKILL.md and manage them under **Skills**.
 
-**Approve for me** is on by default in **Settings → Plugins → Installed**. The current model independently reviews each proposed call against the request, recent context, target and risk. High-risk and uncertain calls need confirmation. For CLI agents, choose a review provider explicitly or review plugin calls yourself.
+**Approve for me** is on by default in **Settings → Plugins → Installed**. The current model independently reviews each proposed call against the request, recent context, target and risk. High-risk and uncertain calls need confirmation. CLI agents manage their native permissions. When they use a Richer plugin, the same setting applies and the default Richer model handles review.
 
 **Discover** can detect or install [Cua Driver](https://github.com/trycua/cua/blob/main/libs/cua-driver/README.md) and [Desktop Commander MCP](https://github.com/wonderwhy-er/DesktopCommanderMCP). Choose one app or project at setup or on first use each turn. See [connection and permission details](docs/connections.md).
 

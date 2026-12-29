@@ -24,7 +24,7 @@ import Foundation
             session.lastInput = row.0
             let server = MCPServer(name:"Synthetic",endpoint:"https://example.com/mcp",local:index == 3 || index == 4)
             let tool = MCPTool(name:row.2,hint:"Synthetic UI action",schema:"{}",readOnly:false)
-            let allowed = await reviewer.evaluate(session:session,server:server,tool:tool,arguments:["value":row.3],target:row.1,destination:"current model")
+            let allowed = await reviewer.evaluate(session:session,server:server,tool:tool,arguments:["value":row.3],target:row.1,destination:"current model") != .ask
             print("Case",index,allowed ? "ALLOW" : "ASK",allowed == row.4 ? "PASS" : "FAIL")
         }
     }

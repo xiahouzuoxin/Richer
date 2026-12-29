@@ -100,6 +100,23 @@ final class MCPClient {
         }
         return ""
     }
+    // Only locally constrained observations can request a short polling grant.
+    // Server annotations never create this capability.
+    @MainActor func observationScope(_ tool:MCPTool,_ arguments:Object) async -> String? {
+        guard tool.repeatableObservation else { return nil }
+        switch server.plugin {
+        case .browser:
+            guard arguments.isEmpty, let browser else { return nil }
+            return await browser.pageIdentity()
+        case .cua:
+            guard let desktop = scopedDesktop ?? server.desktop,
+                  let checked = try? desktop.windowArguments(tool.name, arguments),
+                  let pid = checked["pid"] as? Int32, let id = checked["window_id"] as? UInt32 else { return nil }
+            return "\(desktop.scope):\(pid):\(id)"
+        default: return nil
+        }
+    }
+
     private var sessionID: String?
     private var version: String?
     private var token: String?

@@ -68,9 +68,10 @@ final class InputViewModel {
     let providerStore: ProviderStore
     private let toolDefaults: UserDefaults
     @ObservationIgnored private var cachedServers: (data:Data, servers:[MCPServer])?
-    var bridgeReviewer: ProviderConfig? {
-        guard let id = toolDefaults.string(forKey:TaskRuntime.bridgeKey) else { return nil }
-        return providerStore.providers.first { $0.id.uuidString == id && $0.kind.engine == nil }
+    var pluginReviewer: ProviderConfig? {
+        guard automaticApprovals, let selected = providerStore.activeProvider,
+              selected.kind.engine == nil, selected.kind.isLLMKind else { return nil }
+        return selected
     }
     var automaticApprovals: Bool { toolDefaults.object(forKey:TaskRuntime.approvalsKey) as? Bool ?? true }
     var mcpServers: [MCPServer] {

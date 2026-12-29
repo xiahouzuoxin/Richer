@@ -64,6 +64,7 @@ import Foundation
     }
 
     func discover(_ index: Int) async throws -> String {
+        executor.invalidateObservation()
         guard runtime.servers.indices.contains(index), discovered.insert(index).inserted else { throw ToolFailure("Unknown or already inspected service.") }
         let server = runtime.servers[index]
         session.status = String(localized:"Connecting…") + " " + server.displayName
@@ -90,6 +91,7 @@ import Foundation
     }
 
     func folder(_ data: Data) async throws -> String {
+        executor.invalidateObservation()
         guard let q = try? JSONDecoder().decode(FolderSource.Query.self, from:data),
               q.folder > 0, q.folder <= runtime.folders.count else { throw ToolFailure("Invalid folder request.") }
         let (name, source) = runtime.folders[q.folder-1]

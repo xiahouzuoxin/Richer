@@ -1,12 +1,13 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Richer reviews plugin actions with the current model. High-risk or unclear requests need confirmation. Each CLI manages its own tools.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Richer 使用当前模型审批插件操作。高风险或无法判断的操作会请你确认。外部智能体自行管理其原生工具权限。"}}}},
+    "When a CLI uses a Richer plugin, recent requests and action details go to the default model: %@ · %@.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "外部智能体调用 Richer 插件时，近期请求和操作详情会发送给默认模型 %@ · %@。"}}}},
+    "Without a default model, Richer asks you to approve plugin calls from other agents.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未设置默认模型时，外部智能体调用 Richer 插件需由你确认。"}}}},
+    "Richer asks before each plugin call, including calls from other agents.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "每次使用插件前都请你确认，包括外部智能体发起的调用。"}}}},
     "Open visible Chrome tabs or interact with one site in a separate private session.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在 Chrome 中打开可见标签页，或在独立的后台会话中操作单个网站。"}}}},
     "Inspect windows, click controls and edit fields in one app. Requires Accessibility permission.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "查看指定应用的窗口、点击控件和编辑文本。需要辅助功能权限。"}}}},
     "Read and edit files in one project. No shell access.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "读取和编辑指定项目中的文件，不开放终端命令。"}}}},
-    "Review CLI plugin calls with": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "外部智能体的插件审批"}}}},
-    "Ask me": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "由我确认"}}}},
-    "Richer uses the current model to review intent, target and risk. High-risk or uncertain actions need confirmation. For CLI agents, selecting a reviewer shares recent requests and tool details with that provider.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Richer 使用当前模型独立判断意图、操作目标和风险。高风险或无法判断时由你确认。为外部智能体选择审批模型后，近期请求和工具详情会发送给该模型的服务商。"}}}},
     "Always ask before using this connection": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "每次使用此连接前都询问我"}}}},
     "Choose the app Richer can operate.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择允许 Richer 操作的应用。"}}}},
     "Choose the project Richer can access.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择允许 Richer 访问的项目目录。"}}}},

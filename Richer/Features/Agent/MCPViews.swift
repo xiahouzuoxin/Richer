@@ -29,7 +29,6 @@ struct PluginSettings: View {
     @Environment(Coordinator.self) private var coordinator
     @Environment(\.openSettings) private var openSettings
     @AppStorage(TaskRuntime.approvalsKey) private var automaticApprovals = true
-    @AppStorage(TaskRuntime.bridgeKey) private var bridgeReviewer = ""
     @State private var setup: PluginKind?
     @State private var busy: PluginKind?
     @State private var job: Task<Void,Never>?
@@ -148,16 +147,19 @@ struct PluginSettings: View {
             if !discover {
                 Section {
                     Toggle("Approve for me",isOn:$automaticApprovals).toggleStyle(SettingsSwitch())
+                } footer: {
                     if automaticApprovals {
-                        Picker("Review CLI plugin calls with",selection:$bridgeReviewer) {
-                            Text("Ask me").tag("")
-                            ForEach(coordinator.providerStore.providers.filter { $0.kind.engine == nil }) { provider in
-                                Text(verbatim:provider.label + " · " + provider.defaultModel).tag(provider.id.uuidString)
+                        VStack(alignment:.leading,spacing:4) {
+                            Text("Richer reviews plugin actions with the current model. High-risk or unclear requests need confirmation. Each CLI manages its own tools.")
+                            if let provider = coordinator.providerStore.activeProvider, provider.kind.engine == nil, provider.kind.isLLMKind {
+                                Text("When a CLI uses a Richer plugin, recent requests and action details go to the default model: \(provider.label) · \(provider.defaultModel).")
+                            } else {
+                                Text("Without a default model, Richer asks you to approve plugin calls from other agents.")
                             }
                         }
+                    } else {
+                        Text("Richer asks before each plugin call, including calls from other agents.")
                     }
-                } footer: {
-                    Text("Richer uses the current model to review intent, target and risk. High-risk or uncertain actions need confirmation. For CLI agents, selecting a reviewer shares recent requests and tool details with that provider.")
                 }
             }
             if registry.valid {

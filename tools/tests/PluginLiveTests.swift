@@ -104,7 +104,7 @@ private struct LiveReviewer: LLMClient {
         AsyncThrowingStream { stream in
             let object = try? MCPClient.arguments(request.messages.last?.content ?? "")
             let name = object?["tool"] as? String ?? ""
-            stream.yield(.init(text:["fill","click"].contains(name) ? "ASK_UNCLEAR" : "ALLOW_LOW"))
+            stream.yield(.init(text:["fill","click"].contains(name) ? "ASK" : "ALLOW"))
             stream.finish()
         }
     }

@@ -1471,7 +1471,7 @@ private struct RoutingFixture: LLMClient {
             let system = request.messages.first!.content
             let output: String
             if system == ActionReview.instructions {
-                output = "ALLOW_LOW"
+                output = "ALLOW"
             } else if system.contains("Select the best workflow") {
                 precondition(system.contains("minutes-editor") && !system.contains("Translate"))
                 output = #"{"skill":1}"#
@@ -2136,7 +2136,7 @@ private struct NativeLoopFixture: LLMClient {
     func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
         AsyncThrowingStream { stream in
             if request.messages.first?.content == ActionReview.instructions {
-                stream.yield(.init(text:"ALLOW_LOW"))
+                stream.yield(.init(text:"ALLOW"))
                 stream.finish()
                 return
             }
@@ -2158,10 +2158,15 @@ private struct NativeLoopFixture: LLMClient {
 
 extension AgentTests {
     @MainActor static func testAgentLoop(_ source:InputViewModel, _ config:ProviderConfig, _ port:UInt16) async throws {
-        for reply in ["ALLOW_LOW","ALLOW_REVERSIBLE","ASK_HIGH","ASK_UNCLEAR","ALLOW_LOW because","","allow","ALLOW_LOW\\nASK_HIGH"] {
+        for reply in ["ALLOW","ALLOW_REVERSIBLE","ASK_HIGH","ASK","ALLOW_LOW because","","allow","ALLOW_LOW\\nASK_HIGH"] {
             let ok = await ActionReview(client:ApprovalFixture(reply:reply),model:"fixture").review("{}")
-            precondition(ok == ["ALLOW_LOW","ALLOW_REVERSIBLE"].contains(reply))
+            precondition((ok == .allow) == (reply == "ALLOW"))
         }
+        let poll = ActionReview(client:ApprovalFixture(reply:"POLL"),model:"fixture")
+        let unsafe = await poll.review("{}")
+        let authorized = await poll.review("{}",canPoll:true)
+        precondition(unsafe == .ask && authorized == .poll)
+        print("PASS: explicit polling verdict only works on constrained observations")
         print("PASS: isolated tool-free generic review, strict verdict and fail-closed parsing")
         let suite = "richer.loop."+UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!

@@ -28,9 +28,12 @@ import Network
               !runtime.servers.isEmpty || !runtime.candidates.isEmpty else { return nil }
         let bridge = AgentBridge(runtime,session:session,destination:plan.provider.destination)
         if let provider = runtime.bridgeProvider, let store {
+            var review: ActionReview?
             bridge.executor.bridgeReview = {
+                if let review { return review }
                 guard let client = try? store.makeClient(for:provider) else { return nil }
-                return ActionReview(client:client,model:provider.defaultModel)
+                review = ActionReview(client:client,model:provider.defaultModel)
+                return review
             }
         }
         do {
@@ -96,6 +99,7 @@ import Network
         defer { busy = false }
         guard let name = params["name"] as? String else { throw TaskIssue("Missing tool name.") }
         let args = params["arguments"] as? Object ?? [:]
+        if name != "richer_call" { executor.invalidateObservation() }
         if name == "richer_skill", let id = args["id"] as? String,
            let skill = runtime.candidates.first(where:{ $0.id == id }) {
             let plan = try runtime.resolve(skill)

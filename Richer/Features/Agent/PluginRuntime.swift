@@ -197,7 +197,7 @@ final class BrowserTurn {
                 schema:#"{"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false}"#,readOnly:false),
         MCPTool(name:"inspect_page",hint:"Invisible isolated automation only. Does NOT show the user a tab. One host per turn. Returns a snapshot with @eN element IDs.",
                 schema:#"{"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false}"#,readOnly:true),
-        MCPTool(name:"snapshot",hint:"Read the current page after an update.",
+        MCPTool(name:"snapshot",hint:"Read again only after an asynchronous change. Open, fill and click already return fresh snapshots.",
                 schema:#"{"type":"object","properties":{},"additionalProperties":false}"#,readOnly:true,repeatableObservation:true),
         MCPTool(name:"click",hint:"Click an element in the latest snapshot. Check the returned page.",
                 schema:#"{"type":"object","properties":{"ref":{"type":"string"}},"required":["ref"],"additionalProperties":false}"#,readOnly:false),
@@ -267,6 +267,12 @@ final class BrowserTurn {
         guard let root = try JSONSerialization.jsonObject(with:data) as? AgentObject,
               let value = root["data"] as? AgentObject else { throw ToolFailure("No browser result.") }
         return value
+    }
+
+    func pageIdentity() async -> String? {
+        guard let state = try? await command(["get","url"]), let url = state["url"] as? String,
+              url.utf8.count <= 4096, (try? PluginKind.publicHost(url)) == host else { return nil }
+        return url
     }
 
     func perform(_ name: String, _ args: AgentObject) async throws -> String {

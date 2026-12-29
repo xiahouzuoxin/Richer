@@ -1420,6 +1420,22 @@ extension AgentTests {
               case .table(let t) = blocks[1] else { fatalError("Mixed table") }
         precondition(t.rows[0][0] == "A|B" && t.rows[1] == ["`x|y`","","—"] && t.alignment(1) == .trailing)
         precondition(AnswerTable.blocks("```md\n" + table + "\n```") == nil)
+        let incremental = AnswerTable.Stream()
+        for sample in [table + "\n| a\\|b | 中文 |\n|x|2|\n", mixedTable + "\n|a|b|\n\nmore",
+                       table + "\r\n|a|b|\r\n", table + "\n|1|2|\u{2028}|3|4|\n",
+                       table + "\n|some|malformed|extra|\n", "intro\n" + table + "\n\n" + table] {
+            for width in [1, 4, 13] {
+                var value = ""
+                for (i,c) in sample.enumerated() {
+                    value.append(c)
+                    if i % width == 0 || value == sample {
+                        precondition(incremental.blocks(value) == AnswerTable.blocks(value,streaming:true))
+                    }
+                }
+            }
+        }
+        precondition(incremental.blocks(table + "\n" + String(repeating:"|1|2|\n",count:43000)) == nil)
+        print("PASS: incremental and full table parsing agree across edits, chunks, size limits and line endings")
         let picturePrefix = "中文🙂data:image/"
         for offset in 0..<picturePrefix.utf8.count {
             precondition(ResponseFrame.hasInlineImage(picturePrefix, since: offset))
@@ -1519,6 +1535,26 @@ extension AgentTests {
         try await check(Data(contentsOf: pdf), "renamed.txt", "June 12")
         guard case .image = try DocumentReader.read(png, name: "image.txt") else { fatalError() }
         print("PASS: Extensionless, renamed, UTF-8/16/32, GB18030, RTF, binary plist, PDF and image detection")
+        let logPage = String(repeating:"A\tB\n",count:1000)
+        let logData = Data((logPage + logPage + "tail").utf8)
+        guard case .paged(let pageBody,_,let pageInfo) = try DocumentReader.read(logData,name:"log",requested:2...3) else {
+            fatalError("Missing log pages")
+        }
+        precondition(pageBody == logPage + "tail" && pageInfo.total == 3)
+        precondition((try? DocumentReader.read(logData,name:"log",requested:1...4)) == nil)
+        precondition((try? DocumentReader.read(logData + Data([1]),name:"log",limit:1)) == nil)
+        for control in [0,1,8,11,14,26,28,31,127] {
+            var changed = logData
+            changed[7800] = UInt8(control)
+            precondition((try? DocumentReader.read(changed,name:"log",limit:1)) == nil)
+        }
+        for special in ["\r\n","\u{c}","👨‍👧","e\u{301}"] {
+            let original = logPage + special + logPage
+            guard case .text(let decoded,_) = try DocumentReader.read(Data(original.utf8),name:"log",limit:1)
+                else { fatalError("Expected general decoder") }
+            precondition(decoded == original)
+        }
+        print("PASS: bounded ASCII page decoding, full validation and Unicode fallback")
         func package(_ files: [String: String]) throws -> Data {
             let dir = folder.appendingPathComponent(UUID().uuidString)
             for (path, xml) in files {

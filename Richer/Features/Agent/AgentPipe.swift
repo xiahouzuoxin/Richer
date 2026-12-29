@@ -101,7 +101,8 @@ class AgentPipe {
     }
 
     func send(_ object: AgentObject) async throws {
-        let message = try JSONSerialization.data(withJSONObject: object) + Data([10])
+        var message = try JSONSerialization.data(withJSONObject: object, options:.withoutEscapingSlashes)
+        message.append(10)
         try await sendBytes(message)
     }
 
@@ -127,7 +128,12 @@ class AgentPipe {
             try Task.checkCancellation()
             if let newline = buffer.dropFirst(scanned).firstIndex(of: 10) {
                 let line = buffer[..<newline]
-                buffer = buffer[buffer.index(after: newline)...]
+                let rest = buffer[buffer.index(after: newline)...]
+                // A tiny slice would otherwise pin a multi-MiB event for the
+                // lifetime of a quiet tool process.
+                if rest.isEmpty { buffer = Data() }
+                else if rest.startIndex >= 262144 && rest.count <= chunk.count { buffer = rest.withUnsafeBytes { Data($0) } }
+                else { buffer = rest }
                 scanned = 0
                 if isMCP {
                     remaining -= line.count + 1

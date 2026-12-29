@@ -83,7 +83,37 @@ enum DocumentReader {
         if let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
            let identifier = CGImageSourceGetType(source), UTType(identifier as String)?.conforms(to: .image) == true,
            identifier as String != UTType.svg.identifier { return .image }
+        // For large plain ASCII logs and source files every byte is a whole
+        // grapheme. Validate the entire input before decoding only selected pages.
+        if data.count > DocumentPages.characters, (requested != nil || (limit > 0 && limit <= (data.count-1)/DocumentPages.characters)),
+           simpleText(data) {
+            let width = DocumentPages.characters
+            let pages = try DocumentPages(total:1 + (data.count-1)/width,requested:requested,limit:limit)
+            let lo = data.startIndex + (pages.range.lowerBound-1)*width
+            let hi = data.startIndex + min(data.count,pages.range.upperBound*width)
+            return .paged(String(decoding:data[lo..<hi],as:UTF8.self),"UTF-8",pages)
+        }
         return try decode(data, name: name)
+    }
+
+    // CRLF, explicit page breaks, legacy encodings and binary formats must
+    // go through the general decoder. No sampling of unvalidated bytes.
+    private static func simpleText(_ data: Data) -> Bool {
+        data.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset + 16 <= bytes.count {
+                let b = bytes.loadUnaligned(fromByteOffset:offset, as:SIMD16<UInt8>.self)
+                // Wrapping subtraction maps printable ASCII into 0...94.
+                if (b &- 32).max() > 94 {
+                    for i in offset..<(offset+16) {
+                        let c = bytes[i]
+                        if !(32...126).contains(c) && c != 9 && c != 10 { return false }
+                    }
+                }
+                offset += 16
+            }
+            return bytes[offset...].allSatisfy { (32...126).contains($0) || $0 == 9 || $0 == 10 }
+        }
     }
 
     static func readable(_ text: String) -> Bool {

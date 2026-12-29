@@ -117,14 +117,17 @@ struct SessionSidebar: View {
     @State private var selection: Task<Void, Never>?
     @State private var rows = [SessionSummary]()
     @State private var query = ""
+    @State private var loadedQuery: String?
+    @State private var submittedQuery: String?
+    @State private var submissions = 0
     @State private var limit = 30
     @State private var revision = 0
     @State private var title = ""
     @State private var rename: UUID?
     @State private var failure: String?
     @FocusState private var focused: Bool
-    private struct Load: Equatable { let query: String; let limit, revision: Int }
-    private var visible: [SessionSummary] { Array(rows.prefix(limit)) }
+    private struct Load: Equatable { let query: String; let limit, revision: Int; let submissions: Int }
+    private var visible: ArraySlice<SessionSummary> { rows.prefix(loadedQuery == query ? limit : 0) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -142,7 +145,11 @@ struct SessionSidebar: View {
             HStack(spacing:5) {
                 Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search chats",text:$query).textFieldStyle(.plain).focused($focused)
-                    .onSubmit { if let row = rows.first { select(row.id) } }
+                    .onSubmit {
+                        if loadedQuery == query {
+                            if let row = rows.first { select(row.id) }
+                        } else { submittedQuery = query; submissions += 1 }
+                    }
                 if !query.isEmpty {
                     Button { query = "" } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain)
                 }
@@ -161,9 +168,9 @@ struct SessionSidebar: View {
                         ForEach(groups[key] ?? []) { row in item(row) }
                     } header: { Text(verbatim:key) }
                 }
-                if rows.count > limit {
+                if loadedQuery == query && rows.count > limit {
                     Button("Load more chats") { limit += 30 }.buttonStyle(.link)
-                } else if rows.isEmpty && (live.isEmpty || !query.isEmpty) {
+                } else if loadedQuery == query && rows.isEmpty && (live.isEmpty || !query.isEmpty) {
                     Text(query.isEmpty ? "No history yet" : "No matching chats").foregroundStyle(.secondary)
                 }
             }.listStyle(.sidebar).scrollContentBackground(.hidden)
@@ -177,18 +184,30 @@ struct SessionSidebar: View {
             if value > 0 { query = ""; focused = true }
         }
         .onDisappear { selection?.cancel() }
-        .onChange(of:query) { _,_ in limit = 30; rows = [] }
+        .onChange(of:query) { _,new in
+            limit = 30
+            if submittedQuery != new { submittedQuery = nil }
+        }
         .onReceive(NotificationCenter.default.publisher(for:HistoryWriter.changed)) { _ in revision += 1 }
         .task(priority:.utility) {
             do { if try await SessionSummary.migrate(context.container) { revision += 1 } }
             catch is CancellationError {} catch { failure = error.localizedDescription }
         }
-        .task(id:Load(query:query,limit:limit,revision:revision)) {
+        .task(id:Load(query:query,limit:limit,revision:revision,submissions:submissions)) { [query] in
             do {
-                if !query.isEmpty { try await Task.sleep(for:.milliseconds(180)) }
+                // Return commits a search immediately, even during the typing debounce.
+                if !query.isEmpty && submittedQuery != query && loadedQuery != query {
+                    try await Task.sleep(for:.milliseconds(180))
+                }
+                try Task.checkCancellation()
                 let result = try await SessionSummary.page(context.container,query:query,limit:limit+1)
                 try Task.checkCancellation()
                 rows = result
+                loadedQuery = query
+                if submittedQuery == query {
+                    submittedQuery = nil
+                    if focused, let first = result.first { select(first.id) }
+                }
             } catch is CancellationError {} catch { failure = error.localizedDescription }
         }
         .alert("Rename chat",isPresented:Binding(get:{ rename != nil },set:{ if !$0 { rename = nil } })) {

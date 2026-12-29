@@ -52,10 +52,33 @@ struct AnswerView: View {
     let source: String
     var streaming = false
     @Environment(\.automaticAnswer) private var automatic
+
+    var body: some View {
+        if streaming && automatic {
+            LiveAnswer(source:source)
+        } else {
+            AnswerBlocks(source:source, streaming:streaming, blocks:automatic ? AnswerTable.blocks(source) : nil)
+        }
+    }
+}
+
+private struct LiveAnswer: View {
+    let source: String
+    @State private var parser = AnswerTable.Stream()
+
+    var body: some View {
+        AnswerBlocks(source:source, streaming:true, blocks:parser.blocks(source))
+    }
+}
+
+private struct AnswerBlocks: View {
+    let source: String
+    let streaming: Bool
+    let blocks: [AnswerTable.Block]?
     @Environment(\.chatTextSize) private var size
 
     var body: some View {
-        if automatic, let blocks = AnswerTable.blocks(source, streaming: streaming) {
+        if let blocks {
             // The transcript virtualizes turns. Nested lazy stacks estimate each
             // block's height independently and can leave the viewport empty.
             VStack(alignment: .leading, spacing: 12) {

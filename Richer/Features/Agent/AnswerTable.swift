@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct AnswerTable: Equatable {
-    enum Block {
+    enum Block: Equatable {
         case prose(String), table(AnswerTable)
     }
     let headers: [String]
@@ -128,6 +128,65 @@ struct AnswerTable: Equatable {
         guard !parts.isEmpty else { return nil }
         addText(until: lines.count)
         return parts
+    }
+
+    // One memo per live answer. Only reuse rows terminated by LF. Any edit,
+    // non-row or ambiguous newline is handled by the full Markdown parser.
+    final class Stream {
+        private var prefix = ""
+        private var parsed: [Block]?
+
+        func blocks(_ source: String) -> [Block]? {
+            guard source.utf8.count <= 256_000 else { prefix = ""; parsed = nil; return nil }
+            if let parsed, case .table(let last) = parsed.last,
+               source.utf8.count >= prefix.utf8.count,
+               source.utf8.withContiguousStorageIfAvailable({ bytes in
+                   prefix.utf8.withContiguousStorageIfAvailable { old in
+                       memcmp(bytes.baseAddress!, old.baseAddress!, old.count) == 0
+                   } ?? false
+               }) == true {
+                let tail = String(decoding:source.utf8.dropFirst(prefix.utf8.count), as:UTF8.self)
+                if tail.isEmpty { return parsed }
+                let lines = AnswerTable.lines(tail)
+                if let partial = lines.last, partial.isEmpty || partial.hasPrefix("|") {
+                    if lines.count == 1 { return parsed }
+                    var rows = last.rows
+                    for line in lines.dropLast() {
+                        guard line.hasPrefix("|"), let row = cells(line), row.count == last.headers.count else {
+                            return restart(source)
+                        }
+                        rows.append(row)
+                    }
+                    self.parsed?[parsed.count-1] = .table(AnswerTable(headers:last.headers, rules:last.rules, rows:rows))
+                    prefix = partial.isEmpty ? source : String(source.dropLast(partial.count))
+                    // Only an LF boundary is stable when the next chunk arrives.
+                    if !prefix.hasSuffix("\n") { return restart(source) }
+                    return self.parsed
+                }
+            }
+            return restart(source)
+        }
+
+        private func restart(_ source: String) -> [Block]? {
+            prefix = ""
+            parsed = nil
+            let result = AnswerTable.blocks(source, streaming:true)
+            if case .table = result?.last, let end = source.lastIndex(of:"\n"),
+               source[..<end].last == "|" {
+                let tail = source[source.index(after:end)...]
+                if tail.isEmpty {
+                    prefix = source
+                    parsed = result
+                } else if tail.hasPrefix("|"), !tail.contains(where:\.isNewline) {
+                    let stable = String(source[...end])
+                    if AnswerTable.blocks(stable, streaming:true) == result {
+                        prefix = stable
+                        parsed = result
+                    }
+                }
+            }
+            return result
+        }
     }
 
     private static func isDivider(_ rule: String) -> Bool {

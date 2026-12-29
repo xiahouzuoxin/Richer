@@ -79,7 +79,66 @@ private struct StreamFixture: LLMClient {
             controller.panel?.firstResponder as Any, NSApp.windows.count)
         throw TaskIssue("Panel or editor did not become ready")
     }
+    // Use a separate process per run so the peak does not include a prior UI test.
+    func workloads() throws {
+        let line = Data((String(repeating:"column\t",count:9) + "\n").utf8)
+        var data = Data(capacity:16*1024*1024)
+        for _ in 0..<262144 { data.append(line) }
+        var usage = rusage()
+        func peak() -> Int {
+            getrusage(RUSAGE_SELF, &usage)
+            return Int(usage.ru_maxrss / 1024)
+        }
+        let batch = CommandLine.arguments.contains("--energy")
+        func energy() -> UInt64? {
+            var info = rusage_info_v6()
+            let result = withUnsafeMutablePointer(to:&info) {
+                $0.withMemoryRebound(to:rusage_info_t?.self,capacity:1) {
+                    proc_pid_rusage(getpid(),RUSAGE_INFO_V6,$0)
+                }
+            }
+            return result == 0 ? info.ri_energy_nj : nil
+        }
+        func measure(_ label: String, repeats: Int, operation: () throws -> Void) rethrows {
+            let before = peak()
+            let initial = energy()
+            let start = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+            for _ in 0..<repeats { try operation() }
+            let elapsed = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - start
+            let final = energy()
+            print(label, "runs", repeats, "CPU ms", Double(elapsed)/1e6, "incremental peak KiB", peak()-before)
+            if batch, let initial, let final, final > initial {
+                print(label, "process mJ", Double(final-initial)/1e6)
+            }
+        }
+        try measure("document", repeats:batch ? 5 : 1) {
+            let result = try DocumentReader.read(data, name: "log.txt", limit: 10)
+            let excerpt: String
+            switch result {
+            case .text(let text,_): excerpt = try DocumentPages.excerpt(text, requested:nil, limit:10).0
+            case .paged(let text,_,_): excerpt = text
+            default: fatalError("Unexpected document format")
+            }
+            precondition(excerpt.utf8.count == 40000)
+            withExtendedLifetime(result) {}
+        }
+        measure("streamed table", repeats:batch ? 20 : 1) {
+            let stream = AnswerTable.Stream()
+            var text = "|Date|Region|Value|\n|---|---|---:|\n"
+            var count = 0
+            for row in 1...400 {
+                for chunk in ["|2026-01-", "\(row)|", "华东地区|", "123.45|\n"] {
+                    text += chunk
+                    guard case .table(let table) = stream.blocks(text)?.last else { fatalError("Missing table") }
+                    count += table.rows.count
+                }
+            }
+            precondition(count == 319600)
+        }
+    }
+
     func run() async throws {
+        if CommandLine.arguments.contains("--workloads") { try workloads(); return }
         setbuf(stdout, nil)
         let suite = "Richer.Bench.\(UUID())"
         let preferences = UserDefaults(suiteName: suite)!

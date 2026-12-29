@@ -65,6 +65,8 @@ xcodebuild -project Richer.xcodeproj -scheme Richer -configuration Release \
 products="$PWD/build/Build/Products/Release"
 tools/tests/run-native-bench.sh "$products"
 tools/tests/run-native-bench.sh "$products" --transcript
+tools/tests/run-native-bench.sh "$products" --workloads
+tools/tests/run-native-bench.sh "$products" --workloads --energy
 ```
 
 The script compiles optimized app sources with a benchmark entry point. The default run exercises panel presentation, typing, cancellation and repeated window lifecycles. The transcript run resizes and scrolls 180 synthetic turns, including twelve 80-row tables, then checks for blank viewports while streaming. Timings include a 16 ms yield per event. Measure idle CPU and memory separately on the packaged app.

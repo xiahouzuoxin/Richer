@@ -34,18 +34,10 @@ final class StatusItemController: NSObject {
 
     @objc private func toggle() {
         guard let button = item.button else { return }
-        // Native menu tracking works in the frontmost Space without stealing
-        // the selection from the app underneath the status item.
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        let row = NSMenuItem()
-        let content = NSHostingView(rootView:
-            MenuBarContent(closeMenu: { [weak menu] in menu?.cancelTracking() })
-                .environment(coordinator).modelContainer(container))
-        content.setFrameSize(content.fittingSize)
-        row.view = content
-        menu.addItem(row)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.height : 0), in: button)
+        ActionPanel.toggle(at: button, status: true) { close in
+            MenuBarContent(closeMenu: close)
+                .environment(coordinator).modelContainer(container)
+        }
     }
 }
 

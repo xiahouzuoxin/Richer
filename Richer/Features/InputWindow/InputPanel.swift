@@ -48,7 +48,7 @@ final class InputPanel: NSPanel {
     }
 
     func presentForTextInput() {
-        level = Self.presentationLevel
+        if level != Self.presentationLevel { level = Self.presentationLevel }
         if isMiniaturized { deminiaturize(nil) }
         // Remain in the caller's full-screen Space. Activating a regular app here
         // can put its IME in a different app/Space from this nonactivating panel.

@@ -10,4 +10,4 @@ yaml="${RICHER_PACKAGES:-$products/../../../SourcePackages}/checkouts/Yams/Sourc
 swiftc -parse-as-library tools/tests/FullscreenHost.swift -o "$temp/Fullscreen"
 swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
     tools/tests/FullscreenMenuTests.swift -o "$temp/test"
-perl -e 'alarm 30; exec @ARGV' "$temp/test" -AppleLanguages '(en)'
+perl -e 'alarm 30; exec @ARGV' "$temp/test" -AppleLanguages '(en)' -richer.showDockIcon YES -richer.transparency 0

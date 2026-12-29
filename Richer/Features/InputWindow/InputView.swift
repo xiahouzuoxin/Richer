@@ -649,9 +649,10 @@ struct InputView: View {
                     onPinChanged(viewModel.pinned)
                 }
             }
-            WindowMenu {
+            ActionButton { close in
                 if session.temporary && !session.chat.turns.isEmpty {
                     Button {
+                        close()
                         Task { @MainActor in
                             await session.saveTemporary(in: modelContext)
                             if !session.temporary {
@@ -660,33 +661,41 @@ struct InputView: View {
                         }
                     } label: { Label("Save chat", systemImage: "tray.and.arrow.down") }
                     .disabled(viewModel.executing || session.savingTemporary || HistoryWriter.offline)
-                    Button("Discard temporary chat", role: .destructive) { confirmDiscard = true }
-                        .disabled(viewModel.executing || session.savingTemporary || viewModel.isRecording || pendingDrops > 0)
+                    Button(role: .destructive) { close(); confirmDiscard = true } label: {
+                        Label("Discard temporary chat", systemImage: "trash")
+                    }.disabled(viewModel.executing || session.savingTemporary || viewModel.isRecording || pendingDrops > 0)
                     Divider()
                 }
                 if !session.running && !viewModel.parallelBusy && session.chat.turns.isEmpty &&
                     session.pending == nil && session.retry == nil && session.lastInput.isEmpty && viewModel.lanes.isEmpty {
-                    Toggle("Temporary chat", isOn: $session.temporary)
+                    Button { close(); session.temporary.toggle() } label: {
+                        HStack {
+                            Label("Temporary chat", systemImage:"eye.slash")
+                            Spacer()
+                            if session.temporary { Image(systemName:"checkmark") }
+                        }
+                    }.accessibilityAddTraits(session.temporary ? .isSelected : [])
                 } else {
-                    Button(action: viewModel.newTemporary) { Label("New temporary chat", systemImage: "eye.slash") }
+                    Button { close(); viewModel.newTemporary() } label: { Label("New temporary chat", systemImage: "eye.slash") }
                 }
-                Button("Captions", action: viewModel.onCaptions)
-                Button("Save as skill…", action: saveSkill)
+                Button { close(); viewModel.onCaptions() } label: { Label("Captions", systemImage:"captions.bubble") }
+                Button { close(); saveSkill() } label: { Label("Save as skill…",systemImage:"sparkles") }
                 if !viewModel.inputText.isEmpty {
                     Divider()
-                    Button("Read aloud") { SpeechSynthesizer.shared.toggle(viewModel.inputText) }
-                    Button("Copy input") {
+                    Button { close(); SpeechSynthesizer.shared.toggle(viewModel.inputText) } label: {
+                        Label("Read aloud",systemImage:"speaker.wave.2")
+                    }
+                    Button {
+                        close()
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(viewModel.inputText, forType: .string)
-                    }
+                    } label: { Label("Copy input",systemImage:"doc.on.doc") }
                 }
                 Divider()
-                Button("Settings…") { SettingsNavigator.shared.show(nil,using:openSettings) }
-            } label: {
-                Image(systemName: "ellipsis.circle").font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.secondary).frame(width: 26, height: 26)
-            }.help("More actions").accessibilityLabel("More actions").menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden)
-
+                Button { close(); SettingsNavigator.shared.show(nil,using:openSettings) } label: {
+                    Label("Settings…",systemImage:"gearshape")
+                }
+            }
         }
     }
 

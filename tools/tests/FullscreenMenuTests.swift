@@ -17,7 +17,7 @@ private struct LocalModel: LLMClient {
   static func main() {
     let app = NSApplication.shared
     let me = FullscreenMenuTests()
-    app.setActivationPolicy(.accessory)
+    app.setActivationPolicy(.regular)
     app.delegate = me
     withExtendedLifetime(me) { app.run() }
   }
@@ -53,6 +53,9 @@ private struct LocalModel: LLMClient {
       .appendingPathComponent("Fullscreen")
     host.arguments = [file.path]
     try host.run()
+    if let target = NSRunningApplication(processIdentifier: host.processIdentifier) {
+      NSApp.yieldActivation(to: target)
+    }
     defer {
       if host.isRunning { host.terminate() }
       try? FileManager.default.removeItem(at: file)
@@ -62,6 +65,10 @@ private struct LocalModel: LLMClient {
     }
     let number = Int(try String(contentsOf: file, encoding: .utf8))!
     try await Task.sleep(for: .milliseconds(500))
+    for _ in 0..<30
+    where NSWorkspace.shared.frontmostApplication?.processIdentifier != host.processIdentifier {
+      try await Task.sleep(for: .milliseconds(80))
+    }
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == host.processIdentifier
     else { throw TaskIssue("not in fullscreen host") }
     let provider = ProviderConfig(
@@ -80,6 +87,10 @@ private struct LocalModel: LLMClient {
     c.openInputWindow(transferred: vm)
     try await Task.sleep(for: .milliseconds(300))
     let panel = c.inputController.panel!
+    let screen = NSScreen.screens[0].frame
+    panel.setFrameOrigin(
+      NSPoint(x: screen.midX - panel.frame.width / 2, y: screen.midY - panel.frame.height / 2))
+    try await Task.sleep(for: .milliseconds(200))
     // WindowServer returns visible windows from front to back. A level alone
     // cannot tell us whether a menu is in the host application's Space.
     func visibleMenu() -> NSWindow? {
@@ -96,30 +107,62 @@ private struct LocalModel: LLMClient {
           && order.prefix(floating).contains($0.windowNumber)
       }
     }
-    var count = 0
-    let observer = NotificationCenter.default.addObserver(
-      forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
-    ) { note in
-      guard let menu = note.object as? NSMenu else { return }
-      let timer = Timer(timeInterval: 0.25, repeats: false) { _ in
-        MainActor.assumeIsolated {
-          if !menu.items.isEmpty && visibleMenu() != nil { count += 1 }
-          menu.cancelTracking()
-          if let idx = menu.items.firstIndex(where: { $0.title == "Save chat" }) {
-            menu.performActionForItem(at: idx)
-          }
-        }
+    // Test actual Pinyin when selected; never change the user's input source.
+    func checkIME() async throws {
+      guard let editor = panel.firstResponder as? RicherInputTextView,
+        let input = editor.inputContext
+      else { throw TaskIssue("Editor lost focus") }
+      guard input.selectedKeyboardInputSource == "com.apple.inputmethod.SCIM.ITABC" else {
+        print("SKIP: Simplified Pinyin is not selected")
+        return
       }
-      RunLoop.main.add(timer, forMode: .common)
+      for key: CGKeyCode in [45, 34] {
+        for down in [true, false] {
+          let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)!
+          event.flags = []
+          _ = input.handleEvent(NSEvent(cgEvent: event)!)
+        }
+        try await Task.sleep(for: .milliseconds(120))
+      }
+      try await Task.sleep(for: .milliseconds(450))
+      let caret = editor.firstRect(forCharacterRange: editor.selectedRange(), actualRange: nil)
+      let windows =
+        CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        as? [[String: Any]]
+      let order = windows?.compactMap { $0[kCGWindowNumber as String] as? Int } ?? []
+      guard editor.hasMarkedText(), let index = order.firstIndex(of: panel.windowNumber),
+        let full = order.firstIndex(of: number), index < full,
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == host.processIdentifier,
+        NSApp.windows.contains(where: {
+          $0 is NSPanel && $0.level.rawValue > panel.level.rawValue
+            && $0.frame.intersects(caret.insetBy(dx: -64, dy: -64))
+            && order.prefix(index).contains($0.windowNumber)
+        })
+      else { throw TaskIssue("No visible Pinyin candidates above the insertion point") }
+      for down in [true, false] {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: down)!
+        event.flags = []
+        _ = input.handleEvent(NSEvent(cgEvent: event)!)
+      }
+      try await Task.sleep(for: .milliseconds(160))
+      guard !editor.hasMarkedText(), editor.string.contains(where: { !$0.isASCII }),
+        !session.running
+      else { throw TaskIssue("Pinyin commit failed") }
+      editor.string = ""
+      editor.setSelectedRange(NSRange(location: 0, length: 0))
+      vm.inputText = ""
+      try await Task.sleep(for: .milliseconds(200))
+      print("PASS: system Pinyin candidate window above editor on same full-screen Space")
     }
-    defer { NotificationCenter.default.removeObserver(observer) }
+    try await checkIME()
     // Coordinates refer to the test window only, with English labels.
     let pt = NSPoint(x: panel.frame.width - 34, y: panel.frame.height - 32)
-    func click(_ pt: NSPoint) {
+    func click(_ pt: NSPoint, in target: NSWindow? = nil) {
       for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
         let event = NSEvent.mouseEvent(
           with: type, location: pt, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+          timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: (target ?? panel).windowNumber,
           context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
         NSApp.postEvent(event, atStart: false)
       }
@@ -127,14 +170,34 @@ private struct LocalModel: LLMClient {
     click(NSPoint(x: pt.x - 34, y: pt.y))
     try await Task.sleep(for: .milliseconds(150))
     click(pt)
-    try await Task.sleep(for: .milliseconds(750))
-    _ = bar.perform(NSSelectorFromString("toggle"))
     try await Task.sleep(for: .milliseconds(300))
-    guard vm.pinned, !session.temporary, count == 2,
+    guard let more = visibleMenu() as? ActionPanel, more.parent === panel,
+      screen.contains(more.frame),
+      more.frame.intersects(panel.frame), !more.isOpaque
+    else { throw TaskIssue("More menu hidden or in wrong Space") }
+    click(NSPoint(x: 60, y: more.frame.height - 17), in: more)
+    try await Task.sleep(for: .milliseconds(350))
+    guard vm.pinned, !session.temporary, !more.isVisible,
       try d.fetchCount(FetchDescriptor<HistoryEntry>()) == 1
     else { throw TaskIssue("Menu, pin or save failed") }
-    panel.presentForTextInput()
-    try await Task.sleep(for: .milliseconds(200))
+    func hasBackdrop(_ view: NSView) -> Bool {
+      if let effect = view as? NSVisualEffectView, effect.blendingMode == .behindWindow {
+        return true
+      }
+      return view.subviews.contains(where: hasBackdrop)
+    }
+    AppAppearance.apply("dark")
+    _ = bar.perform(NSSelectorFromString("toggle"))
+    try await Task.sleep(for: .milliseconds(300))
+    guard let status = visibleMenu() as? ActionPanel, !status.isOpaque,
+      status.backgroundColor == .clear,
+      status.effectiveAppearance.name == NSAppearance.Name.darkAqua,
+      let surface = status.contentView, !hasBackdrop(surface)
+    else { throw TaskIssue("Status menu surface") }
+    _ = bar.perform(NSSelectorFromString("toggle"))
+    AppAppearance.apply("light")
+    try await Task.sleep(for: .milliseconds(450))
+    try await checkIME()
     for x in [150, 250, 150, 250, 150, 250] {
       click(NSPoint(x: x, y: 31))
       try await Task.sleep(for: .milliseconds(420))
@@ -145,6 +208,30 @@ private struct LocalModel: LLMClient {
     click(NSPoint(x: pt.x - 34, y: pt.y))
     try await Task.sleep(for: .milliseconds(300))
     guard !vm.pinned else { throw TaskIssue("Unpin failed") }
+    click(pt)
+    try await Task.sleep(for: .milliseconds(250))
+    guard let unpinned = visibleMenu() as? ActionPanel, unpinned.parent === panel,
+      unpinned.effectiveAppearance.name == NSAppearance.Name.aqua
+    else {
+      throw TaskIssue("Unpinned menu or appearance mismatch")
+    }
+    let escape = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: unpinned.windowNumber,
+      context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false,
+      keyCode: 53)!
+    NSApp.postEvent(escape, atStart: false)
+    try await Task.sleep(for: .milliseconds(200))
+    guard !unpinned.isVisible, panel.isKeyWindow else {
+      throw TaskIssue("Escape failed to return editor focus")
+    }
+    try await checkIME()
+    c.inputController.toggleMode()
+    try await Task.sleep(for: .milliseconds(450))
+    guard let standard = c.inputController.window, standard.isVisible, standard.level == .normal,
+      c.inputController.panel == nil, c.inputController.viewModel === vm,
+      standard.firstResponder is RicherInputTextView
+    else { throw TaskIssue("Standard window focus or session changed") }
     c.stop()
     print("PASS: external full-screen host, both menus, pin, save and six picker presentations")
   }

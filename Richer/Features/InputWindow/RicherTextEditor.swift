@@ -140,19 +140,82 @@ final class RicherInputTextView: NSTextView {
                              .foregroundColor: NSColor.secondaryLabelColor])
     }
 
+    // With a Dock icon, macOS may create its input-method panel on Richer's
+    // desktop even though our nonactivating editor is on another app's Space.
+    // Only adopt an off-Space, unowned candidate adjacent to the marked text.
+    private weak var candidate: NSPanel?
+    private var placement: Task<Void, Never>?
+    private var candidateLevel: NSWindow.Level?
+
+    private func placeCandidates() {
+        guard window is InputPanel, NSApp.activationPolicy() == .regular,
+              hasMarkedText(), candidate == nil, placement == nil else { return }
+        placement = Task { @MainActor [weak self] in
+            defer { if !Task.isCancelled { self?.placement = nil } }
+            // Input methods deliver their window asynchronously. No idle observer.
+            for delay in [0, 40, 120, 240] {
+                if delay > 0 {
+                    do { try await Task.sleep(for:.milliseconds(delay)) } catch { return }
+                }
+                guard !Task.isCancelled, let self, self.hasMarkedText(), let owner = self.window as? InputPanel,
+                      owner.isKeyWindow, owner.firstResponder === self, owner.isOnActiveSpace else { return }
+                let caret = self.firstRect(forCharacterRange:self.selectedRange(), actualRange:nil)
+                let nearby = caret.insetBy(dx: -64, dy: -64)
+                for case let panel as NSPanel in NSApp.windows where panel !== owner &&
+                    panel.isVisible && panel.parent == nil && !panel.isOnActiveSpace &&
+                    panel.level.rawValue > owner.level.rawValue && panel.level.rawValue < NSWindow.Level.statusBar.rawValue &&
+                    panel.frame.intersects(nearby) && !panel.styleMask.contains(.titled) {
+                    let level = panel.level
+                    self.candidateLevel = level
+                    owner.addChildWindow(panel, ordered:.above)
+                    panel.level = level
+                    self.candidate = panel
+                    return
+                }
+            }
+        }
+    }
+
+    private func releaseCandidates() {
+        placement?.cancel()
+        placement = nil
+        if let candidate, let owner = candidate.parent as? InputPanel {
+            owner.removeChildWindow(candidate)
+            if let candidateLevel { candidate.level = candidateLevel }
+        }
+        candidate = nil
+        candidateLevel = nil
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted { releaseCandidates() }
+        return accepted
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        if !hasMarkedText() { releaseCandidates() }
+    }
+
     override func unmarkText() {
         super.unmarkText()
+        releaseCandidates()
         if showsPlaceholder { needsDisplay = true }
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         let before = showsPlaceholder
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        if hasMarkedText() {
+            placeCandidates()
+        } else { releaseCandidates() }
         if before != showsPlaceholder { needsDisplay = true }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if !(window is InputPanel) { releaseCandidates() }
         // SwiftUI may create the editor before its hosting view has a window.
         // Register focus on attachment, not on an arbitrary main-queue tick.
         if let window, window is ChatEditorWindow {
@@ -176,7 +239,7 @@ final class RicherInputTextView: NSTextView {
 
     override func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
         var rect = super.firstRect(forCharacterRange: range, actualRange: actualRange)
-        guard window is ChatEditorWindow, let screen = window?.screen,
+        guard window is ChatEditorWindow || window is InputPanel, let screen = window?.screen,
               !NSScreen.screens.contains(where: { $0.frame.contains(rect.origin) }) else { return rect }
         // An editor in a partially offscreen window can still have key focus.
         let visible = screen.visibleFrame.insetBy(dx: 4, dy: 4)

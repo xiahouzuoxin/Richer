@@ -22,7 +22,7 @@ struct MenuBarContent: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             if let vm = coordinator.liveSessions.first(where: \.awaitingApproval) {
                 menuRow(title:"Review pending request", shortcut:nil) {
                     coordinator.openStandardWindow()
@@ -59,8 +59,8 @@ struct MenuBarContent: View {
             Button("Quit Richer") { NSApp.terminate(nil) }
                 .keyboardShortcut("q")
         }
-        .padding(12)
-        .frame(width: 268).richerSurface()
+        .buttonStyle(ActionRowStyle()).padding(6)
+        .frame(width: 268)
     }
 
     private func menuRow(title: LocalizedStringKey, shortcut: KeyboardShortcuts.Shortcut?,
@@ -75,7 +75,7 @@ struct MenuBarContent: View {
                 if let shortcut {
                     Text(verbatim: "\(shortcut)").foregroundStyle(.secondary).monospacedDigit()
                 }
-            }.padding(.vertical, 3).contentShape(.rect)
-        }.buttonStyle(.plain)
+            }.contentShape(.rect)
+        }
     }
 }

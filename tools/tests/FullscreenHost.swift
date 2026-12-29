@@ -10,12 +10,12 @@ import AppKit
     withExtendedLifetime(delegate) { app.run() }
   }
   func applicationDidFinishLaunching(_ n: Notification) {
-    let screen =
-      NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main!
+    let screen = NSScreen.screens[0]
     frame = NSWindow(
       contentRect: NSRect(
         x: screen.frame.midX - 360, y: screen.frame.midY - 240, width: 720, height: 480),
       styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+    frame.setFrameOrigin(NSPoint(x:screen.frame.midX-360,y:screen.frame.midY-240))
     frame.title = "Richer — Full Screen Test"
     frame.backgroundColor = .windowBackgroundColor
     let label = NSTextField(labelWithString: "Richer  ·  Full Screen Test")
@@ -32,7 +32,7 @@ import AppKit
     DispatchQueue.main.asyncAfter(deadline: .now() + 15) { NSApp.terminate(nil) }
   }
   func windowDidEnterFullScreen(_ notification: Notification) {
-    print("full screen", frame.frame, frame.windowNumber)
+    NSApp.activate(ignoringOtherApps: true)
     try? String(frame.windowNumber).write(
       toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8)
   }

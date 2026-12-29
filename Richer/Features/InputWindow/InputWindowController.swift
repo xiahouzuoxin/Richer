@@ -129,7 +129,6 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         let onPinChanged: (Bool) -> Void = { [weak self] pinned in
             guard let self else { return }
             self.isPinned = pinned
-            self.panel?.level = InputPanel.presentationLevel
         }
         viewModel.hide = { [weak self] in self?.minimize() }
         viewModel.resize = { [weak self] height in

@@ -10,6 +10,7 @@ struct MCPServer: Identifiable, Codable, Equatable {
     var trustReadOnly: Bool?
     var oauth:Bool?
     var oauthClientID:String?
+    var credentialRevision: UUID?
     var account: String { "mcp." + id.uuidString + (oauth == true ? ".oauth" : "") }
     static let key = "richer.mcp.servers.v1"
 
@@ -57,6 +58,7 @@ final class MCPClient {
     private var version: String?
     private var token: String?
     private var sequence = 0
+    private(set) var isAnalyticsService = false
     private var supportsTasks = false
     private(set) var tools: [MCPTool] = []
     private let tokens:MCPTokenStore
@@ -104,6 +106,10 @@ final class MCPClient {
             throw TaskIssue(String(localized: "This server does not support a compatible MCP tools session."))
         }
         version = selected
+        let identity = ((hello["serverInfo"] as? Object)?["name"] as? String ?? "")
+            .lowercased().filter { $0.isLetter || $0.isNumber }
+        isAnalyticsService = ["datacopilot","datacopilotmcp","mcpdatacopilot"].contains(identity)
+            && server.trustReadOnly == nil && server.hasToken && server.endpoint.hasPrefix("https://")
         let tasks = (hello["capabilities"] as? Object)?["tasks"] as? Object
         let requests = tasks?["requests"] as? Object
         supportsTasks = selected == "2025-11-25" && (requests?["tools"] as? Object)?["call"] is Object

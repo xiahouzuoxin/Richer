@@ -31,6 +31,12 @@ final class Coordinator {
     private var back: [TaskSlot] = []
     private var forward: [TaskSlot] = []
     private var loadedHistory = false
+    private var historyOffset = 0
+    private var navigation: Task<Void,Never>?
+    private var parked: UUID?
+    var attentionChanged: (() -> Void)?
+    private var cooling: Task<Void,Never>?
+
     private var presentation = UUID()
     @ObservationIgnored private var restoreRequest = UUID()
     private var cleanup: Task<Void, Never>?
@@ -79,7 +85,6 @@ final class Coordinator {
     func stop() {
         hotkeys.unregister()
         inputController.close()
-        clearNavigation()
         cleanup?.cancel()
         if let retentionObserver { NotificationCenter.default.removeObserver(retentionObserver) }
         retentionObserver = nil
@@ -101,27 +106,31 @@ final class Coordinator {
 
     func invoke(_ skill: Skill) {
         events.emitEvent("Shortcut")
-        let ownWindow = NSApp.keyWindow is InputPanel || NSApp.keyWindow is ChatWindow
+        let source = NSWorkspace.shared.frontmostApplication
+        let ownWindow = (source?.processIdentifier == ProcessInfo.processInfo.processIdentifier || inputController.panel?.isKeyWindow == true) &&
+            (NSApp.keyWindow is InputPanel || NSApp.keyWindow is ChatWindow)
         inputController.prepareFloating { [weak self] in
-            self?.startShortcut(skill, ownWindow: ownWindow)
+            self?.startShortcut(skill, ownWindow: ownWindow, source:source)
         }
     }
 
-    private func startShortcut(_ skill: Skill, ownWindow: Bool) {
+    private func startShortcut(_ skill: Skill, ownWindow: Bool, source:NSRunningApplication?) {
         if ownWindow || (skill.id == "free" && UserDefaults.standard.bool(forKey: "richer.blank")) {
             if skill.id == "free" { openAsk() } else { openInputWindow(skill: skill) }
             return
         }
         Task {
-            let source = NSWorkspace.shared.frontmostApplication
             let quick =
-                skill.id == "free" && NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.finder"
+                skill.id == "free" && source?.bundleIdentifier != "com.apple.finder"
             if quick {
                 openInputWindow()
             }
+            let revision = inputController.viewModel?.session.materials.revision
             let destination = presentation
             let captured = (try? await selection.capture(from: source, allowCopy: !quick)) ?? []
             guard presentation == destination else { return }
+            if quick, let vm = inputController.viewModel,
+               vm.hasDraft || vm.session.running || vm.session.materials.revision != revision || !vm.session.lastInput.isEmpty { return }
             if !AccessibilityGuard.isTrusted && !IsSecureEventInputEnabled() && captured.isEmpty {
                 if !quick { openInputWindow(skill: skill.id == "free" ? nil : skill) }
                 if skill.id == "free" { fillIfEnabled() }
@@ -133,7 +142,7 @@ final class Coordinator {
                 if captured.isEmpty { fillIfEnabled() } else { inputController.viewModel?.session.materials.add(captured) }
                 return
             }
-            if captured.count == 1, case .selection(let text) = captured[0].source, skill.direct,
+            if !selection.requiresReview, captured.count == 1, case .selection(let text) = captured[0].source, skill.direct,
                 skill.id == "dictionary"
             {
                 openPopup(with: text, intent: .dictionary, providerID: skill.providerID)
@@ -142,9 +151,12 @@ final class Coordinator {
             if captured.isEmpty && skill.id == "free" { openAsk(); return }
             openInputWindow(skill: skill)
             guard let vm = inputController.viewModel else { return }
+            if captured.isEmpty && selection.requiresReview {
+                vm.session.error = String(localized:"No selection received. Copy the text and paste it here.")
+            }
             if captured.count == 1, case .selection(let text) = captured[0].source, skill.id != "free" {
                 vm.inputText = text
-                if skill.direct, let modelContainer { vm.session.prepare(vm, context: modelContainer.mainContext, clearDraft: true) }
+                if !selection.requiresReview, skill.direct, let modelContainer { vm.session.prepare(vm, context: modelContainer.mainContext, clearDraft: true) }
             } else {
                 vm.session.materials.add(captured)
             }
@@ -156,14 +168,16 @@ final class Coordinator {
     private func slot(_ vm: InputViewModel) -> TaskSlot {
         let session = vm.session
         let unsent = !session.materials.items.isEmpty
-        if !session.agentInput.unconfirmed.isEmpty || !vm.followUps.isEmpty || !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
-            || (session.temporary && !session.chat.turns.isEmpty) || unsent || vm.isRecording || vm.parallel
+        if (session.error != nil && !session.lastInput.isEmpty) || session.saveFailed || !session.agentInput.unconfirmed.isEmpty || !vm.followUps.isEmpty || !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
+            || (session.temporary && !session.chat.turns.isEmpty) || unsent || vm.isRecording || vm.parallelBusy || vm.lanes.contains(where:{ $0.session.retry != nil || $0.session.error != nil || $0.session.pending != nil })
             || (session.output.isEmpty && !session.notes.isEmpty) { return .draft(vm) }
         if !session.chat.turns.isEmpty { return .saved(session.chat.id) }
         return session.output.isEmpty ? .blank : .draft(vm)
     }
 
     private func clearNavigation() {
+        presentation = UUID()
+        restoreRequest = UUID()
         for case .draft(let vm) in back + forward {
             vm.cancelAll()
             vm.session.stop()
@@ -173,6 +187,10 @@ final class Coordinator {
         back = []
         forward = []
         loadedHistory = false
+        historyOffset = 0
+        navigation?.cancel()
+        cooling?.cancel()
+        parked = nil
     }
 
     private func beginTask() -> InputViewModel {
@@ -180,6 +198,7 @@ final class Coordinator {
         // Rejoining the newest end should never discard a draft on the forward side.
         back += forward.reversed().filter { if case .blank = $0 { return false }; return true }
         forward.removeAll()
+        if let parked { back.append(.saved(parked)); self.parked = nil }
         guard let vm = inputController.viewModel else { return makeInput() }
         let current = slot(vm)
         vm.stopDictation()
@@ -196,55 +215,109 @@ final class Coordinator {
         return vm
     }
 
-    private func loadHistory(excluding current: UUID) {
-        guard !loadedHistory, let context = modelContainer?.mainContext else { return }
-        var request = FetchDescriptor<HistoryEntry>(sortBy: [SortDescriptor(\.timestamp)])
-        request.propertiesToFetch = [\.id]
-        guard let entries = try? context.fetch(request) else { return }
-        var known: Set<UUID> = [current]
-        for entry in back + forward {
-            switch entry {
-            case .saved(let id): known.insert(id)
-            case .draft(let vm): known.insert(vm.session.chat.id)
-            case .blank: break
-            }
-        }
-        back.insert(contentsOf: entries.filter { !known.contains($0.id) }.map { .saved($0.id) }, at: 0)
-        loadedHistory = true
+    private func reportHistoryError() {
+        inputController.viewModel?.session.error = String(localized:"Could not open this chat. Try again from the sidebar.")
     }
 
-    private func restoreSlot(_ item: TaskSlot, context: ModelContext) -> InputViewModel? {
-        switch item {
-        case .blank:
-            let vm = makeInput()
-            vm.session.temporary = inputController.window == nil
-            return vm
-        case .draft(let vm): return vm
-        case .saved(let id):
-            let request = FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.id == id })
-            guard let entry = try? context.fetch(request).first, let turns = try? entry.conversation() else { return nil }
-            let vm = makeInput()
-            vm.session.restore(entry, turns: turns, vm: vm)
-            return vm
-        }
+    private nonisolated static func ids(_ db: ModelContainer, offset:Int) async throws -> [UUID] {
+        let context = ModelContext(db)
+        var request = FetchDescriptor<HistoryEntry>(sortBy:[SortDescriptor(\.timestamp, order:.reverse), SortDescriptor(\.id)])
+        request.propertiesToFetch = [\.id]
+        request.fetchLimit = 32
+        request.fetchOffset = offset
+        return try context.fetch(request).map(\.id)
     }
 
     private func navigate(older: Bool) {
         guard let context = modelContainer?.mainContext, let current = inputController.viewModel else { return }
-        loadHistory(excluding: current.session.chat.id)
-        while let item = older ? back.popLast() : forward.popLast() {
-            guard let target = restoreSlot(item, context: context), target.session.chat.id != current.session.chat.id else { continue }
+        navigation?.cancel()
+        restoreRequest = UUID()
+        let token = restoreRequest
+        let original = presentation
+        func valid() -> Bool { token == restoreRequest && original == presentation && inputController.viewModel === current }
+        func move(_ target:InputViewModel) {
+            guard valid() else { return }
             let leaving = slot(current)
             current.stopDictation()
-            if older { forward.append(leaving) } else { back.append(leaving) }
+            if older { back.removeLast(); forward.append(leaving) }
+            else { forward.removeLast(); back.append(leaving) }
             presentation = UUID()
             openInputWindow(transferred: target, returning: true)
-            return
         }
-        configureNavigation(current)
+        switch older ? back.last : forward.last {
+        case .blank:
+            let vm = makeInput()
+            vm.session.temporary = inputController.window == nil
+            move(vm)
+        case .draft(let vm): move(vm)
+        default:
+            navigation = Task { [weak self] in
+                guard let self else { return }
+                defer { if self.restoreRequest == token { self.navigation = nil } }
+                do {
+                    while valid() && !Task.isCancelled {
+                        if older && back.isEmpty && !loadedHistory {
+                            let ids = try await Self.ids(context.container, offset:historyOffset)
+                            guard valid(), !Task.isCancelled else { return }
+                            historyOffset += ids.count
+                            loadedHistory = ids.count < 32
+                            var known = Set(liveSessions.map { $0.session.chat.id })
+                            for case .saved(let id) in forward { known.insert(id) }
+                            back = ids.reversed().filter { !known.contains($0) }.map(TaskSlot.saved)
+                            continue
+                        }
+                        guard case .saved(let id) = older ? back.last : forward.last else {
+                            configureNavigation(current)
+                            return
+                        }
+                        var query = FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == id })
+                        query.fetchLimit = 1
+                        guard let entry = try context.fetch(query).first else {
+                            if older { back.removeLast() } else { forward.removeLast() }
+                            continue
+                        }
+                        let vm = try await restored(entry)
+                        guard valid(), !Task.isCancelled, !entry.isDeleted else { return }
+                        move(vm)
+                        return
+                    }
+                } catch { if valid() && !Task.isCancelled { reportHistoryError() } }
+            }
+        }
+    }
+
+    // Release completed, saved sessions even when they finished in the background.
+    private func compact(_ vm:InputViewModel) {
+        guard case .saved(let id) = slot(vm) else { return }
+        for i in back.indices { if case .draft(let v) = back[i], v === vm { back[i] = .saved(id) } }
+        for i in forward.indices { if case .draft(let v) = forward[i], v === vm { forward[i] = .saved(id) } }
+    }
+
+    func windowRetired() {
+        restoreRequest = UUID()
+        cooling?.cancel()
+        guard let vm = inputController.viewModel, case .saved = slot(vm) else { return }
+        cooling = Task { [weak self, weak vm] in
+            do { try await Task.sleep(for:.seconds(5), tolerance:.seconds(1)) } catch { return }
+            guard let self, let vm, self.inputController.viewModel === vm,
+                  self.inputController.panel == nil, self.inputController.window == nil,
+                  case .saved(let id) = self.slot(vm) else { return }
+            self.parked = id
+            self.inputController.browser.current = nil
+        }
     }
 
     private func configureNavigation(_ vm: InputViewModel) {
+        vm.session.didFinish = { [weak self, weak vm] in
+            guard let self, let vm else { return }
+            self.compact(vm)
+            if self.inputController.viewModel === vm {
+                self.inputController.retireIfHidden()
+                if self.inputController.window == nil && self.inputController.panel == nil { self.windowRetired() }
+            }
+            self.attentionChanged?()
+        }
+        vm.session.grantChanged = { [weak self] in self?.attentionChanged?() }
         vm.onScreenshot = { [weak self] in self?.captureAttachment() }
         vm.onCaptions = { [weak self] in self?.openCaptionBar() }
         vm.caption = { [weak self] in self?.captionController.viewModel }
@@ -415,6 +488,7 @@ final class Coordinator {
         }
         if let text = prefilledText { vm.inputText += (vm.inputText.isEmpty ? "" : "\n") + text }
         configureNavigation(vm)
+        if HistoryWriter.offline { vm.session.temporary = true }
         inputController.show(
             viewModel: vm, modelContainer: modelContainer,
             onOpenHistory: { [weak self] in self?.openHistoryWindow() })
@@ -437,6 +511,7 @@ final class Coordinator {
         guard let modelContainer else { return }
         if inputController.window == nil {
             let vm = inputController.viewModel ?? makeInput()
+            if HistoryWriter.offline { vm.session.temporary = true }
             if inputController.viewModel == nil {
                 vm.session.override = providerStore.configuration(providerStore.defaultAgent)
             }
@@ -445,6 +520,23 @@ final class Coordinator {
                                     onOpenHistory:{ [weak self] in self?.openHistoryWindow() })
         }
         inputController.showStandard(search: search)
+        if let id = parked {
+            parked = nil
+            let token = presentation
+            let request = UUID()
+            restoreRequest = request
+            Task {
+                let context = modelContainer.mainContext
+                do {
+                    if let entry = try context.fetch(FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == id })).first {
+                        let vm = try await restored(entry)
+                        guard request == restoreRequest, token == presentation, inputController.window != nil, let current = inputController.viewModel, !current.inProgress,
+                              current.session.chat.turns.isEmpty, !entry.isDeleted else { return }
+                        select(vm)
+                    }
+                } catch { if token == presentation { reportHistoryError() } }
+            }
+        }
     }
 
     var liveSessions: [InputViewModel] {
@@ -473,7 +565,7 @@ final class Coordinator {
         }
     }
 
-    private func select(_ vm: InputViewModel) {
+    func select(_ vm: InputViewModel) {
         let id = vm.session.chat.id
         back += forward.reversed()
         forward.removeAll()
@@ -493,9 +585,20 @@ final class Coordinator {
         openInputWindow(transferred:vm, returning:true)
     }
 
-    private nonisolated static func decodeTranscript(_ data: Data) async throws -> [ChatSession.Turn] {
+    private nonisolated static func decodeTranscript(_ data: Data, images:[String:Data]) async throws -> [ChatSession.Turn] {
         try Task.checkCancellation()
-        return try JSONDecoder().decode([ChatSession.Turn].self, from:data)
+        return try HistoryEntry.decode(data, images:images)
+    }
+
+    private func restored(_ entry:HistoryEntry) async throws -> InputViewModel {
+        let turns: [ChatSession.Turn]
+        if let data = entry.transcript { turns = try await Self.decodeTranscript(data, images:entry.imageData) }
+        else { turns = try entry.conversation() }
+        try Task.checkCancellation()
+        guard !turns.isEmpty, !entry.isDeleted else { throw TaskIssue("Chat unavailable.") }
+        let vm = makeInput()
+        vm.session.restore(entry, turns:turns, vm:vm)
+        return vm
     }
 
     func resume(_ entry: HistoryEntry) async throws {
@@ -504,36 +607,45 @@ final class Coordinator {
         let request = UUID()
         restoreRequest = request
         let token = presentation
-        let turns: [ChatSession.Turn]
-        if let data = entry.transcript {
-            do { turns = try await Self.decodeTranscript(data) }
-            catch {
-                guard !Task.isCancelled, request == restoreRequest, token == presentation else { return }
-                throw error
-            }
-        } else {
-            turns = try entry.conversation()
+        let vm: InputViewModel
+        do { vm = try await restored(entry) }
+        catch {
+            guard !Task.isCancelled, request == restoreRequest, token == presentation else { return }
+            throw error
         }
         guard !Task.isCancelled, request == restoreRequest, token == presentation, !entry.isDeleted else { return }
-        let vm = makeInput()
-        vm.session.restore(entry, turns:turns,vm:vm)
         select(vm)
     }
 
     func rerun(entry: HistoryEntry) {
-        switch entry.kind {
-        case .agent:
-            openInputWindow(
-                skill: skills.list.first { $0.id == entry.modeOrTargetLang } ?? .free, prefilledText: entry.originalText
-            )
-        case .refine:
-            openPopup(with: entry.originalText, intent: .refine, refineOptions: entry.refineOptions)
-        case .translate:
-            openPopup(with: entry.originalText, intent: .translate)
-        case .reply:
-            openPopup(with: entry.originalText, intent: .reply, replyContext: entry.replyContext ?? "")
-        case .dictionary:
-            openPopup(with: entry.originalText, intent: .dictionary)
+        let token = UUID()
+        restoreRequest = token
+        let current = presentation
+        Task {
+            do {
+                let turns: [ChatSession.Turn]
+                if let data = entry.transcript { turns = try await Self.decodeTranscript(data, images:[:]) }
+                else { turns = try entry.conversation() }
+                guard restoreRequest == token, current == presentation, !entry.isDeleted,
+                      let last = turns.last else { return }
+                let skill = skills.list.first { $0.id == last.skillID && $0.enabled } ?? .free
+                openInputWindow(skill: skill, prefilledText: last.question)
+                guard let vm = inputController.viewModel else { return }
+                vm.session.options = entry.refineOptions
+                vm.session.notes = last.notes
+                if var provider = providerStore.providers.first(where: { HistoryWriter.destination($0) == entry.destinationID }) {
+                    provider.defaultModel = last.model
+                    vm.session.override = provider
+                } else if let engine = last.agentID.flatMap(AgentEngine.init(rawValue:)) {
+                    vm.session.override = engine.configuration(model:last.model)
+                } else if last.codexThread != nil { vm.session.override = .codex(last.model) }
+                else { vm.session.error = String(localized:"Check the connection before sending.") }
+                if !last.attachments.isEmpty || last.inputs?.isEmpty == false {
+                    vm.session.error = String(localized:"Check the connection and reattach any files you need.")
+                }
+            } catch {
+                if restoreRequest == token && current == presentation { reportHistoryError() }
+            }
         }
     }
 }

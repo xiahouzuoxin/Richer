@@ -4,7 +4,7 @@ import SwiftData
 @testable import Richer
 
 @main struct RefineTests {
-    @MainActor static func main() throws {
+    @MainActor static func main() async throws {
         let decoder = JSONDecoder()
         let encoder = JSONEncoder()
         let suite = "richer.refine.tests.\(UUID().uuidString)"
@@ -51,11 +51,11 @@ import SwiftData
         let container = try ModelContainer(for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
         let options = RefineOptions(tone: .professional, length: .concise)
-        HistoryWriter.record(in: context, kind: .refine, original: "Original", result: "Result",
+        await HistoryWriter.record(in: context, kind: .refine, original: "Original", result: "Result",
                              modeOrTargetLang: "polish", provider: provider, refineOptions: options)
         let saved = try context.fetch(FetchDescriptor<HistoryEntry>())
         precondition(saved.count == 1 && saved[0].refineOptions == options)
-        HistoryWriter.record(in: context, kind: .reply, original: "Are you free?", result: "What time?",
+        await HistoryWriter.record(in: context, kind: .reply, original: "Are you free?", result: "What time?",
                              modeOrTargetLang: "reply", provider: provider,
                              replyContext: "Ask what time")
         let replies = try context.fetch(FetchDescriptor<HistoryEntry>()).filter { $0.kind == .reply }

@@ -26,6 +26,8 @@ Each agent runs on demand and uses its own credentials. Attach a trusted folder 
 
 Type `@` to search workspace files or `/` to see supported commands. Use `/cli` for an interactive session in Terminal. Terminal uses the CLI’s own tools and permissions. Richer does not pass the draft as shell code or carry its temporary MCP connection into Terminal.
 
+In a saved conversation Richer binds each CLI to its own thread or session ID. Returning to that agent sends only intervening turns. A temporary chat, isolated parallel branch or explicit folder grant uses separate context. CLI tools can keep independent records. For vision requests Richer includes recent uploads within the eight-image limit, skips OCR-only uploads and never reopens local files automatically.
+
 During a run, Richer can forward text through Codex steering, Claude Code streaming input or OpenCode ACP. Support depends on the installed CLI. Recover unconfirmed text from the queue before resending.
 
 ## Skills and MCP

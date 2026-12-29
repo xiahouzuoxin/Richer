@@ -253,12 +253,12 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         precondition(privateCount == 2)
         let attachmentRecords = try container.mainContext.fetch(FetchDescriptor<HistoryEntry>())
         let restoredFiles = try attachmentRecords.first { $0.id == direct.chat.id }!.conversation()
-        precondition(restoredFiles.count == 2 && restoredFiles[0].inputs == nil && restoredFiles[0].attachments.contains("sample.png"))
+        precondition(restoredFiles.count == 2 && restoredFiles[0].inputs?.first?.data == imagePlan.requests[0].images.first && restoredFiles[0].attachments.contains("sample.png"))
         precondition(restoredFiles[0].fileReferences == [pdf.path] && restoredFiles[0].question == "First question")
         precondition(restoredFiles[1].fileReferences == nil && restoredFiles[1].attachments.isEmpty)
-        precondition(direct.materials.items.isEmpty && samePlan.requests.allSatisfy { $0.images.isEmpty })
+        precondition(direct.materials.items.isEmpty && samePlan.requests.allSatisfy { $0.images == imagePlan.requests[0].images })
         precondition(!samePlan.original.contains("Selected text") && !samePlan.original.contains(pdf.path))
-        print("PASS: attachment consumed once, local link restored without repeating image, selection or file data")
+        print("PASS: attachment consumed once, local link restored with compressed context, no repeated attachment chips")
         let transient = TaskSession { _,_ in EchoFixture() }
         transient.override = config
         transient.temporary = true
@@ -332,7 +332,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let plan = try test.makePlan(vm)
             let request = plan.requests[0]
             let content = request.messages.map(\.content).joined(separator: "\n")
-            precondition(request.images.isEmpty && !test.requiresReview(plan) && test.materials.items.isEmpty)
+            precondition(request.images.count == 1 && !test.requiresReview(plan) && test.materials.items.isEmpty)
             precondition(request.messages.last?.content == "Continue" && !content.contains("<input>") && !content.contains("<materials>"))
             precondition(!content.contains("Selected text"))
             precondition(content.contains("Custom " + skill.id) && content.contains("Previous answer"))
@@ -800,14 +800,14 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let nextVisual = try visual.makePlan(visualVM)
             let wire = nextVisual.requests[0].wireMessages(.responses)
             let body = String(decoding: try JSONSerialization.data(withJSONObject: wire, options: .withoutEscapingSlashes), as: UTF8.self)
-            precondition(!body.contains("data:image/jpeg") && body.contains("data:image/png") && nextVisual.requests[0].images == [cardPNG])
+            precondition(body.contains("data:image/jpeg") && body.contains("data:image/png") && nextVisual.requests[0].images == [firstTurn.inputs![0].data, cardPNG])
             visual.prepare(visualVM, context: container.mainContext)
             for _ in 0..<300 where visual.running { try await Task.sleep(for: .milliseconds(5)) }
             precondition(visual.chat.turns.count == 2 && visual.chat.turns.last?.inputs == nil)
             let saved = try JSONEncoder().encode(visual.chat.turns)
             let loaded = try JSONDecoder().decode([ChatSession.Turn].self, from: saved)
             precondition(loaded[0].pictures == [cardPNG] && loaded[0].textParts == firstTurn.textParts)
-            print("PASS: turn-specific previews, text/image/text answer, follow-up includes only the answer image and Codable round trip")
+            print("PASS: turn-specific previews, text/image/text answer, follow-up includes uploaded and answer images and Codable round trip")
             let chatVM = InputViewModel(providerStore: store,
                 library: vm.library, session: TaskSession { _, _ in EchoFixture() })
             chatVM.session.override = preview
@@ -821,6 +821,14 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await snapshot("chat", InputView(viewModel: chatVM, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
             let record = try container.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first { $0.id == chatVM.session.chat.id }!
             coordinator.modelContainer = container
+            coordinator.rerun(entry:record)
+            for _ in 0..<100 where coordinator.inputController.viewModel?.inputText != "再简短一点" {
+                try await Task.sleep(for:.milliseconds(10))
+            }
+            let draft = coordinator.inputController.viewModel!
+            precondition(draft.inputText == "再简短一点" && !draft.session.running && draft.session.chat.turns.isEmpty)
+            coordinator.inputController.close()
+            print("PASS: history opens the latest input as a draft without sending or attaching files")
             try await coordinator.resume(record)
             // The nonactivating panel can receive keystrokes from another app.
             // Verify the handoff synchronously, before yielding to AppKit.
@@ -845,6 +853,9 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(warm.session.temporary)
             let sharedPanel = coordinator.inputController.panel!
             warm.previousTask?()
+            for _ in 0..<200 where coordinator.inputController.viewModel === warm {
+                try await Task.sleep(for:.milliseconds(5))
+            }
             precondition(coordinator.inputController.viewModel?.session.chat.id == record.id)
             precondition(coordinator.inputController.viewModel?.session.temporary == false)
             precondition(coordinator.inputController.viewModel?.session.chat.turns.count == 2)
@@ -2130,14 +2141,14 @@ extension AgentTests {
         check.lastProvider = config
         check.lastInput = "分析最近一个礼拜的转化率，画成图给我"
         for query in [check.lastInput,"查看过去14天的销量趋势","Plot conversion rate over the last 7 days"] {
-            precondition(ToolExecutor.directMetric(query))
+            precondition(AnalyticsPolicy.directMetric(query))
         }
         for query in ["保存转化率报表","销售额，发送给我","export sales","sales https://example.com","图表","查订单明细"] {
-            precondition(!ToolExecutor.directMetric(query))
+            precondition(!AnalyticsPolicy.directMetric(query))
         }
         print("PASS: direct aggregate query grammar excludes external actions and raw rows")
         let candidate = ["message":"过去七天的转化率趋势"]
-        let allow = ToolExecutor(reviewer:ApprovalFixture(reply:"ALLOW"))
+        let allow = AnalyticsPolicy(reviewer:ApprovalFixture(reply:"ALLOW"))
         let accepted = await allow.reviewAnalysis(candidate,session:check)
         precondition(accepted)
         for args in [["message":"创建仪表盘"],["message":"export users"],["message":"chart","session_id":"other"]] {
@@ -2145,7 +2156,7 @@ extension AgentTests {
             precondition(!ok)
         }
         for reply in ["ASK","ALLOW because","","allow"] {
-            let ok = await ToolExecutor(reviewer:ApprovalFixture(reply:reply)).reviewAnalysis(candidate,session:check)
+            let ok = await AnalyticsPolicy(reviewer:ApprovalFixture(reply:reply)).reviewAnalysis(candidate,session:check)
             precondition(!ok)
         }
         print("PASS: isolated analytics review, persistent actions and ambiguous decisions require approval")

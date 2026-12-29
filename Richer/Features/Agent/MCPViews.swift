@@ -139,6 +139,10 @@ struct MCPServerEditor: View {
             let changed = old.map { $0.endpoint != value.endpoint || $0.local != value.local || $0.arguments != value.arguments || $0.oauthClientID != value.oauthClientID } ?? false
             // Bind grants and credentials to this precise endpoint.
             if changed { value.id = UUID(); value.trustReadOnly = false }
+            if old?.hasToken == true && (!token.isEmpty || forget) {
+                value.trustReadOnly = false
+                value.credentialRevision = UUID()
+            }
             value.hasToken = !value.local && !forget && (!token.isEmpty || (!changed && old?.hasToken == true))
             if changed || !value.hasToken || !token.isEmpty { value.oauth = nil }
             try value.validate()
@@ -291,6 +295,8 @@ struct MCPTools: View {
             try Task.checkCancellation()
             guard registry.servers.contains(server) else { throw CancellationError() }
             var saved = server
+            if server.hasToken { saved.trustReadOnly = false }
+            saved.credentialRevision = UUID()
             saved.hasToken = true
             saved.oauth = true
             try await MCPTokenStore.shared.save(credentials,server:saved)

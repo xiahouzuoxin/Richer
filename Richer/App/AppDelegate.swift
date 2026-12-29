@@ -22,12 +22,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     lazy var coordinator = Coordinator()
     lazy var modelContainer: ModelContainer = {
-        let schema = Schema([HistoryEntry.self])
+        let schema = Schema([HistoryEntry.self, HistoryImage.self])
         let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
         do {
             return try ModelContainer(for: schema, configurations: [config])
         } catch {
-            fatalError("Could not create ModelContainer: \(error)")
+            NSLog("[Richer] History unavailable. Using temporary sessions.")
+            HistoryWriter.offline = true
+            do {
+                return try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+            } catch {
+                NSAlert(error:error).runModal()
+                exit(EXIT_FAILURE)
+            }
         }
     }()
     private var privacyWindow: NSWindow?
@@ -55,6 +62,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
         }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        coordinator.openStandardWindow()
+        return false
     }
 
     // Closing the standard window must leave the menu bar and global shortcuts alive.

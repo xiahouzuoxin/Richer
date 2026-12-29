@@ -97,7 +97,9 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             if let editor = window.initialFirstResponder { window.makeFirstResponder(editor) }
             return
         }
-        if NSApp.activationPolicy() != .accessory { NSApp.setActivationPolicy(.accessory) }
+        if !UserDefaults.standard.bool(forKey:"richer.showDockIcon"), NSApp.activationPolicy() != .accessory {
+            NSApp.setActivationPolicy(.accessory)
+        }
         guard let panel else { return }
         if panel.isVisible && panel.isKeyWindow {
             panel.focusEditor()
@@ -366,9 +368,16 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             viewModel?.standard = false
             viewModel?.stopDictation()
             host = nil
+            coordinator?.windowRetired()
             scheduleMemoryRelief()
             restoreActivationPolicy()
-        } else { close() }
+        } else {
+            removeOutsideMonitor()
+            viewModel?.stopDictation()
+            releasePanel()
+            coordinator?.windowRetired()
+            restoreActivationPolicy()
+        }
     }
 
     func close() {
@@ -417,15 +426,16 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         restoreActivationPolicy()
         retirement?.cancel()
         retirement = Task { [weak self] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard let self, let panel = self.panel, !panel.isVisible, let vm = self.viewModel else { return }
-                guard panel.attachedSheet == nil, !vm.session.running, !vm.isRecording,
-                      !vm.parallelBusy else { continue }
-                self.releasePanel()
-                return
-            }
+            do { try await Task.sleep(for:.seconds(5), tolerance:.seconds(1)) } catch { return }
+            self?.retireIfHidden()
         }
+    }
+
+    func retireIfHidden() {
+        guard let panel, !panel.isVisible, panel.attachedSheet == nil, let vm = viewModel,
+              !vm.isRecording, !vm.parallelBusy, !vm.session.running else { return }
+        releasePanel()
+        coordinator?.windowRetired()
     }
 
     private func restoreActivationPolicy() {

@@ -24,6 +24,34 @@ final class HistoryEntry {
     var replyContext: String?
     // Optional columns allow lightweight migration of existing one-turn entries.
     var transcript: Data?
+    @Relationship(deleteRule:.cascade, inverse:\HistoryImage.owner)
+    var images: [HistoryImage]?
+
+    var imageData: [String:Data] {
+        var data = [String:Data]()
+        for image in images ?? [] { data[image.key] = image.bytes }
+        return data
+    }
+
+    nonisolated static func decode(_ data:Data, images:[String:Data]) throws -> [ChatSession.Turn] {
+        var turns = try JSONDecoder().decode([ChatSession.Turn].self, from:data)
+        for i in turns.indices {
+            let key = turns[i].id.uuidString
+            if let inputs = turns[i].inputs {
+                turns[i].inputs = inputs.enumerated().compactMap { j, input in
+                    if !input.data.isEmpty { return input } // 0.4.0 inline representation
+                    guard let bytes = images[key + "/i/\(j)"] else { return nil }
+                    return .init(data:bytes, ocrOnly:input.ocrOnly, localPath:input.localPath)
+                }
+            }
+            if let pictures = turns[i].pictures {
+                turns[i].pictures = pictures.enumerated().compactMap { j, picture in
+                    picture.isEmpty ? images[key + "/o/\(j)"] : picture
+                }
+            }
+        }
+        return turns
+    }
     var destinationID: Data?
     var turnCount: Int?
     var displayTitle: String?
@@ -32,33 +60,28 @@ final class HistoryEntry {
     var agentKey: String?
     var searchText: String = ""
 
-    func updateSummary(_ turns: [ChatSession.Turn]) {
+    func updateSummary(_ turns: [ChatSession.Turn], index prepared: String? = nil) {
         let first = turns.first
         let question = first?.question ?? originalText
         let fallback = first?.attachments.first ?? modeOrTargetLang
         displayTitle = String((question.isEmpty ? fallback : question).prefix(100)).components(separatedBy: .newlines).first
         agentKey = turns.last?.agentID ?? AgentEngine.allCases.first(where: { $0.title == providerLabel })?.rawValue ?? "richer"
-        var index = (customTitle ?? "") + "\n" + providerLabel
-        func append(_ value: String) {
-            index.append("\n")
-            index.append(value)
-        }
-        if turns.isEmpty {
-            append(originalText)
-            append(resultText)
-        }
-        for turn in turns {
-            append(turn.question)
-            append(turn.answer)
-            append(turn.attachments.joined(separator: " "))
-            append(turn.skill)
-            append(turn.model)
-        }
-        searchText = index.lowercased()
+        searchText = prepared ?? Self.index(turns, title:customTitle, provider:providerLabel, original:originalText, result:resultText)
     }
 
-    func conversation() throws -> [ChatSession.Turn] {
-        if let transcript { return try JSONDecoder().decode([ChatSession.Turn].self, from: transcript) }
+    nonisolated static func index(_ turns:[ChatSession.Turn], title:String?, provider:String,
+                                  original:String, result:String) -> String {
+        var value = (title ?? "") + "\n" + provider
+        if turns.isEmpty { value += "\n" + original + "\n" + result }
+        for turn in turns {
+            value += "\n" + turn.question + "\n" + turn.answer
+            value += "\n" + turn.attachments.joined(separator:" ") + "\n" + turn.skill + "\n" + turn.model
+        }
+        return value.lowercased()
+    }
+
+    func conversation(includeImages:Bool = true) throws -> [ChatSession.Turn] {
+        if let transcript { return try Self.decode(transcript, images:includeImages ? imageData : [:]) }
         let skillID = kind == .agent ? modeOrTargetLang : kind.rawValue
         return [.init(id: id, question: originalText, attachments: [], skill: skillID == "free" ? "Ask Richer" : skillID,
                       skillID: skillID, model: modelID, target: modeOrTargetLang,
@@ -94,5 +117,16 @@ final class HistoryEntry {
         self.modeOrTargetLang = modeOrTargetLang
         self.providerLabel = providerLabel
         self.modelID = modelID
+    }
+}
+
+// Turn IDs are immutable. A text follow-up never rewrites the bytes of old media.
+@Model final class HistoryImage {
+    var key: String
+    @Attribute(.externalStorage) var bytes: Data
+    var owner: HistoryEntry?
+    init(key:String, bytes:Data) {
+        self.key = key
+        self.bytes = bytes
     }
 }

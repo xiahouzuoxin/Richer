@@ -6,6 +6,7 @@ struct HistoryPreferences: View {
     @AppStorage(HistoryWriter.retentionKey) private var days = 0
     @AppStorage(HistoryWriter.enabledKey) private var save = true
     @AppStorage(HistoryWriter.toolsKey) private var tools = true
+    @AppStorage(HistoryWriter.imagesKey) private var images = true
     @AppStorage(HistoryWriter.referencesKey) private var paths = true
     @State private var proposed = 0
     @State private var confirm = false
@@ -17,9 +18,10 @@ struct HistoryPreferences: View {
             Section {
                 Toggle("Save chat history", isOn:$save)
                 Toggle("Save chats using MCP", isOn:$tools).disabled(!save)
+                Toggle("Save compressed input images", isOn:$images).disabled(!save)
                 Toggle("Remember local file paths", isOn:$paths).disabled(!save)
             } header: { Text("History") } footer: {
-                Text("Richer keeps visible answers, file names and tool activity locally. Answers may quote private data. Original attachments and raw tool responses are excluded. Local agents may keep their own history.")
+                Text("Richer keeps visible answers, file names and tool activity locally. Answers may quote private data. Original documents and raw tool responses are excluded. Image settings apply when a chat is saved. Local agents may keep their own history.")
             }
             Section {
                 Picker("Keep history", selection: Binding(get: { days }, set: { value in
@@ -45,9 +47,7 @@ struct HistoryPreferences: View {
         .confirmationDialog("Delete all saved chats?", isPresented:$clear) {
             Button("Delete",role:.destructive) {
                 do {
-                    try context.delete(model:HistoryEntry.self)
-                    try context.save()
-                    NotificationCenter.default.post(name:HistoryWriter.changed,object:nil)
+                    try HistoryWriter.clear(context)
                 } catch { failure = error.localizedDescription }
             }
         }
@@ -96,7 +96,7 @@ struct SessionSummary: Identifiable, Sendable {
             if rows.isEmpty { return changed }
             for row in rows {
                 try Task.checkCancellation()
-                row.updateSummary((try? row.conversation()) ?? [])
+                row.updateSummary((try? row.conversation(includeImages:false)) ?? [])
             }
             try context.save()
             changed = true
@@ -146,17 +146,10 @@ struct SessionSidebar: View {
             }.padding(7).background(.quaternary,in:.rect(cornerRadius:8)).padding(.horizontal,10)
             List {
                 let live = coordinator.liveSessions.filter(\.inProgress)
-                if query.isEmpty && !live.isEmpty {
-                    Section("In progress") {
-                        ForEach(live,id:\.session.chat.id) { vm in
-                            Button { select(vm.session.chat.id) } label: {
-                                LiveChatLabel(vm:vm)
-                                    .padding(.horizontal,6).padding(.vertical,5)
-                                    .background(state.selected == vm.session.chat.id ? Color.accentColor.opacity(0.18) : .clear,
-                                                in:.rect(cornerRadius:7))
-                            }.buttonStyle(.plain)
-                        }
-                    }
+                if query.isEmpty {
+                    liveGroup("Needs approval", live.filter(\.awaitingApproval))
+                    liveGroup("In progress", live.filter { !$0.awaitingApproval && $0.executing })
+                    liveGroup("Drafts", live.filter { !$0.executing && !$0.awaitingApproval })
                 }
                 let active = query.isEmpty ? Set(live.map { $0.session.chat.id }) : []
                 let groups = Dictionary(grouping:visible.filter { !active.contains($0.id) },by:group)
@@ -201,7 +194,7 @@ struct SessionSidebar: View {
                 if let rename { edit(rename) { row in
                     let text = title.trimmingCharacters(in:.whitespacesAndNewlines)
                     row.customTitle = text.isEmpty ? nil : String(text.prefix(150))
-                    row.updateSummary(try row.conversation())
+                    row.updateSummary(try row.conversation(includeImages:false))
                 } }
             }
             Button("Cancel",role:.cancel) {}
@@ -226,6 +219,21 @@ struct SessionSidebar: View {
     private func orderedGroups(_ groups: [String:[SessionSummary]]) -> [String] {
         groups.keys.sorted { (groups[$0]?.first?.pinnedAtOrDate ?? .distantPast) > (groups[$1]?.first?.pinnedAtOrDate ?? .distantPast) }
     }
+    @ViewBuilder private func liveGroup(_ title:LocalizedStringKey, _ chats:[InputViewModel]) -> some View {
+        if !chats.isEmpty {
+            Section {
+                ForEach(chats,id:\.session.chat.id) { vm in
+                    Button { select(vm.session.chat.id) } label: {
+                        LiveChatLabel(vm:vm)
+                            .padding(.horizontal,6).padding(.vertical,5)
+                            .background(state.selected == vm.session.chat.id ? Color.accentColor.opacity(0.18) : .clear,
+                                        in:.rect(cornerRadius:7))
+                    }.buttonStyle(.plain)
+                }
+            } header: { Text(title) }
+        }
+    }
+
     private func select(_ id: UUID) {
         selection?.cancel()
         focused = false
@@ -254,7 +262,7 @@ struct SessionSidebar: View {
         .contextMenu {
             Button("Rename chat") { title = row.title; rename = row.id }
             Button(row.pinned ? "Unpin" : "Pin") { edit(row.id) { $0.pinnedAt = row.pinned ? nil : Date() } }
-            Button("Re-run") { edit(row.id) { coordinator.rerun(entry:$0) } }
+            Button("New draft from last message") { edit(row.id) { coordinator.rerun(entry:$0) } }
             Button("Copy result") { edit(row.id) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString($0.resultText,forType:.string) } }
             Divider()
             Button("Delete",role:.destructive) { edit(row.id) { context.delete($0) } }
@@ -272,7 +280,7 @@ private struct LiveChatLabel: View {
     }
 
     var body: some View {
-        Label(title, systemImage:vm.session.running || vm.parallelBusy ? "ellipsis.circle" : "pencil")
+        Label(title, systemImage:vm.awaitingApproval ? "hand.raised" : vm.executing ? "ellipsis.circle" : "pencil")
             .lineLimit(1).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
     }
 }

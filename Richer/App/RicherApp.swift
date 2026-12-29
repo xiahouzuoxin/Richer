@@ -23,6 +23,13 @@ struct MenuBarContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if let vm = coordinator.liveSessions.first(where: \.awaitingApproval) {
+                menuRow(title:"Review pending request", shortcut:nil) {
+                    coordinator.openStandardWindow()
+                    if coordinator.inputController.viewModel !== vm { coordinator.select(vm) }
+                }
+                Divider()
+            }
             menuRow(title: "Open Floating Window", shortcut: KeyboardShortcuts.getShortcut(for: .floatingWindow),
                     action: { coordinator.openFloatingWindow() })
             menuRow(title: "Open Standard Window", shortcut: KeyboardShortcuts.getShortcut(for: .standardWindow),

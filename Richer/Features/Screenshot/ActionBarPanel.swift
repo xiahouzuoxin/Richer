@@ -13,8 +13,8 @@ final class ActionBarPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        level = .statusBar
+        collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .transient]
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         ignoresMouseEvents = false

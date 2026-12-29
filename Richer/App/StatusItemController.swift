@@ -20,6 +20,13 @@ final class StatusItemController: NSObject {
         button.image = NSImage(named: "MenuBarIcon")
         button.image?.isTemplate = true
         button.setAccessibilityLabel("Richer")
+        coordinator.attentionChanged = { [weak self] in
+            guard let self, let button = self.item.button else { return }
+            let waiting = self.coordinator.liveSessions.contains(where: \.awaitingApproval)
+            button.image = waiting ? NSImage(systemSymbolName:"hand.raised.fill", accessibilityDescription:String(localized:"Needs approval")) : NSImage(named:"MenuBarIcon")
+            button.image?.isTemplate = true
+            button.toolTip = waiting ? String(localized:"Richer needs approval") : "Richer"
+        }
         button.target = self
         button.action = #selector(toggle)
         let target = StatusDropTarget(frame: button.bounds)
@@ -41,6 +48,10 @@ final class StatusItemController: NSObject {
                 rootView: MenuBarContent(closeMenu: { [weak popover] in popover?.close() })
                     .environment(coordinator).modelContainer(container))
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            if let menu = popover.contentViewController?.view.window {
+                menu.level = .popUpMenu
+                menu.orderFrontRegardless()
+            }
         }
     }
 }

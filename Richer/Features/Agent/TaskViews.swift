@@ -299,6 +299,10 @@ private struct LiveExchange: View {
                     Label("Retry",systemImage:"arrow.clockwise")
                 }
             }
+            if session.saveFailed {
+                Label("Chat not saved. Keep this window open or copy your answer.", systemImage:"exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             if session.needsReattachment && session.materials.items.isEmpty {
                 Label("Reattach files to use their original contents.",systemImage:"paperclip")
                     .font(.caption).foregroundStyle(.secondary)
@@ -333,7 +337,7 @@ private struct QuestionBubble: View {
                     if inputs[i].ocrOnly { Text("OCR only").font(.caption).foregroundStyle(.secondary) }
                 }
             }
-            let paths = turn.fileReferences ?? []
+            let paths = (turn.fileReferences ?? []).filter { path in !(turn.inputs?.contains { $0.localPath == path } ?? false) }
             ForEach(paths.indices, id: \.self) { index in
                 let path = paths[index]
                 let url = URL(fileURLWithPath: path)
@@ -349,7 +353,7 @@ private struct QuestionBubble: View {
                 }
             }
             let names = turn.attachments.filter { name in
-                !paths.contains { URL(fileURLWithPath: $0).lastPathComponent == name }
+                !(turn.fileReferences ?? []).contains { URL(fileURLWithPath: $0).lastPathComponent == name }
             }
             if !names.isEmpty {
                 Label(names.joined(separator: " · "), systemImage: "paperclip")

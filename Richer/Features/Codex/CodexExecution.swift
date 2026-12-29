@@ -80,7 +80,7 @@ struct CodexExecution {
         directory = folders.first?.directory ?? CodexServer.workspace
         options = session.codexOptions
         write = folders.first.map { $0.id == session.codexOptions.writableFolder } ?? false
-        resume = ephemeral ? nil : session.chat.turns.last?.codexThread
+        resume = ephemeral ? nil : session.chat.checkpoint(.codex)
     }
 
     @MainActor func execute(_ work: TaskPlan, session: TaskSession, server: CodexServer) async throws -> (String, String?) {
@@ -132,7 +132,7 @@ struct CodexExecution {
             }
         }.joined(separator: "\n\n")
         var inputs: [CodexObject] = [["type":"text", "text":text, "text_elements":[]]]
-        for image in request.images { inputs.append(["type":"image", "url":"data:image/jpeg;base64," + image.base64EncodedString()]) }
+        for image in request.images { inputs.append(["type":"image", "url":"data:\(image.chatImageType);base64," + image.base64EncodedString()]) }
         if let skill = options.skill { inputs.append(["type":"skill","name":skill.name,"path":skill.path]) }
         try check()
         let started: CodexObject

@@ -26,7 +26,23 @@ enum HistoryWriter {
         return Data(SHA256.hash(data: Data(fields.joined(separator: "\u{0}").utf8)))
     }
 
-    static func record(
+    static var offline = false
+    private static var clearing = 0
+    static func clear(_ context:ModelContext) throws {
+        clearing &+= 1
+        try context.delete(model:HistoryImage.self)
+        try context.delete(model:HistoryEntry.self)
+        try context.save()
+        NotificationCenter.default.post(name:changed,object:nil)
+    }
+
+    static var savesChats: Bool { UserDefaults.standard.object(forKey:enabledKey) as? Bool != false }
+    nonisolated static let imagesKey = "richer.saveChatImages"
+    private static var writes: [UUID: (UUID, Task<Bool, Never>)] = [:]
+
+    // Serialize only writers for the same chat (parallel branches can finish together).
+    // SwiftData model access stays on its owning actor. No model crosses the boundary.
+    @discardableResult static func record(
         in context: ModelContext,
         kind: HistoryKind,
         original: String,
@@ -35,12 +51,84 @@ enum HistoryWriter {
         provider: ProviderConfig,
         refineOptions: RefineOptions? = nil,
         replyContext: String? = nil, chat: ChatSession? = nil
-    ) {
-        let turns = (chat?.turns ?? []).map { turn in
+    ) async -> Bool {
+        guard !offline else { return false }
+        let id = chat?.id ?? UUID()
+        let token = UUID()
+        let generation = clearing
+        let previous = writes[id]?.1
+        let task = Task { @MainActor () -> Bool in
+            _ = await previous?.value
+            let query = FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.id == id })
+            do {
+                let turns = chat?.turns ?? []
+                let existing = try context.fetch(query).first
+                guard turns.count <= 1 || existing != nil else { return false }
+                let title = existing?.customTitle
+                let paths = UserDefaults.standard.object(forKey: referencesKey) as? Bool != false
+                let images = UserDefaults.standard.object(forKey: imagesKey) as? Bool != false
+                let snapshot = try await encode(turns, title:title, provider:provider.label, original:original,
+                                                result:result, paths:paths, images:images)
+                guard generation == clearing, existing == nil || (existing?.isDeleted == false && existing?.modelContext != nil),
+                      chat == nil || savesChats else { return false }
+                let entry = existing ?? HistoryEntry(id:id, kind:kind, originalText:original,
+                    resultText:result, modeOrTargetLang:modeOrTargetLang,
+                    providerLabel:provider.label, modelID:provider.defaultModel)
+                if existing == nil { context.insert(entry) }
+                entry.timestamp = .now
+                entry.resultText = result
+                entry.providerLabel = provider.label
+                entry.modelID = provider.defaultModel
+                entry.kind = kind
+                entry.modeOrTargetLang = modeOrTargetLang
+                var additions = snapshot.media
+                for image in entry.images ?? [] {
+                    if additions.removeValue(forKey:image.key) == nil { context.delete(image) }
+                }
+                for (key, bytes) in additions {
+                    let image = HistoryImage(key:key, bytes:bytes)
+                    context.insert(image)
+                    image.owner = entry
+                }
+                entry.transcript = snapshot.data
+                entry.turnCount = turns.count
+                entry.destinationID = destination(provider)
+                entry.refineOptionsData = try refineOptions.map { try JSONEncoder().encode($0) }
+                entry.updateSummary(turns, index: title == entry.customTitle ? snapshot.index : nil)
+                entry.replyContext = replyContext
+                try context.save()
+                NotificationCenter.default.post(name: changed, object: nil)
+                return true
+            } catch {
+                NSLog("[Richer] Could not save conversation: %@", error.localizedDescription)
+                return false
+            }
+        }
+        writes[id] = (token, task)
+        let stored = await task.value
+        if writes[id]?.0 == token { writes[id] = nil }
+        return stored
+    }
+
+    private nonisolated static func encode(_ turns:[ChatSession.Turn], title:String?, provider:String,
+        original:String, result:String, paths:Bool, images:Bool) async throws -> (data:Data?, index:String, media:[String:Data]) {
+        var media = [String:Data]()
+        let clean = turns.map { turn in
             var saved = turn
-            saved.inputs = nil
-            if UserDefaults.standard.object(forKey: referencesKey) as? Bool == false {
+            saved.liveExcerpt = nil
+            if !images { saved.inputs = nil }
+            if !paths {
                 saved.fileReferences = nil
+                saved.inputs = saved.inputs?.map { .init(data:$0.data, ocrOnly:$0.ocrOnly, localPath:nil) }
+            }
+            let key = turn.id.uuidString
+            saved.inputs = saved.inputs?.enumerated().map { j, input in
+                media[key + "/i/\(j)"] = input.data
+                return .init(data:Data(), ocrOnly:input.ocrOnly, localPath:input.localPath)
+            }
+            saved.pictures = turn.pictures?.enumerated().map { j, picture in
+                media[key + "/o/\(j)"] = picture
+                return Data()
             }
             if let names = turn.imageNames {
                 saved.attachments += names
@@ -48,36 +136,7 @@ enum HistoryWriter {
             }
             return saved
         }
-        let id = chat?.id ?? UUID()
-        let entry: HistoryEntry
-        if turns.count > 1 {
-            // Do not recreate a deleted or expired transcript on the next follow-up.
-            let query = FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.id == id })
-            guard let saved = try? context.fetch(query).first else { return }
-            entry = saved
-            entry.timestamp = .now
-            entry.resultText = result
-            entry.providerLabel = provider.label
-            entry.modelID = provider.defaultModel
-            entry.kind = kind
-            entry.modeOrTargetLang = modeOrTargetLang
-        } else {
-            entry = HistoryEntry(
-                id: id, kind: kind, originalText: original, resultText: result,
-                modeOrTargetLang: modeOrTargetLang, providerLabel: provider.label, modelID: provider.defaultModel
-            )
-            context.insert(entry)
-        }
-        if !turns.isEmpty {
-            entry.transcript = try? JSONEncoder().encode(turns)
-            entry.turnCount = turns.count
-            entry.destinationID = destination(provider)
-        }
-        if let refineOptions {
-            entry.refineOptionsData = try? JSONEncoder().encode(refineOptions)
-        }
-        entry.updateSummary(turns)
-        entry.replyContext = replyContext
-        do { try context.save(); NotificationCenter.default.post(name: changed, object: nil) } catch { NSLog("Richer history save failed: %@", error.localizedDescription) }
+        let data = clean.isEmpty ? nil : try JSONEncoder().encode(clean)
+        return (data, HistoryEntry.index(clean, title:title, provider:provider, original:original, result:result), media)
     }
 }

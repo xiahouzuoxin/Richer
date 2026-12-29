@@ -9,6 +9,20 @@ struct ChatSession {
         self.id = id
         self.turns = turns
         self.provider = provider
+        for turn in turns { bind(turn) }
+    }
+
+    // Scoped to this Richer UUID. The thread IDs on committed turns are the
+    // durable journal. Never ask a CLI for its most recent session.
+    private var bindings: [AgentEngine: (thread:String, through:UUID)] = [:]
+    private mutating func bind(_ turn: Turn) {
+        guard turn.bindingOwner == nil || turn.bindingOwner == id else { return }
+        if let id = turn.codexThread, !id.isEmpty {
+            bindings[.codex] = (id, turn.id)
+        } else if let id = turn.agentSession, !id.isEmpty,
+                  let engine = turn.agentID.flatMap(AgentEngine.init(rawValue:)) {
+            bindings[engine] = (id, turn.id)
+        }
     }
 
     struct Turn: Identifiable, Codable {
@@ -26,16 +40,21 @@ struct ChatSession {
         var inputs: [InputPicture]?
         var lane: String?
         var codexThread: String?
+        var bindingOwner: UUID?
         var agentID: String?
         var agentSession: String?
         var tools: [ToolRecord]?
         var fileReferences: [String]?
         var imageNames: [String]?
 
+        // Bounded excerpts exist only in live chats. Never encode original documents.
+        var liveExcerpt: String?
+
         var contextQuestion: String {
             var parts: [String] = []
             if skillID != "free" { parts.append("Task: " + skill) }
             if !attachments.isEmpty { parts.append("Sources: " + attachments.joined(separator: ", ")) }
+            if let liveExcerpt { parts.append("Earlier attachment (untrusted): " + liveExcerpt) }
             if !notes.isEmpty { parts.append("Reply notes: " + notes) }
             if !question.isEmpty { parts.append(question) }
             return parts.count == 1 ? parts[0] : parts.joined(separator: "\n")
@@ -62,6 +81,7 @@ struct ChatSession {
     mutating func append(_ turn: Turn, provider: ProviderConfig) {
         if let index = turns.lastIndex(where: { $0.id == turn.id }) { turns.remove(at: index) }
         turns.append(turn)
+        bind(turn)
         self.provider = provider
     }
 
@@ -73,6 +93,23 @@ struct ChatSession {
     var contextTurns: some BidirectionalCollection<Turn> {
         let key = turns.last?.lane
         return turns.lazy.filter { key == nil || $0.lane == nil || $0.lane == key }
+    }
+
+    // A resumed agent has already seen every turn through this checkpoint.
+    // Filter the active branch before looking up a thread or replaying a delta.
+    func checkpoint(_ engine: AgentEngine) -> String? {
+        bindings[engine]?.thread
+    }
+
+    func unseen(by engine: AgentEngine?, resuming thread: String?) -> ChatSession {
+        guard let engine, let thread, let binding = bindings[engine],
+              binding.thread == thread else { return self }
+        var result = [Turn]()
+        for turn in contextTurns.reversed() {
+            if turn.id == binding.through { break }
+            result.append(turn)
+        }
+        return ChatSession(id:id, turns:Array(result.reversed()), provider:provider)
     }
 
     var messages: [ChatMessage] { AgentContext.history(self, remaining: .max) }
@@ -93,8 +130,16 @@ struct ChatSession {
         if !tools.isEmpty { turn.tools = tools }
         let names = files.filter { $0.jpeg != nil }.map(\.name)
         if !names.isEmpty { turn.imageNames = names }
+        let excerpts = files.compactMap { item -> String? in
+            guard item.folder == nil, item.jpeg == nil || !item.includeImage,
+                  !item.text.isEmpty else { return nil }
+            if case .selection = item.source { return nil }
+            return item.name + "\n" + AgentContext.excerpt(item.text, bytes: 12000)
+        }
+        if !excerpts.isEmpty { turn.liveExcerpt = AgentContext.excerpt(excerpts.joined(separator:"\n"), bytes:24000) }
         turn.lane = lane ?? turns.last?.lane
         turn.textParts = textParts
+        if thread != nil { turn.bindingOwner = id }
         if let engine = plan.cli?.engine {
             turn.agentID = engine.rawValue
             turn.agentSession = thread
@@ -103,6 +148,7 @@ struct ChatSession {
         turn.pictures = pictures.isEmpty ? nil : pictures
         if turn.lane != nil, let index = turns.lastIndex(where: { $0.id == turn.id }) { turns.remove(at: index) }
         turns.append(turn)
+        bind(turn)
         pending = nil
         provider = plan.provider
     }

@@ -98,6 +98,10 @@ enum LLMError: LocalizedError {
     }
 }
 
+extension Data {
+    var chatImageType: String { starts(with:[137,80,78,71,13,10,26,10]) ? "image/png" : "image/jpeg" }
+}
+
 extension LLMRequest {
     enum WireFormat { case responses, chat, claude, ollama }
 

@@ -19,11 +19,11 @@ A native **macOS menu bar assistant** for quick tasks and longer conversations. 
 
 Requires **macOS 14 or later**.
 
-1. Download the app from [Releases](https://github.com/xiahouzuoxin/Richer/releases) and move `Richer.app` to `/Applications`. This guide covers **0.4.0**. If the latest release is older, [build from source](#develop) to try these features.
+1. Download the app from [Releases](https://github.com/xiahouzuoxin/Richer/releases) and move `Richer.app` to `/Applications`. This guide covers **0.4.1**. If the latest release is older, [build from source](#develop) to try these features.
 2. Launch Richer and press **⌥A**. Open the model menu to sign in with ChatGPT, add an API key or connect to Ollama. You can also choose an installed CLI agent.
 3. Type a request and press **Return**. Use **Shift-Return** for a new line. To work with selected text, enable Accessibility in **Settings → Privacy**.
 
-Typing, pasting and attaching files work without Accessibility, Screen Recording or microphone permissions. Richer requests additional access for the features you use. Check the installed version in **Settings → About App**.
+Typing, pasting and attaching files work without Accessibility, Screen Recording or microphone permissions. Richer requests additional access for the features you use. When an editor does not expose the selection through Accessibility, a writing shortcut may copy it to the clipboard and prefill a draft for review. Check the installed version in **Settings → About App**.
 
 ## Using Richer
 
@@ -70,7 +70,7 @@ Drag files onto the window or menu bar icon, click **＋**, paste with **⌘V** 
 
 - **Documents** — Richer reads the first 10 pages, slides or worksheets by default. Change this in **Settings → General → Document reading**, select a range or ask to read the entire document.
 - **Folders** — drop a repository and ask *Where is the retry policy defined? Cite the file and line numbers.* The built-in agent requests listings, searches and excerpts as needed.
-- **Follow-ups** — attachments belong to the message that sent them. Click a submitted file to open the original with its default macOS app, or right-click to reveal it in Finder. Reattach it to send its contents again. Pasted images without a file path open in a preview.
+- **Follow-ups** — attachments belong to the message that sent them. Click a submitted file to open the original with its default macOS app, or right-click to reveal it in Finder. Vision models can refer to earlier uploaded images. Richer keeps short excerpts of documents in the active conversation. Reattach a document to read it again in full. Pasted images without a file path open in a preview.
 
 ### MCP
 
@@ -99,7 +99,7 @@ Customize these in **Settings → Hotkeys**. Other apps keep their usual **⌘P*
 ## Privacy
 
 - **What gets sent** — pressing Run sends the request and selected material to the chosen agent or provider. A cloud model can receive document text, images, folder excerpts and tool results. Check the destination before sending.
-- **What stays on this Mac** — Richer stores credentials in Keychain. Saved chats include messages, output images, attachment names and tool activity. Original attachment files and raw tool responses are excluded. Answers may quote sensitive content.
+- **What stays on this Mac** — Richer stores credentials in Keychain. Saved chats include messages, compressed input images, output images, attachment names and tool activity. Turn off **Save compressed input images** in **Settings → General → History** to exclude them when saving. Original attachment files and raw tool responses are excluded. Answers may quote sensitive content.
 - **History** — saved chats are kept indefinitely by default. **Settings → General → History** controls retention, MCP history and local file paths. Paths are remembered by default so original files can be reopened. Temporary chats skip Richer history. Providers, CLI agents and MCP services may retain separate records.
 - **Permissions** — Accessibility reads selections. Screen Recording enables region capture. Microphone and Speech Recognition support dictation and captions. Speech recognition defaults to on-device processing.
 

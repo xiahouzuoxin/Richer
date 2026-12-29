@@ -13,9 +13,16 @@ enum AXFallback {
 
         AXUIElementSetMessagingTimeout(element, 0.05)
         var selected: AnyObject?
-        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &selected) == .success,
-              let text = selected as? String
-        else { return nil }
-        return text
+        if AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &selected) == .success,
+           let text = selected as? String, !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { return text }
+        // Some web editors expose only AXSelectedTextRange.
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &raw) == .success,
+              let raw, CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(raw as! AXValue, .cfRange, &range), range.length > 0,
+              AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString,
+                                                         raw, &selected) == .success else { return nil }
+        return selected as? String
     }
 }

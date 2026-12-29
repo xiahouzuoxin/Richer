@@ -581,7 +581,10 @@ struct InputView: View {
             }
             Text(hasResult && !parallel ? session.lastSkill?.displayName ?? "Richer" : "Richer")
                 .font(.system(size: 16, weight: .semibold)).lineLimit(1)
-            if session.temporary {
+            if HistoryWriter.offline {
+                Label("History unavailable. Temporary chat", systemImage:"exclamationmark.triangle")
+                    .font(.caption).help("Quit and reopen Richer to retry opening history.")
+            } else if session.temporary {
                 Label("Temporary chat", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary)
             } else if !viewModel.lanes.isEmpty {
                 Text(verbatim: skillTitle + " · ×\(viewModel.runCount)").foregroundStyle(.secondary).lineLimit(1)

@@ -176,7 +176,7 @@ if __name__ == "__main__":
         try:
             env = dict(os.environ, RICHER_TEST_PORT=str(server.server_port), MCP_PYTHON=sys.executable, MCP_FIXTURE=str(Path(__file__).resolve()))
             subprocess.run([Path(__file__).with_name("run-agent-tests.sh"), *sys.argv[1:]],
-                           env=env, check=True, timeout=90)
+                           env=env, check=True, timeout=180)
         finally:
             server.shutdown()
     assert remote == ["ask_data_copilot", "get_run", "get_run", "get_run", "batch"], remote

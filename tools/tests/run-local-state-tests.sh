@@ -12,3 +12,9 @@ swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xl
 suite=$(uuidgen)
 "$testBinary" seed "$suite"
 "$testBinary" verify "$suite"
+swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
+    tools/tests/SessionTests.swift -o "$temp/session-tests"
+"$temp/session-tests"
+swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
+    tools/tests/SessionLifecycleTests.swift -o "$temp/session-lifecycle-tests"
+"$temp/session-lifecycle-tests"

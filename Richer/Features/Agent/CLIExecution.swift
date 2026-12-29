@@ -15,8 +15,7 @@ struct CLIExecution {
         folder = folders.first
         directory = folder?.directory ?? URL.applicationSupportDirectory
             .appendingPathComponent("com.zuoxin.Richer/" + engine.rawValue,isDirectory:true)
-        let last = session.chat.turns.last
-        resume = !ephemeral && last?.agentID == engine.rawValue ? last?.agentSession : nil
+        resume = ephemeral ? nil : session.chat.checkpoint(engine)
     }
 
     private func launch(model:String, ephemeral:Bool, executable:URL?, bridge:String? = nil) async throws -> AgentPipe {
@@ -138,7 +137,7 @@ struct CLIExecution {
                 guard reply["subtype"] as? String == "success" else { throw TaskIssue("Claude Code initialization failed.") }
                 var blocks: [Object] = [["type":"text","text":prompt]]
                 for image in images {
-                    blocks.append(["type":"image","source":["type":"base64","media_type":"image/jpeg","data":image.base64EncodedString()]])
+                    blocks.append(["type":"image","source":["type":"base64","media_type":image.chatImageType,"data":image.base64EncodedString()]])
                 }
                 let message:Object = ["role":"user","content":blocks]
                 try await pipe.send(["type":"user","message":message,"parent_tool_use_id":NSNull(),"session_id":id ?? ""])
@@ -154,7 +153,10 @@ struct CLIExecution {
                     stream.session.acknowledge(item.id,accepted:true)
                 }
             case "system":
-                if let current = event["session_id"] as? String, UUID(uuidString:current) != nil { id = current }
+                if let current = event["session_id"] as? String, UUID(uuidString:current) != nil {
+                    guard resume == nil || resume == current else { throw TaskIssue("Unexpected Claude Code session.") }
+                    id = current
+                }
             case "control_request":
                 guard let key = event["request_id"] as? String, let call = event["request"] as? Object,
                       call["subtype"] as? String == "can_use_tool", let name = call["tool_name"] as? String,
@@ -178,7 +180,10 @@ struct CLIExecution {
                     let error = event["result"] as? String ?? (event["errors"] as? [String])?.first ?? "Check Claude Code login."
                     throw TaskIssue(String(error.prefix(600)))
                 }
-                if let current = event["session_id"] as? String, UUID(uuidString:current) != nil { id = current }
+                if let current = event["session_id"] as? String, UUID(uuidString:current) != nil {
+                    guard resume == nil || resume == current else { throw TaskIssue("Unexpected Claude Code session.") }
+                    id = current
+                }
                 if let final = event["result"] as? String, !final.isEmpty { stream.text = previous + final }
                 if !stream.session.agentInput.pending.isEmpty {
                     // A result can precede the replay of the next user message.
@@ -257,13 +262,16 @@ struct CLIExecution {
         var params:Object = ["cwd":directory.path,"mcpServers":servers]
         if let resume { params["sessionId"] = resume }
         let metadata = try await call(2,resume == nil ? "session/new" : "session/load",params)
+        if let reported = metadata["sessionId"] as? String, let resume, reported != resume {
+            throw TaskIssue("Unexpected OpenCode session.")
+        }
         if id == nil { id = metadata["sessionId"] as? String }
         guard let current = id, !current.isEmpty else { throw TaskIssue("Missing OpenCode session.") }
         if !model.isEmpty {
             _ = try await call(3,"session/set_model",["sessionId":current,"modelId":model])
         }
         var blocks:[Object] = [["type":"text","text":prompt]]
-        for image in images { blocks.append(["type":"image","mimeType":"image/jpeg","data":image.base64EncodedString()]) }
+        for image in images { blocks.append(["type":"image","mimeType":image.chatImageType,"data":image.base64EncodedString()]) }
         let result = try await call(4,"session/prompt",["sessionId":current,"prompt":blocks])
         guard result["stopReason"] as? String == "end_turn" else { throw TaskIssue("OpenCode: " + (result["stopReason"] as? String ?? "incomplete")) }
         return current

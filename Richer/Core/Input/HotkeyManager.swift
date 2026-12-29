@@ -8,12 +8,6 @@ extension KeyboardShortcuts.Name {
     static let selectionDictionary = Self("selectionDictionary", default: .init(.d, modifiers: [.option, .shift]))
     static let screenshotOCR = Self("screenshotOCR", default: .init(.s, modifiers: [.option, .shift]))
     static let captionBar = Self("captionBar", default: .init(.c, modifiers: [.option, .shift]))
-    static let searchChats: Self = {
-        // The recorder registers defaults with Carbon even without an onKeyDown handler.
-        let name = Self("searchChats", default: .init(.p, modifiers: [.command]))
-        KeyboardShortcuts.disable(name)
-        return name
-    }()
     static let standardWindow = Self("standardWindow")
     // Preserve existing user bindings.
     static let floatingWindow = Self("inputWindow", default: .init(.a, modifiers: [.option]))
@@ -35,21 +29,6 @@ final class HotkeyManager {
         KeyboardShortcuts.onKeyDown(for: .floatingWindow) { floating() }
         KeyboardShortcuts.onKeyDown(for: .standardWindow) { standard() }
     }
-
-    // Avoid decoding the shortcut from defaults on every editor key event.
-    private static var chatSearch = KeyboardShortcuts.getShortcut(for: .searchChats)
-
-    static func refreshChatSearch() {
-        KeyboardShortcuts.disable(.searchChats)
-        chatSearch = KeyboardShortcuts.getShortcut(for: .searchChats)
-    }
-
-    static func matchesChatSearch(_ event: NSEvent) -> Bool {
-        guard let shortcut = KeyboardShortcuts.Shortcut(event:event) else { return false }
-        return shortcut == chatSearch
-    }
-
-    static var searchRegisteredGlobally: Bool { KeyboardShortcuts.isEnabled(for: .searchChats) }
 
     func unregister() {
         KeyboardShortcuts.removeAllHandlers()

@@ -184,8 +184,16 @@ struct SessionSidebar: View {
             }.buttonStyle(.plain).padding(14)
         }
         .background(Color.primary.opacity(0.036)).richerTheme()
-        .onChange(of:state.searchRequest, initial:true) { _,value in
-            if value > 0 { query = ""; focused = true }
+        .task(id:state.searchRequest) {
+            guard state.searchRequest > 0 else { return }
+            // Let the window finish activating before transferring focus from
+            // the composer, including when the palette opened in a panel.
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            query = state.searchText
+            state.searchText = ""
+            state.searchRequest = 0
+            focused = true
         }
         .onDisappear { selection?.cancel() }
         .onChange(of:query) { _,new in

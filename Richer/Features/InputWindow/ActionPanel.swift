@@ -161,6 +161,11 @@ final class CommandAnchor: NSView {
     func present(search: Bool) {
         guard window?.isVisible == true, let actions else { return }
         let choices = ActionChoices(actions(search), search:search)
+        if search, let controller = window?.delegate as? InputWindowController {
+            choices.searchChats = { [weak controller] term in
+                controller?.showStandard(search:true, query:term)
+            }
+        }
         ActionPanel.toggle(at:self, navigate:{ key in search && choices.navigate(key) }) { close in
             ActionList(choices:choices,search:search,close:close)
         }
@@ -199,13 +204,23 @@ struct ActionButton: View {
 
 @MainActor @Observable private final class ActionChoices {
     let actions: [ChatAction]
+    var searchChats: ((String) -> Void)?
     var query = "" { didSet { if oldValue != query { index = 0 } } }
     var index = 0
     init(_ actions:[ChatAction], search:Bool) {
         self.actions = search ? actions.filter(\.enabled) : actions
     }
     var items: [ChatAction] {
-        query.isEmpty ? actions : actions.filter { $0.name.localizedStandardContains(query) }
+        let term = query.trimmingCharacters(in:.whitespacesAndNewlines)
+        var matches = term.isEmpty ? actions : actions.filter { $0.name.localizedStandardContains(term) }
+        if let searchChats {
+            let title = String(localized:"Search chats")
+            let text = title.localizedCaseInsensitiveCompare(term) == .orderedSame ? "" : term
+            let name = text.isEmpty ? title : title + " · " + String(text.prefix(48))
+            matches.insert(ChatAction(name,"magnifyingglass") { searchChats(text) },
+                           at: term.isEmpty ? min(2,matches.count) : matches.count)
+        }
+        return matches
     }
     // Field editors normally consume arrow keys before SwiftUI receives them.
     func navigate(_ key:UInt16) -> Bool {
@@ -235,7 +250,7 @@ private struct ActionList: View {
             if search {
                 HStack {
                     Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Search actions",text:$choices.query).textFieldStyle(.plain)
+                    TextField("Search actions or chats",text:$choices.query).textFieldStyle(.plain)
                         .focused($focused).onAppear { focused = true }
                         .onSubmit {
                             let matches = choices.items
@@ -251,7 +266,7 @@ private struct ActionList: View {
                     let item = items[i]
                     Button(role:item.destructive ? .destructive : nil) { run(item) } label: {
                         HStack {
-                            Label(item.name,systemImage:item.icon)
+                            Label(item.name,systemImage:item.icon).lineLimit(1)
                             Spacer()
                             if search && index == i { Image(systemName:"return").font(.caption) }
                         }

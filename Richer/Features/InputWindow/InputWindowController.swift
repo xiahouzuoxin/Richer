@@ -25,6 +25,7 @@ enum FloatingPlacement {
 
 @MainActor @Observable final class SidebarState {
     var searchRequest = 0
+    var searchText = ""
     var current: InputViewModel?
     var selected: UUID? { current?.session.chat.id }
 }
@@ -64,10 +65,6 @@ final class ChatWindow: NSWindow, ChatEditorWindow {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased()
         if attachedSheet == nil {
-            if isKeyWindow, let owner, HotkeyManager.matchesChatSearch(event) {
-                if !event.isARepeat { owner.showStandard(search: true) }
-                return true
-            }
             if commandAnchor?.handle(event) == true { return true }
             if flags == .command && key == "n" { owner?.viewModel?.newTask?(); return true }
             if flags == .command && key == "w" { performClose(nil); return true }
@@ -221,11 +218,12 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         self.panel = panel
     }
 
-    func showStandard(search: Bool) {
+    func showStandard(search: Bool, query: String = "") {
         afterFullScreen = nil
         if window == nil { toggleMode() } else { present() }
         guard search, window != nil else { return }
         if sidebar?.superview == nil { toggleSidebar() }
+        browser.searchText = query
         browser.searchRequest += 1
     }
 
@@ -324,7 +322,6 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             win.level = .normal
             win.owner = self
             win.title = "Richer"
-            // The paper is supplied by AppKit once, below both panes.
             win.isOpaque = false
             win.backgroundColor = AppAppearance.paper
             win.isReleasedWhenClosed = false

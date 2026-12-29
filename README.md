@@ -31,7 +31,7 @@ Typing, pasting and attaching files work without Accessibility, Screen Recording
 
 Open the floating window for a fresh temporary chat. For example, select an email, press **⌥⇧P** and add a note such as *Decline politely and suggest Friday*. Use the sliders to adjust writing options for one task. To translate the latest answer, switch to **Translate**, leave the editor empty and press **Return**.
 
-Use the expand button to keep working in the same chat. **Switching windows preserves the chat’s temporary status.** Use the pin to keep the floating window visible while working in another app. Choose **Save chat** in the header after the first reply to keep an existing temporary conversation, or **Discard temporary chat** to clear it. To start a saved conversation, choose **Open Standard Window** from the menu bar and press **⌘N**. Change the floating window default in **Settings → General → History → Start floating windows in temporary chat**. Each reply shows its agent, model (when available) and skill. Search with **⌘P**, group chats by agent or date, and right-click a conversation to rename or pin it.
+Use the expand button to keep working in the same chat. **Switching windows preserves the chat’s temporary status.** Use the pin to keep the floating window visible while working in another app. Choose **Save chat** in the header after the first reply to keep an existing temporary conversation, or **Discard temporary chat** to clear it. To start a saved conversation, choose **Open Standard Window** from the menu bar and press **⌘N**. Change the floating window default in **Settings → General → History → Start floating windows in temporary chat**. Each reply shows its agent, model (when available) and skill. Search with **⌘K**, group chats by agent or date, and right-click a conversation to rename or pin it.
 
 You can send a follow-up while an answer streams. Richer queues messages in order and forwards compatible follow-ups to a running CLI agent. Use the stop button to interrupt a task. Closing the standard window lets it continue in the background while Richer is running.
 
@@ -98,11 +98,10 @@ See [Connections, file limits and permissions](docs/connections.md) for provider
 | `⌥⇧D` | Look up the selection |
 | `⌥⇧S` | Capture a screen region and choose an OCR action |
 | `⌥⇧C` | Toggle live captions |
-| `⌘P` | Search chats in the active standard window |
 
-Customize these in **Settings → Hotkeys**. Other apps keep their usual **⌘P** shortcut. In the standard window, **⇧⌘S** toggles the sidebar and **⌃⌘F** toggles full screen.
+Customize these in **Settings → Hotkeys**. In the standard window, **⇧⌘S** toggles the sidebar and **⌃⌘F** toggles full screen.
 
-In either chat window, press **⌘K** to search available actions. Use **↑ / ↓** to choose, **Return** to run, or **Esc** to return to the draft.
+In either chat window, press **⌘K** to search actions or chats. Type a conversation keyword and choose **Search chats** to continue in the sidebar. Use **↑ / ↓** to choose, **Return** to run, or **Esc** to return to the draft.
 
 **Settings → Appearance** follows macOS by default. Choose an accent, switch to a compact layout, or adjust chat text size. Captions have separate color and transparency options.
 

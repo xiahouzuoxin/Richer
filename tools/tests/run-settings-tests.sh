@@ -10,3 +10,9 @@ yaml="${RICHER_PACKAGES:-$products/../../../SourcePackages}/checkouts/Yams/Sourc
 swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
     tools/tests/SettingsNavigationTests.swift -o "$temp/SettingsNavigationTests"
 "$temp/SettingsNavigationTests"
+swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
+    tools/tests/HotkeysTests.swift -o "$temp/HotkeysTests"
+"$temp/HotkeysTests"
+swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
+    tools/tests/ReflowTests.swift -o "$temp/ReflowTests"
+"$temp/ReflowTests"

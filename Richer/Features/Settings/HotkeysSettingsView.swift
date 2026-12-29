@@ -3,40 +3,73 @@ import SwiftUI
 
 struct HotkeysSettingsView: View {
     @Environment(Coordinator.self) private var coordinator
+
     var body: some View {
-        Form {
-            Section("Selection") {
-                ShortcutRecorder(name: .selectionTranslate, label: "Translate selection", library: coordinator.skills)
-                ShortcutRecorder(name: .selectionRefine, label: "Refine selection", library: coordinator.skills)
-                ShortcutRecorder(name: .selectionReply, label: "Reply to selection", library: coordinator.skills)
-                ShortcutRecorder(name: .selectionDictionary, label: "Look up selection", library: coordinator.skills)
-            }
-            let custom = coordinator.skills.list.filter {
-                !["translate", "refine", "reply", "dictionary"].contains($0.id) && $0.enabled
-            }
-            if !custom.isEmpty {
-                Section("Prompt plugins") {
-                    ForEach(custom) { skill in
-                        ShortcutRecorder(
-                            name: skill.shortcut, label: LocalizedStringKey(skill.displayName),
-                            library: coordinator.skills)
+        // One scroll container with stable AppKit field editors across the viewport.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                group("Global shortcuts") {
+                    recorder(.floatingWindow, "Open Floating Window")
+                    recorder(.standardWindow, "Open Standard Window")
+                    recorder(.screenshotOCR, "Capture & lookup region")
+                    recorder(.captionBar, "Toggle captions bar")
+                }
+                group("Selection") {
+                    ForEach(coordinator.skills.list) { skill in
+                        recorder(skill.shortcut, LocalizedStringKey(skill.displayName))
+                            .disabled(!skill.enabled)
                     }
                 }
-            }
-            Section("Screen") {
-                ShortcutRecorder(name: .screenshotOCR, label: "Capture & lookup region", library: coordinator.skills)
-            }
-            Section("Captions") {
-                ShortcutRecorder(name: .captionBar, label: "Toggle captions bar", library: coordinator.skills)
-            }
-            Section("Windows") {
-                ShortcutRecorder(name: .floatingWindow, label: "Open Floating Window", library: coordinator.skills)
-                ShortcutRecorder(name: .standardWindow, label: "Open Standard Window", library: coordinator.skills)
-                ShortcutRecorder(name: .searchChats, label: "Search chats", library: coordinator.skills)
-                Text("Search chats works only in the standard window.")
-                    .font(.caption).foregroundStyle(.secondary)
+                group("Chat shortcuts") {
+                    shortcut("Search actions or chats", "⌘K")
+                    shortcut("Send message", "↩")
+                    shortcut("Insert a new line", "⇧↩")
+                    shortcut("Choose a plugin", "/  ·  $")
+                    shortcut("Navigate suggestions", "↑  ↓")
+                    shortcut("Accept suggestion", "Tab")
+                    shortcut("Dismiss suggestions or hide the idle floating window", "Esc")
+                }
+                group("Standard window") {
+                    shortcut("New task", "⌘N")
+                    shortcut("Toggle sidebar", "⇧⌘S")
+                    shortcut("Toggle full screen", "⌃⌘F")
+                    shortcut("Minimize", "⌘M")
+                    shortcut("Close window", "⌘W")
+                }
+                group("Settings") {
+                    shortcut("Save plugin or provider", "⌘S")
+                }
+            }.padding(20).frame(maxWidth:.infinity,alignment:.leading)
+        }
+        .labeledContentStyle(ShortcutRow())
+    }
+
+    private struct ShortcutRow: LabeledContentStyle {
+        func makeBody(configuration:Configuration) -> some View {
+            HStack(spacing:12) {
+                configuration.label.fixedSize(horizontal:false,vertical:true)
+                Spacer(minLength:0)
+                configuration.content.fixedSize()
             }
         }
-        .formStyle(.grouped)
+    }
+
+    private func group<Content:View>(_ title:LocalizedStringKey,
+                                     @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text(title).font(.headline).padding(.leading,4)
+            VStack(spacing:8, content:content)
+                .padding(12).background(.quaternary.opacity(0.5),in:.rect(cornerRadius:10))
+        }
+    }
+
+    private func recorder(_ name:KeyboardShortcuts.Name, _ label:LocalizedStringKey) -> some View {
+        ShortcutRecorder(name:name,label:label,library:coordinator.skills)
+            .frame(minHeight:26)
+    }
+
+    private func shortcut(_ label:LocalizedStringKey, _ keys:String) -> some View {
+        LabeledContent(label) { Text(verbatim:keys).monospaced().foregroundStyle(.secondary) }
+            .frame(minHeight:22)
     }
 }

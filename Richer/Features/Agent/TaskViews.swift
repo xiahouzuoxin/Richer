@@ -150,34 +150,60 @@ struct MaterialPreview: View {
     }
 }
 
+/// A drag updates a single one-shot timer. No repeating work remains at rest.
+@MainActor final class TranscriptReflow {
+    private var timer: Timer?
+    private var target: CGFloat = 0
+
+    func cancel() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    func resize(to width: CGFloat, current: CGFloat?, apply: @escaping (CGFloat) -> Void) {
+        guard width > 0, width != current else { cancel(); return }
+        guard let current, abs(current - width) < 180 else {
+            cancel()
+            apply(width)
+            return
+        }
+        target = width
+        if let timer {
+            timer.fireDate = Date(timeIntervalSinceNow:0.12)
+            return
+        }
+        let next = Timer(timeInterval:0.12, repeats:false) { [weak self] fired in
+            MainActor.assumeIsolated {
+                guard let self, self.timer === fired else { return }
+                self.timer = nil
+                apply(self.target)
+            }
+        }
+        timer = next
+        RunLoop.main.add(next, forMode:.common)
+    }
+}
+
 /// Scroll to a new turn once. During streaming, follow the end only while the
 /// reader is there, so scrolling back to a previous response stays possible.
 private struct ChatTranscript: View {
     let session: TaskSession
     let store: ProviderStore
     @State private var layoutWidth: CGFloat?
+    @State private var reflow = TranscriptReflow()
 
     var body: some View {
         GeometryReader { bounds in
+            let width = min(1040,bounds.size.width)
             TranscriptScroll(session: session, store: store).equatable()
-                .frame(width: layoutWidth ?? min(1040,bounds.size.width), height: bounds.size.height)
+                .frame(width: layoutWidth ?? width, height: bounds.size.height)
                 .offset(x:max(0,(bounds.size.width - 1040) / 2))
-                .task(id:min(1040,bounds.size.width)) {
-                    let width = min(1040,bounds.size.width)
-                    guard width > 0 else { return }
-                    // Keep the editor and window live. Coalesce expensive reflow
-                    // in the transcript only, with immediate large jumps (fullscreen).
-                    if let layoutWidth, width == layoutWidth { return }
-                    if let layoutWidth, abs(layoutWidth - width) < 180 {
-                        // Allow the main thread to finish slow frames before committing
-                        // a costly intermediate layout. A superseded task may have
-                        // resumed just before cancellation.
-                        do { try await Task.sleep(for:.milliseconds(120)) } catch { return }
+                .onChange(of:width, initial:true) { _, proposed in
+                    reflow.resize(to:proposed, current:layoutWidth) { [binding = $layoutWidth] value in
+                        binding.wrappedValue = value
                     }
-                    guard !Task.isCancelled else { return }
-                    layoutWidth = width
                 }
-        }.clipped()
+        }.clipped().onDisappear { reflow.cancel() }
     }
 }
 

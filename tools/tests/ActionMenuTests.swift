@@ -76,6 +76,24 @@ import SwiftData
       try await pause()
       anchor.actions = original
       guard selected == 2 && !list.isVisible else { throw TaskIssue("Arrow or Return failed: \(selected)") }
+      anchor.present(search:true)
+      try await pause()
+      guard let picker = owner.childWindows?.first(where:{ $0 is ActionPanel }),
+            let input = picker.firstResponder as? NSTextView else { throw TaskIssue("Missing chat search") }
+      input.insertText("test-history-42",replacementRange:NSRange(location:0,length:0))
+      try await pause()
+      NSApp.postEvent(key(picker,"\r",36),atStart:false)
+      try await pause()
+      for _ in 0..<30 {
+        if let field = c.inputController.window?.firstResponder as? NSTextView,
+           field.isFieldEditor && field.string == "test-history-42" { break }
+        try await Task.sleep(for:.milliseconds(40))
+      }
+      guard let chat = c.inputController.window,
+            let search = chat.firstResponder as? NSTextView, search.isFieldEditor,
+            search.string == "test-history-42", vm.inputText == "unsent",
+            c.inputController.viewModel === vm else { throw TaskIssue("Lost history query or draft") }
+      print("PASS: Command-K transfers a chat query without changing the draft")
       print("PASS: arrows and Return select the highlighted action")
       print("PASS: Command-K, search, Escape, focus and draft in " + (standard ? "standard" : "floating"))
     }

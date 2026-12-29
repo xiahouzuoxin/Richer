@@ -1084,15 +1084,15 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let searchKey = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:.command,timestamp:0,
                 windowNumber:standard.windowNumber,context:nil,characters:"p",charactersIgnoringModifiers:"p",
                 isARepeat:false,keyCode:35)!
-            precondition(!HotkeyManager.searchRegisteredGlobally)
-            precondition(standard.performKeyEquivalent(with:searchKey), "Local search shortcut")
+            precondition(!standard.performKeyEquivalent(with:searchKey), "Command-P should be unbound")
+            coordinator.openHistoryWindow()
             try await Task.sleep(for:.milliseconds(180))
             precondition(coordinator.inputController.window === standard)
             precondition((standard.firstResponder as? NSTextView)?.isFieldEditor == true, "Search focus")
             coordinator.openStandardWindow()
             precondition(coordinator.inputController.window === standard && standard.firstResponder === standard.initialFirstResponder)
             precondition(coordinator.inputController.viewModel === draftVM && draftVM.session.chat.id == preserved)
-            print("PASS: local Command-P focuses search without a global registration")
+            print("PASS: Command-P released and history opens with search focused")
             print("PASS: standard window action restores composer focus and reuses the active draft")
             draftVM.toggleSidebar()
             try await Task.sleep(for:.milliseconds(100))

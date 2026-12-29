@@ -38,8 +38,8 @@ final class InputViewModel {
         }
     }
 
-    var awaitingApproval: Bool { session.grant != nil || lanes.contains { $0.session.grant != nil } }
-    var executing: Bool { session.running || parallelBusy }
+    var awaitingApproval: Bool { session.grant != nil }
+    var executing: Bool { session.running }
     var inProgress: Bool {
         session.saveFailed || session.savingTemporary || executing || !followUps.isEmpty || !session.agentInput.unconfirmed.isEmpty || hasDraft || session.pending != nil || session.retry != nil ||
         !session.materials.items.isEmpty
@@ -89,10 +89,10 @@ final class InputViewModel {
         let id = UUID()
         let text: String
         let revision: UUID
-        let models: [ProviderConfig]
+        let model: ProviderConfig?
         let skills: [Skill]
         let options: CodexOptions
-        let pluginID: UUID?
+        let pluginIDs: Set<UUID>
     }
     private(set) var followUps = [FollowUp]()
     private(set) var queuePaused = false
@@ -100,20 +100,18 @@ final class InputViewModel {
 
     func enqueue(_ context: ModelContext) {
         let text = inputText.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard !text.isEmpty, session.running || parallelBusy else { return }
-        if session.agentInput.active != nil, nextSkill == nil, !parallel,
+        guard !text.isEmpty, session.running else { return }
+        if session.agentInput.active != nil, nextSkill == nil,
            session.activeRevision == session.materials.revision {
             session.agentInput.submit(text)
             inputText = ""
             return
         }
         followUps.append(FollowUp(text:text, revision:session.materials.revision,
-                                   models:selectedModels, skills:nextSkill.map { [$0] } ?? selectedSkills,
-                                   options:session.codexOptions, pluginID:nextSkill == nil ? session.routing.pluginID : nil))
+                                   model:session.provider(providerStore), skills:nextSkill.map { [$0] } ?? selectedSkills,
+                                   options:session.codexOptions, pluginIDs:nextSkill == nil ? session.routing.pluginIDs : []))
         inputText = ""
-        if !parallel {
-            session.finished = { [weak self] in self?.advanceQueue(context) }
-        }
+        session.finished = { [weak self] in self?.advanceQueue(context) }
     }
 
     func removeFollowUp(_ id: UUID, edit: Bool = false) {
@@ -129,11 +127,10 @@ final class InputViewModel {
     // Only build plans after commit so that the preceding reply is in context.
     // A changed destination, review or failed run requires a fresh user action.
     func advanceQueue(_ context: ModelContext) {
-        guard !queuePaused, !session.running, !parallelBusy, let item = followUps.first else { return }
+        guard !queuePaused, !session.running, let item = followUps.first else { return }
         queuePaused = true
         guard session.error == nil, session.status != "Stopped",
-              lanes.allSatisfy({ $0.session.error == nil && $0.session.status != "Stopped" }),
-              session.materials.revision == item.revision, selectedModels == item.models,
+              session.materials.revision == item.revision, session.provider(providerStore) == item.model,
               session.codexOptions == item.options,
               !(session.materials.items.contains(where: { $0.automaticPreview }) && Materials.requestsFullDocument(item.text))
         else { return }
@@ -142,30 +139,17 @@ final class InputViewModel {
             self.nextSkill = nil
             session.codexOptions.skill = nil
         }
-        guard selectedSkills == item.skills, selectedModels == item.models, session.routing.pluginID == item.pluginID else { return }
-        if parallel {
-            guard let batch = prepareLanes(submitted:item.text) else { return }
+        guard selectedSkills == item.skills, session.provider(providerStore) == item.model, session.routing.pluginIDs == item.pluginIDs else { return }
+        do {
+            let plan = try session.makePlan(self,submitted:item.text)
+            guard !session.requiresReview(plan) else { return }
+            session.run(plan,store:providerStore,context:context)
+            guard session.running else { return }
             removeFollowUp(item.id)
             queuePaused = false
-            execute(batch, context:context, consume:false)
-        } else {
-            do {
-                let plan = try session.makePlan(self,submitted:item.text)
-                guard !session.requiresReview(plan) else { return }
-                session.run(plan,store:providerStore,context:context)
-                guard session.running else { return }
-                removeFollowUp(item.id)
-                queuePaused = false
-            } catch { session.error = error.localizedDescription }
-        }
+        } catch { session.error = error.localizedDescription }
     }
 
-    var multipleSkills = false
-    var multipleModels = false
-    var extraSkills: [Skill] = []
-    var extraModels: [ProviderConfig] = []
-    var lanes: [RunLane] = []
-    var waiting: [(RunLane, TaskPlan)] = []
 
     init(
         providerStore: ProviderStore,
@@ -318,21 +302,65 @@ final class InputViewModel {
         }
     }
 
-    func selectPlugin(_ id: UUID) {
-        guard !session.running, !parallelBusy, mcpServers.contains(where:{ $0.id == id }) else { return }
-        select(.free)
-        session.routing.pluginID = id
+    var multiplePlugins = false
+    var selectedSkills: [Skill] { [session.skill] + session.routing.extraSkills }
+
+    func chooseModel(_ model: ProviderConfig) {
+        guard !session.running else { return }
+        session.retry = nil
+        session.pending = nil
+        if session.override?.kind != model.kind { session.codexOptions = CodexOptions() }
+        session.override = model
+    }
+
+    private func selectionChanged() {
+        if !session.routing.pluginIDs.isEmpty && session.skill.id != "free" { multiplePlugins = true }
         session.codexOptions.skill = nil
+        session.retry = nil
+        session.pending = nil
         session.error = nil
+        session.selectContextForSkill()
+    }
+
+    func keepFirstPlugin() {
+        if session.skill.id == "free", let first = mcpServers.first(where:{ session.routing.pluginIDs.contains($0.id) }) {
+            session.routing.pluginIDs = [first.id]
+        } else { session.routing.pluginIDs = [] }
+        session.routing.extraSkills = []
+        selectionChanged()
+    }
+
+    func toggleSkill(_ skill: Skill) {
+        guard !session.running else { return }
+        if skill.id == "free" || skill.id == "dictionary" || session.skill.id == "dictionary" {
+            select(skill)
+            return
+        }
+        if session.skill.id == "free" || !multiplePlugins {
+            session.skill = skill
+            session.routing.extraSkills = []
+        } else if session.skill.id == skill.id {
+            session.skill = session.routing.extraSkills.isEmpty ? .free : session.routing.extraSkills.removeFirst()
+        } else if let index = session.routing.extraSkills.firstIndex(where: { $0.id == skill.id }) {
+            session.routing.extraSkills.remove(at:index)
+        } else {
+            session.routing.extraSkills.append(skill)
+        }
+        selectionChanged()
+    }
+
+    func selectPlugin(_ id: UUID) {
+        guard !session.running, mcpServers.contains(where:{ $0.id == id }) else { return }
+        if session.skill.id == "dictionary" { select(.free) }
+        if session.routing.pluginIDs.contains(id) { session.routing.pluginIDs.remove(id) }
+        else if multiplePlugins { session.routing.pluginIDs.insert(id) }
+        else { session.routing.pluginIDs = [id] }
+        selectionChanged()
     }
 
     func select(_ choice: Skill) {
-        clearLanes()
-        extraSkills.removeAll()
-        multipleSkills = false
-        if choice.id == "dictionary" { clearModels() }
-        session.routing = TaskRouting(automatic: choice.id == Skill.automatic.id)
-        session.skill = session.routing.automatic ? .free : choice
+        session.routing = TaskRouting()
+        session.skill = choice
         session.selectContextForSkill()
         session.retry = nil
         session.pending = nil
@@ -344,13 +372,11 @@ final class InputViewModel {
         queuePaused = false
         nextSkill = nil
         session.invalidate()
+        multiplePlugins = false
         session.temporary = false
         session.materials.clear()
         session.routing = TaskRouting()
         session.codexOptions = CodexOptions()
-        multipleSkills = false
-        extraSkills.removeAll()
-        clearModels()
         session.skill = .free
         session.override = nil
         session.notes = ""
@@ -362,7 +388,6 @@ final class InputViewModel {
         sttErrorMessage = nil
         sttBasePrefix = ""
         sttCommittedSuffix = ""
-        clearLanes()
         inputText = ""
     }
 }

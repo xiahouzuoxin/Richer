@@ -41,7 +41,7 @@ struct CodexSettings: View {
                     }
                 }
                 Divider()
-                TextField("Search Codex skills", text:$query).textFieldStyle(.roundedBorder)
+                TextField("Search Codex plugins", text:$query).textFieldStyle(.roundedBorder)
                 ScrollView {
                     LazyVStack(alignment:.leading, spacing:4) {
                         skillRow(nil)
@@ -79,7 +79,7 @@ struct CodexSettings: View {
     private func skillRow(_ skill: CodexSkill?) -> some View {
         Button {
             session.codexOptions.skill = skill
-            if skill != nil && session.laneKey == nil {
+            if skill != nil {
                 session.skill = .free
                 session.routing = TaskRouting()
             }

@@ -15,7 +15,7 @@ struct HotkeysSettingsView: View {
                 !["translate", "refine", "reply", "dictionary"].contains($0.id) && $0.enabled
             }
             if !custom.isEmpty {
-                Section("Skills") {
+                Section("Prompt plugins") {
                     ForEach(custom) { skill in
                         ShortcutRecorder(
                             name: skill.shortcut, label: LocalizedStringKey(skill.displayName),

@@ -1,6 +1,6 @@
 import Foundation
 
-/// One loop per turn, including one per parallel branch. No retained idle worker.
+/// One loop per turn. No retained idle worker.
 @MainActor final class AgentLoop {
     static let limit = 24
     static let grounding = """
@@ -17,6 +17,7 @@ import Foundation
     private var discovered: Set<Int> = []
     private var tools: [(MCPClient, MCPTool, FunctionSpec)] = []
     private var reads: Set<AnyHashable> = []
+    private var loadedPlugin = false
     private var failures = 0
     private var actions = 0
     private var ids: Set<String> = []
@@ -27,6 +28,14 @@ import Foundation
         self.runtime = runtime
         self.session = session
         self.destination = destination
+    }
+
+    func loadPlugin(_ index: Int) throws -> TaskPlan {
+        guard !loadedPlugin, index > 0, index <= runtime.candidates.count else { throw ToolFailure("Unknown plugin.") }
+        let plan = try runtime.resolve(runtime.candidates[index - 1])
+        loadedPlugin = true
+        session.identifyPlugin(plan)
+        return plan
     }
 
     func thinking() {
@@ -130,6 +139,10 @@ import Foundation
             FunctionSpec(name:"inspect_service_\(i)",hint:"List tools: \(runtime.servers[i].capability.prefix(128))",
                          schema:#"{"type":"object","properties":{},"additionalProperties":false}"#)
         }
+        if !loadedPlugin && !runtime.candidates.isEmpty {
+            specs.append(FunctionSpec(name:"load_plugin",hint:"Optional task instructions by index. " + runtime.catalog,
+                schema:#"{"type":"object","properties":{"index":{"type":"integer"}},"required":["index"],"additionalProperties":false}"#))
+        }
         specs.append(contentsOf:runtime.attachments.map(\.spec))
         specs += tools.map { $0.2 }
         if actions >= Self.limit || ContinuousClock.now >= deadline {
@@ -151,7 +164,15 @@ import Foundation
                 guard actions <= Self.limit, ContinuousClock.now < deadline,
                       request.tools.contains(where: { $0.name == call.name }) else { throw ToolFailure("Action unavailable.") }
                 let result: String
-                if let attachment = runtime.attachments.first(where:{ $0.spec.name == call.name }) {
+                if call.name == "load_plugin" {
+                    guard !loadedPlugin, let args = try? MCPClient.arguments(call.arguments),
+                          let index = args["index"] as? Int, index > 0, index <= runtime.candidates.count else {
+                        throw ToolFailure("Unknown plugin.")
+                    }
+                    let plan = try loadPlugin(index)
+                    request.messages[0] = .init(role:.system,content:plan.requests[0].messages[0].content + Self.grounding)
+                    result = "Plugin loaded."
+                } else if let attachment = runtime.attachments.first(where:{ $0.spec.name == call.name }) {
                     guard call.arguments.utf8.count < 64000 else { throw ToolFailure("Invalid JSON arguments.") }
                     result = try await read(attachment,data:Data(call.arguments.utf8))
                 } else if let i = tools.firstIndex(where: { $0.2.name == call.name }) {

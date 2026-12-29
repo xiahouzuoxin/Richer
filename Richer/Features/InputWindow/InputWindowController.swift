@@ -385,7 +385,6 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         removeOutsideMonitor()
         onCloseTasks()
         isPinned = false
-        viewModel?.cancelAll()
         viewModel?.session.stop()
         viewModel?.session.materials.clear()
         viewModel?.stopDictation()
@@ -432,7 +431,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
 
     func retireIfHidden() {
         guard let panel, !panel.isVisible, panel.attachedSheet == nil, let vm = viewModel,
-              !vm.isRecording, !vm.parallelBusy, !vm.session.running else { return }
+              !vm.isRecording, !vm.session.running else { return }
         releasePanel()
         coordinator?.windowRetired()
     }

@@ -34,7 +34,6 @@ struct Skill: Codable, Identifiable, Equatable {
     }
     var displayName: String {
         if Self.defaults.contains(where: { $0.id == id && $0.name == name }) || id == "free"
-            || id == "auto-skill"
         {
             return String(localized: String.LocalizationValue(name))
         }
@@ -87,7 +86,6 @@ struct Skill: Codable, Identifiable, Equatable {
     static let free = Skill(
         id: "free", name: "Ask",
         instruction: "Help with the user's request. Match their language.")
-    static let automatic = Skill(id: "auto-skill", name: "Auto-select skill", symbol: "wand.and.stars")
 
 }
 
@@ -219,7 +217,7 @@ struct SkillEditor: View {
                     if let hint = item.compatibility { Text(verbatim: hint).font(.caption) }
                 } header: {
                     Label(
-                        item.name.isEmpty ? String(localized: "New skill") : item.displayName,
+                        item.name.isEmpty ? String(localized: "New plugin") : item.displayName,
                         systemImage: item.symbol
                     )
                     .font(.title3.weight(.semibold)).foregroundStyle(.primary)
@@ -315,7 +313,7 @@ struct SkillEditor: View {
                 if let trySkill { Button("Try…") { trySkill(item) }.disabled(!valid) }
                 Button("Save") { library.save(item); close() }.keyboardShortcut("s",modifiers:.command).disabled(!valid).buttonStyle(.borderedProminent)
             }.padding(.horizontal, 12).frame(height: 52)
-        }.confirmationDialog("Delete skill?", isPresented: $deleting) {
+        }.confirmationDialog("Delete plugin?", isPresented: $deleting) {
             Button("Delete", role: .destructive) {
                 library.remove(item)
                 close()

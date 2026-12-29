@@ -173,7 +173,7 @@ final class Coordinator {
         let session = vm.session
         let unsent = !session.materials.items.isEmpty
         if (session.error != nil && !session.lastInput.isEmpty) || session.savingTemporary || session.saveFailed || !session.agentInput.unconfirmed.isEmpty || !vm.followUps.isEmpty || !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
-            || (session.temporary && !session.chat.turns.isEmpty) || unsent || vm.isRecording || vm.parallelBusy || vm.lanes.contains(where:{ $0.session.retry != nil || $0.session.error != nil || $0.session.pending != nil })
+            || (session.temporary && !session.chat.turns.isEmpty) || unsent || vm.isRecording
             || (session.output.isEmpty && !session.notes.isEmpty) { return .draft(vm) }
         if !session.chat.turns.isEmpty { return .saved(session.chat.id) }
         return session.output.isEmpty ? .blank : .draft(vm)
@@ -183,7 +183,6 @@ final class Coordinator {
         presentation = UUID()
         restoreRequest = UUID()
         for case .draft(let vm) in back + forward {
-            vm.cancelAll()
             vm.session.stop()
             vm.session.materials.clear()
             vm.stopDictation()

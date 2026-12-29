@@ -156,8 +156,8 @@ struct PluginSettings: View {
 
     private var addPlugin: some View {
         Menu {
-            Button("Add skill…") { discover = false; skill = Skill(name:"") }
-            Button("Install skill from URL or file…") { installingSkill = true }
+            Button("Create prompt plugin…") { discover = false; skill = Skill(name:"") }
+            Button("Install plugin from URL or file…") { installingSkill = true }
             Divider()
             Button("Add MCP server…") { editing = MCPServer() }.disabled(!registry.valid)
             Button("Import MCP connections…") { importing = true }.disabled(!registry.valid)
@@ -165,7 +165,7 @@ struct PluginSettings: View {
     }
 
     private var skillRows: some View {
-        Section("Skills") {
+        Section("Prompt plugins") {
             ForEach(coordinator.skills.list) { item in
                 HStack(spacing:10) {
                     Image(systemName:item.symbol).font(.title3).frame(width:24).foregroundStyle(.tint)

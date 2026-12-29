@@ -296,7 +296,7 @@ private struct LiveChatLabel: View {
     let vm: InputViewModel
 
     private var title: String {
-        let previous = vm.lanes.first?.session.lastInput ?? vm.session.lastInput
+        let previous = vm.session.lastInput
         let text = previous.isEmpty ? vm.inputText : previous
         return text.isEmpty ? vm.session.materials.items.first?.name ?? String(localized:"Draft") : String(text.prefix(60))
     }

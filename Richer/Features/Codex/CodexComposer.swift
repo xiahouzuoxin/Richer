@@ -34,7 +34,7 @@ struct CodexSuggestion: Identifiable {
     var id: String { title + "\n" + detail }
 
     static let commands: [Self] = [
-        ("model","Choose model"),("skills","Skills"),("mention","Attach files or folders"),
+        ("model","Choose model"),("skills","Prompt plugins"),("mention","Attach files or folders"),
         ("review","Review changes"),("plan","Plan mode"),("permissions","Permissions"),("mcp","MCP"),
         ("status","Status"),("new","New task"),("resume","Resume CLI session"),("history","History"),
         ("fork","Fork session"),("compact","Compact context"),("diff","Show changes"),("rename","Rename thread"),
@@ -56,7 +56,7 @@ struct CodexSuggestion: Identifiable {
         for skill in skills where skill.enabled && (matches(skill.name) || matches(skill.displayName) ||
             (skill.builtin && skill.id.hasPrefix(query.lowercased()))) {
             result.append(Self(title:marker + skill.displayName.replacingOccurrences(of:" ",with:"-"),
-                               detail:String(localized:"Skill"),symbol:skill.symbol,action:.richer(skill)))
+                               detail:String(localized:"Prompt plugin"),symbol:skill.symbol,action:.richer(skill)))
         }
         for server in servers where server.available && (matches(server.name) || matches(server.displayName)) {
             result.append(Self(title:marker + server.displayName.replacingOccurrences(of:" ",with:"-"),

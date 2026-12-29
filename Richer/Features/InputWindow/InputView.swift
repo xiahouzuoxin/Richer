@@ -20,11 +20,10 @@ struct InputView: View {
     private var workspace: Material? { session.materials.items.first { $0.directory != nil } }
     private var completing: Bool { composer.token != nil }
     private var engine: AgentEngine? {
-        !parallel && session.skill.id != "dictionary" ? session.override?.kind.engine : nil
+        session.skill.id != "dictionary" ? session.override?.kind.engine : nil
     }
     private var nativeAgent: Bool { engine != nil }
     @State private var dropping = false
-    @State private var batch: RunBatch?
     @State private var pendingDrops = 0
     private var nextSkill: Skill? {
         get { viewModel.nextSkill }
@@ -33,7 +32,6 @@ struct InputView: View {
     @State private var writingOptions = false
     @State private var pausedCaption = false
     private var session: TaskSession { viewModel.session }
-    private var parallel: Bool { viewModel.parallel }
     private var hasFiles: Bool { !session.materials.items.isEmpty }
     private var hasResult: Bool { session.running || !session.output.isEmpty || !session.status.isEmpty }
     private var editorHeight: CGFloat {
@@ -44,7 +42,7 @@ struct InputView: View {
             let count = composer.loading ? 7 : max(1,min(8,composer.rows.count))
             return min(520, 182 + editorHeight + (hasFiles ? 44 : 0) + CGFloat(count * 38))
         }
-        if !viewModel.lanes.isEmpty || hasResult || session.retry != nil { return 520 }
+        if hasResult || session.retry != nil { return 520 }
         var height = 124 + editorHeight
         if hasFiles { height += 44 }
         if session.materials.notice != nil { height += 38 }
@@ -57,12 +55,7 @@ struct InputView: View {
         @Bindable var session = session
         VStack(alignment: .leading, spacing: 12) {
             topToolbar
-            if !viewModel.lanes.isEmpty && !completing {
-                parallelResults
-                    .environment(\.chatTextSize,size)
-                    .environment(\.automaticAnswer,markdown)
-                if !viewModel.standard { Divider() }
-            } else if (viewModel.standard || !completing) && (hasResult || session.retry != nil) {
+            if (viewModel.standard || !completing) && (hasResult || session.retry != nil) {
                 TaskResultView(session: session, store: viewModel.providerStore)
                     .environment(\.chatTextSize,size)
                     .environment(\.automaticAnswer,markdown)
@@ -79,7 +72,7 @@ struct InputView: View {
                 inputBlock
                 attachments
                 if !viewModel.standard { completions.layoutPriority(-1) }
-                if let error = session.error, (!hasResult || parallel) && session.retry == nil {
+                if let error = session.error, !hasResult && session.retry == nil {
                     HStack {
                         Text(error).lineLimit(2).help(error).foregroundStyle(.secondary)
                         if error == String(localized: "Allow Accessibility to capture selections, or paste manually.") {
@@ -133,29 +126,6 @@ struct InputView: View {
             refreshCompletion()
         }
         .onChange(of:workspace?.id) { _, _ in refreshCompletion() }
-        .sheet(item: $batch) { group in
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Review recipients").font(.headline)
-                ScrollView {
-                    ForEach(group.entries.indices, id: \.self) { index in
-                        let plan = group.entries[index].1
-                        DisclosureGroup(plan.provider.destination + " · " + plan.skill.name) {
-                            Text(plan.requests.flatMap(\.messages).map(\.content).joined(separator: "\n"))
-                                .textSelection(.enabled)
-                            Text("Requests: \(plan.requests.count) · Images: \(plan.requests[0].images.count)")
-                        }.padding(6)
-                    }
-                }
-                HStack {
-                    Spacer()
-                    Button("Cancel") { batch = nil }.keyboardShortcut(.cancelAction)
-                    Button("Send and run") {
-                        batch = nil
-                        execute(group)
-                    }.buttonStyle(.borderedProminent)
-                }
-            }.padding().frame(width: 550, height: 410).richerSurface()
-        }
         .sheet(item: $session.pending) { plan in
             SendReview(plan: plan, session: session) {
                 session.run(plan, store: viewModel.providerStore, context: modelContext)
@@ -181,41 +151,30 @@ struct InputView: View {
             session.pending = nil
             session.retry = nil
             session.error = nil
-            if parallel && !viewModel.parallelBusy { viewModel.clearLanes() }
         }
         .onChange(of: viewModel.library.list) { _, items in
             if completing { composer.dismiss(); refreshCompletion() }
-            if let updated = items.first(where: { $0.id == session.skill.id && $0.enabled }) {
-                session.skill = updated
-            } else {
-                session.skill = .free
+            let active = viewModel.selectedSkills.compactMap { chosen in
+                items.first { $0.enabled && $0.id == chosen.id }
             }
-            viewModel.extraSkills = viewModel.extraSkills.compactMap { chosen in
-                chosen.id == "free" ? chosen : items.first { $0.enabled && $0.id == chosen.id }
-            }
-            viewModel.clearLanes()
+            session.skill = active.first ?? .free
+            session.routing.extraSkills = Array(active.dropFirst())
         }
         .onChange(of: viewModel.providerStore.providers) { old, new in
-            if !viewModel.parallelBusy {
-                viewModel.extraModels.removeAll { model in
-                    model.kind.engine == nil && !new.contains { $0.id == model.id }
-                }
-                if !parallel && !viewModel.lanes.isEmpty { viewModel.clearLanes() }
-            }
-            guard !viewModel.multipleModels, let choice = session.override, let before = old.first(where: { $0.id == choice.id }),
+            guard let choice = session.override, let before = old.first(where: { $0.id == choice.id }),
                 let after = new.first(where: { $0.id == choice.id }),
                 before.defaultModel != after.defaultModel && choice.defaultModel == before.defaultModel else { return }
             session.override = after
         }
         .onChange(of: session.running) { wasRunning, running in
-            guard wasRunning && !running && !parallel else { return }
+            guard wasRunning && !running else { return }
             defer { nextSkill = nil }
             if session.error == nil && !session.output.isEmpty && session.status != "Stopped"
             {
                 if let nextSkill {
                     applySkill(nextSkill)
                 } else if session.skill.id != "dictionary" {
-                    if !session.skill.writing && session.skill.id != "free" {
+                    if !session.skill.writing && session.skill.id != "free" && session.routing == TaskRouting() {
                         session.override = session.lastProvider
                         session.skill = .free
                     }
@@ -250,7 +209,6 @@ struct InputView: View {
     }
 
     private func pick(_ skill: Skill) {
-        guard !viewModel.parallelBusy else { return }
         composer.dismiss()
         if session.running {
             nextSkill = skill
@@ -267,7 +225,7 @@ struct InputView: View {
     }
 
     private var placeholder:String {
-        if session.running || viewModel.parallelBusy { return String(localized: "Ask a follow-up") }
+        if session.running { return String(localized: "Ask a follow-up") }
         if session.usesLatestAnswer && !session.running { return String(localized: "Use the latest answer") }
         if engine == .codex { return String(localized:"Ask Codex · / commands · @ files · $ plugins") }
         if let engine { return engine.title + String(localized:" · / commands · @ files · $ plugins") }
@@ -275,7 +233,7 @@ struct InputView: View {
     }
 
     private func refreshCompletion(browse: Bool = false) {
-        guard !viewModel.parallelBusy, !session.running || !nativeAgent else { composer.dismiss(); return }
+        guard !session.running || !nativeAgent else { composer.dismiss(); return }
         let text = viewModel.inputText
         let editor = composer.editor
         guard editor?.hasMarkedText() != true else { return }
@@ -284,7 +242,7 @@ struct InputView: View {
         if !browse && !nativeAgent && !text.hasPrefix("/") && !text.utf8.contains(36) { composer.dismiss(); return }
         composer.update(text,selection:range ?? NSRange(location:text.utf16.count,length:0),
                         folder:workspace,engine:engine ?? .richer,
-                        skills:(nativeAgent ? [] : [.free,.automatic]) + viewModel.library.list,
+                        skills:(nativeAgent ? [] : [.free]) + viewModel.library.list,
                         servers:session.running ? [] : viewModel.mcpServers,browse:browse)
     }
 
@@ -356,7 +314,7 @@ struct InputView: View {
         case .attach: chooseWorkspace()
         case .file(let path): composer.replace(CodexComposer.reference(path),vm:viewModel)
         case .richer(let skill):
-            guard skill == .free || skill == .automatic || viewModel.library.list.contains(skill) else {
+            guard skill == .free || viewModel.library.list.contains(skill) else {
                 composer.dismiss()
                 return
             }
@@ -424,9 +382,8 @@ struct InputView: View {
         if pendingDrops > 0 || session.savingTemporary { return false }
         if viewModel.isRecording || completing { return true }
         if viewModel.inputText.contains(where: { !$0.isWhitespace }) { return true }
-        guard !session.running, !viewModel.parallelBusy else { return false }
-        return session.usesLatestAnswer || (hasFiles && (session.skill.id != "free" || session.routing.automatic)) ||
-            (parallel && !session.chat.turns.isEmpty)
+        guard !session.running else { return false }
+        return session.usesLatestAnswer || hasFiles
     }
 
     private func submit() {
@@ -436,7 +393,7 @@ struct InputView: View {
             return
         }
         if complete() { return }
-        if session.running || viewModel.parallelBusy {
+        if session.running {
             viewModel.enqueue(modelContext)
             return
         }
@@ -449,14 +406,14 @@ struct InputView: View {
             }
             composer.dismiss()
         }
-        if parallel { runParallel() } else { session.prepare(viewModel, context: modelContext, clearDraft: true) }
+        session.prepare(viewModel, context: modelContext, clearDraft: true)
     }
 
     @State private var choosingSkill = false
     private func skillChoice(_ skill: Skill) -> some View {
-        let checked = session.routing.pluginID == nil && viewModel.selectedSkills.contains { $0.id == skill.id }
+        let checked = (skill.id != "free" || session.routing.pluginIDs.isEmpty) && viewModel.selectedSkills.contains { $0.id == skill.id }
         return Button {
-            if !viewModel.multipleSkills { choosingSkill = false }
+            if !viewModel.multiplePlugins { choosingSkill = false }
             pick(skill)
         } label: {
             HStack {
@@ -470,11 +427,12 @@ struct InputView: View {
 
     private var skillTitle: String {
         if let nextSkill { return "→ " + nextSkill.displayName }
-        if !viewModel.extraSkills.isEmpty { return String(localized: "\(viewModel.extraSkills.count + 1) Skills") }
-        if let id = session.routing.pluginID {
+        let ids = session.routing.pluginIDs
+        let count = ids.count + (session.skill.id == "free" ? 0 : viewModel.selectedSkills.count)
+        if count > 1 { return String(localized: "\(count) Plugins") }
+        if let id = ids.first {
             return viewModel.mcpServers.first { $0.id == id }?.displayName ?? String(localized:"Plugin unavailable")
         }
-        if session.routing.automatic { return Skill.automatic.displayName }
         return session.codexOptions.skill?.name ?? session.skill.displayName
     }
 
@@ -484,41 +442,40 @@ struct InputView: View {
                 .padding(.horizontal, 10).frame(height: 30)
                 .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 8))
         }.buttonStyle(.plain)
-        .disabled(viewModel.parallelBusy || (session.running && parallel))
         .windowPopover(isPresented: $choosingSkill, arrowEdge: .bottom) { skillPicker }
     }
 
     var skillPicker: some View {
-        let skills = viewModel.library.list.filter { $0.enabled && (!viewModel.multipleSkills || $0.id != "dictionary") }
+        let skills = viewModel.library.list.filter { $0.enabled && (!viewModel.multiplePlugins || $0.id != "dictionary") }
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Toggle("Select multiple skills", isOn: Binding(
-                    get: { viewModel.multipleSkills },
+                Toggle("Select multiple plugins", isOn: Binding(
+                    get: { viewModel.multiplePlugins },
                     set: { enabled in
-                        viewModel.multipleSkills = enabled
-                        if !enabled { viewModel.extraSkills.removeAll(); viewModel.clearLanes() }
+                        viewModel.multiplePlugins = enabled
+                        if !enabled { viewModel.keepFirstPlugin() }
                     }
                 )).toggleStyle(.checkbox).disabled(session.running)
                 Spacer()
-                if viewModel.multipleSkills { Button("Done") { choosingSkill = false } }
+                if viewModel.multiplePlugins { Button("Done") { choosingSkill = false } }
             }
             Divider()
             skillChoice(.free)
-            if engine == .codex && !session.running && !viewModel.multipleSkills {
+            if engine == .codex && !session.running && !viewModel.multiplePlugins {
                 Button { choosingSkill = false; showCodex = true } label: {
-                    Label("Codex skills…", systemImage:"terminal")
+                    Label("Codex plugins…", systemImage:"terminal")
                 }.buttonStyle(.link)
             }
-            if !viewModel.multipleSkills { skillChoice(.automatic) }
-            let tools = viewModel.multipleSkills || session.running ? [] : viewModel.mcpServers
+            let tools = session.running ? [] : viewModel.mcpServers
             if !skills.isEmpty || !tools.isEmpty {
                 ScrollView {
                     LazyVStack(spacing:3) {
                         ForEach(skills) { skillChoice($0) }
                         if !tools.isEmpty { Divider() }
                         ForEach(tools) { tool in
+                            let checked = session.routing.pluginIDs.contains(tool.id)
                             Button {
-                                choosingSkill = false
+                                if !viewModel.multiplePlugins { choosingSkill = false }
                                 composer.dismiss()
                                 viewModel.selectPlugin(tool.id)
                             } label: {
@@ -526,9 +483,10 @@ struct InputView: View {
                                     Label { Text(verbatim:tool.displayName).lineLimit(1) }
                                         icon: { Image(systemName:tool.plugin?.icon ?? "puzzlepiece.extension") }
                                     Spacer()
-                                    if session.routing.pluginID == tool.id { Image(systemName:"checkmark").foregroundStyle(.tint) }
+                                    if checked { Image(systemName:"checkmark").foregroundStyle(.tint) }
                                 }.padding(7).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
+                                    .background(Color.accentColor.opacity(checked ? 0.1 : 0), in: .rect(cornerRadius: 7))
+                            }.buttonStyle(.plain).accessibilityAddTraits(checked ? .isSelected : [])
                         }
                     }
                 }.frame(height:min(238,CGFloat(skills.count + tools.count)*35))
@@ -545,9 +503,9 @@ struct InputView: View {
         ConnectionMenu(
             store: viewModel.providerStore, selected: session.provider(viewModel.providerStore),
             dictionary: session.skill.id == "dictionary", codexSession: session, canSetCodexDefault: true,
-            selection: viewModel, select: viewModel.chooseModel
+            select: viewModel.chooseModel
         )
-        .disabled(session.running || viewModel.parallelBusy)
+        .disabled(session.running)
         .windowPopover(isPresented:$showCodex) { CodexSettings(session: session) }
     }
 
@@ -565,7 +523,7 @@ struct InputView: View {
             } else {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
             }
-            Text(hasResult && !parallel ? session.lastSkill?.displayName ?? "Richer" : "Richer")
+            Text(hasResult ? session.lastSkill?.displayName ?? "Richer" : "Richer")
                 .font(.system(size: 16, weight: .semibold)).lineLimit(1)
             if HistoryWriter.offline {
                 Label("History unavailable. Temporary chat", systemImage:"exclamationmark.triangle")
@@ -577,9 +535,6 @@ struct InputView: View {
                     Button {
                         Task { @MainActor in
                             await session.saveTemporary(in: modelContext)
-                            if !session.temporary {
-                                for lane in viewModel.lanes { lane.session.temporary = false }
-                            }
                         }
                     } label: {
                         Label("Save chat", systemImage: "tray.and.arrow.down")
@@ -589,8 +544,6 @@ struct InputView: View {
                     .disabled(viewModel.executing || session.savingTemporary)
                     .help("Save this temporary chat to history")
                 }
-            } else if !viewModel.lanes.isEmpty {
-                Text(verbatim: skillTitle + " · ×\(viewModel.runCount)").foregroundStyle(.secondary).lineLimit(1)
             } else if hasResult {
                 Text(session.lastProvider?.label ?? "").foregroundStyle(.secondary).lineLimit(1)
             } else {
@@ -651,8 +604,8 @@ struct InputView: View {
                     }.disabled(viewModel.executing || session.savingTemporary || viewModel.isRecording || pendingDrops > 0)
                     Divider()
                 }
-                if !session.running && !viewModel.parallelBusy && session.chat.turns.isEmpty &&
-                    session.pending == nil && session.retry == nil && session.lastInput.isEmpty && viewModel.lanes.isEmpty {
+                if !session.running && session.chat.turns.isEmpty &&
+                    session.pending == nil && session.retry == nil && session.lastInput.isEmpty {
                     Button { close(); session.temporary.toggle() } label: {
                         HStack {
                             Label("Temporary chat", systemImage:"eye.slash")
@@ -664,7 +617,7 @@ struct InputView: View {
                     Button { close(); viewModel.newTemporary() } label: { Label("New temporary chat", systemImage: "eye.slash") }
                 }
                 Button { close(); viewModel.onCaptions() } label: { Label("Captions", systemImage:"captions.bubble") }
-                Button { close(); saveSkill() } label: { Label("Save as skill…",systemImage:"sparkles") }
+                Button { close(); saveSkill() } label: { Label("Save as plugin…",systemImage:"sparkles") }
                 if !viewModel.inputText.isEmpty {
                     Divider()
                     Button { close(); SpeechSynthesizer.shared.toggle(viewModel.inputText) } label: {
@@ -785,7 +738,7 @@ struct InputView: View {
     }
 
     private var inputBlock: some View {
-        let expandable = !viewModel.standard && viewModel.lanes.isEmpty && !hasResult && !completing && session.retry == nil
+        let expandable = !viewModel.standard && !hasResult && !completing && session.retry == nil
         return ZStack(alignment: .topLeading) {
             RicherTextEditor(
                 text: $viewModel.inputText,
@@ -799,7 +752,7 @@ struct InputView: View {
                 },
                 onEscape: {
                     if completing { composer.dismiss() }
-                    else if !viewModel.standard && !session.running && !viewModel.parallelBusy {
+                    else if !viewModel.standard && !session.running {
                         viewModel.hide()
                     }
                 },
@@ -847,8 +800,8 @@ struct InputView: View {
     @ViewBuilder private var followUpQueue: some View {
         if let first = viewModel.followUps.first {
             HStack(spacing: 6) {
-                Image(systemName:session.running || viewModel.parallelBusy ? "text.line.first.and.arrowtriangle.forward" : "pause.circle")
-                Text(viewModel.queuePaused || (!session.running && !viewModel.parallelBusy) ? "Queue paused" : "Queued")
+                Image(systemName:session.running ? "text.line.first.and.arrowtriangle.forward" : "pause.circle")
+                Text(viewModel.queuePaused || (!session.running) ? "Queue paused" : "Queued")
                 Text(verbatim:String(viewModel.followUps.count)).monospacedDigit()
                 Text(verbatim:String(first.text.prefix(90))).lineLimit(1).foregroundStyle(.secondary)
                 Spacer(minLength:0)
@@ -893,9 +846,9 @@ struct InputView: View {
                     .lineLimit(1)
                     .help(activeMicName)
             }
-            if session.running || viewModel.parallelBusy {
+            if session.running {
                 iconButton(systemName:"stop.circle", help:"Stop") {
-                    if viewModel.parallelBusy { viewModel.cancelAll() } else { session.stop() }
+                    session.stop()
                 }
                 iconButton(systemName:"arrow.up.circle.fill", help:session.agentInput.active == nil ? "Queue follow-up" : "Send to agent",
                            enabled:canSubmit, action:submit)
@@ -903,7 +856,6 @@ struct InputView: View {
                 Button(action: submit) {
                     HStack {
                         Text(viewModel.isRecording ? "Finish" : "Run")
-                        if parallel && !viewModel.isRecording { Text(verbatim: "×\(viewModel.runCount)").monospacedDigit() }
                         Image(systemName: "return")
                     }.font(.body.weight(.medium)).padding(.horizontal, 14).frame(height: 31)
                         .foregroundStyle(.white).background(Color.accentColor, in: Capsule())
@@ -978,26 +930,6 @@ struct InputView: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    private var parallelResults: some View {
-        ScrollView {
-            LazyVStack(spacing: 10) {
-                if let question = viewModel.lanes.first(where: { $0.request != nil })?.request?.input, !question.isEmpty {
-                    Text(verbatim: question).font(.system(size: CGFloat(size))).textSelection(.enabled)
-                        .padding(10).background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 10))
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-                ForEach(viewModel.lanes) { lane in
-                    LaneRow(lane: lane, stop: { viewModel.stop(lane, context: modelContext) },
-                            rerun: {
-                                if let plan = lane.request { review(RunBatch(entries: [(lane, plan)])) }
-                            }, follow: {
-                                viewModel.continueWith(lane)
-                            }, busy: viewModel.parallelBusy)
-                }
-            }
-        }.frame(maxHeight: .infinity)
-    }
-
     // MARK: - Helpers
 
     private func iconButton(systemName: String, help: LocalizedStringKey, active: Bool = false, enabled: Bool = true, action: @escaping () -> Void) -> some View {
@@ -1013,21 +945,6 @@ struct InputView: View {
         .accessibilityLabel(help).help(help)
     }
 
-    private func runParallel() {
-        session.error = nil
-        if session.expandDocumentIfNeeded(viewModel, proceed: { runParallel() }) { return }
-        if let group = viewModel.prepareLanes() { review(group) }
-    }
-
-    private func review(_ group: RunBatch) {
-        if group.entries.contains(where: { $0.0.session.requiresReview($0.1) }) {
-            batch = group
-        } else { execute(group) }
-    }
-
-    private func execute(_ group: RunBatch) {
-        viewModel.execute(group, context: modelContext)
-    }
 }
 
 enum LanguageOptions {

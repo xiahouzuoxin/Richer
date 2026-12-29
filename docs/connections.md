@@ -18,7 +18,7 @@ Choose **Settings → Agents** to see detected programs and set a default. Disco
 
 | Agent | Transport | Session behavior |
 |---|---|---|
-| Codex | `codex app-server` over stdio | Ordinary chats can resume by thread ID. Attachment and parallel tasks use ephemeral execution. |
+| Codex | `codex app-server` over stdio | Ordinary chats can resume by thread ID. Temporary chats and folder grants use ephemeral execution. |
 | Claude Code | Streaming JSON over stdio | Richer requests no session persistence. |
 | OpenCode | Agent Client Protocol | OpenCode can keep its own sessions. |
 
@@ -26,15 +26,15 @@ Each agent runs on demand and uses its own credentials. Attach a trusted folder 
 
 Type `@` to search workspace files or `/` to see supported commands. Use `/cli` for an interactive session in Terminal. Terminal uses the CLI’s own tools and permissions. Richer does not pass the draft as shell code or carry its temporary MCP connection into Terminal.
 
-In a saved conversation Richer binds each CLI to its own thread or session ID. Returning to that agent sends only intervening turns. A temporary chat, isolated parallel branch or explicit folder grant uses separate context. CLI tools can keep independent records. For vision requests Richer includes recent uploads within the eight-image limit, skips OCR-only uploads and never reopens local files automatically.
+In a saved conversation Richer binds each CLI to its own thread or session ID. Returning to that agent sends only intervening turns. A temporary chat or explicit folder grant uses separate context. CLI tools can keep independent records. For vision requests Richer includes recent uploads within the eight-image limit, skips OCR-only uploads and never reopens local files automatically.
 
 During a run, Richer can forward text through Codex steering, Claude Code streaming input or OpenCode ACP. Support depends on the installed CLI. Recover unconfirmed text from the queue before resending.
 
 ## Plugins
 
-Open **Settings → Plugins → Add plugin** to write a skill or import instructions from a URL or file. Select its name in **Installed** to edit, reorder, test or assign a shortcut. Existing skill and server IDs, shortcuts and credentials stay in place.
+Open **Settings → Plugins → Add plugin** to create a prompt plugin or import instructions from a URL or file. Select its name in **Installed** to edit, reorder, test or assign a shortcut. Existing skill and server IDs, shortcuts and credentials stay in place.
 
-Type **/** or **$** to choose a plugin. A selected tool plugin limits the Richer tool catalog until you choose Ask, change skills or start another task. This selection grants no permissions. Attached files and the CLI’s own tools retain their separate controls.
+Type **/** or **$** to choose a plugin. Use **Select multiple plugins** to combine instructions in one answer. Selecting tool plugins limits the Richer tool catalog to those connections. Choose Ask to reset the selection. This selection grants no permissions. Attached files and the CLI’s own tools retain their separate controls.
 
 Richer imports the name, description, compatibility information and Markdown instructions from an [Agent Skills](https://agentskills.io/specification) file. The import limit is 96 KB of UTF-8 text. Installation takes a snapshot. Companion scripts, automatic updates and permissions are excluded.
 

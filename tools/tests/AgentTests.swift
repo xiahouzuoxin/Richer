@@ -50,7 +50,16 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         picker.update("$125",selection:NSRange(location:4,length:0),folder:nil,engine:.richer,servers:vm.mcpServers)
         precondition(picker.token == nil)
         vm.session.override = config
+        vm.select(Skill.defaults[0])
+        vm.multiplePlugins = true
         vm.selectPlugin(second.id)
+        vm.selectPlugin(endpoint.id)
+        let combined = try vm.session.makePlan(vm)
+        precondition(combined.skill.id == "translate" && combined.runtime?.servers == [endpoint,second])
+        precondition(combined.runtime?.candidates.isEmpty == true)
+        vm.selectPlugin(endpoint.id)
+        precondition(combined.runtime?.current() == false)
+        print("PASS: Translate with two tool plugins, explicit scope and revocation")
         let plan = try vm.session.makePlan(vm)
         precondition(plan.runtime?.servers == [second] && plan.runtime?.current() == true)
         second.disabled = true
@@ -567,9 +576,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let task = TaskSession(clientFactory: { _, _ in robot })
             let testVM = InputViewModel(providerStore: store, library: demoLibrary, session: task, toolDefaults: extDefaults)
             try testPluginCommands(testVM, config, endpoint, extDefaults)
-            testVM.select(.automatic)
-            precondition(task.routing.automatic)
-            task.routing.skillIDs = [imported.id]
+            testVM.select(.free)
             task.override = config
             testVM.inputText = "Make notes from the test tool."
             try await testDirectWriting(testVM,config,extDefaults)
@@ -634,10 +641,10 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             fixture.defaultModel = "success"
             store.update(fixture)
             testVM.resetForFreshInput()
-            precondition(task.routing == TaskRouting() && !testVM.parallel)
+            precondition(task.routing == TaskRouting())
             testVM.inputText = "Compare this request"
             print("PASS: task-local MCP grants and automatic routing clear on New")
-            try await testParallel(testVM, fixture)
+            try await testCombinedPlugins(InputViewModel(providerStore: store, library: demoLibrary, toolDefaults: extDefaults), fixture)
             vm.inputText = "Synthetic loopback test"
             let good = TaskSession()
             let failed = TaskSession()
@@ -1139,7 +1146,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await latest.value
             precondition(coordinator.inputController.viewModel?.session.chat.id == record.id)
             print("PASS: latest history selection wins overlapping decodes")
-            weak var departed = coordinator.inputController.viewModel
+            weak let departed = coordinator.inputController.viewModel
             coordinator.inputController.panel?.orderOut(nil)
             try await coordinator.resume(older)
             coordinator.inputController.panel?.orderOut(nil)
@@ -1265,9 +1272,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             }
             let compareVM = InputViewModel(providerStore: fixture, library: coordinator.skills)
             compareVM.select(Skill.defaults[0])
-            compareVM.multipleSkills = true
+            compareVM.multiplePlugins = true
             compareVM.toggleSkill(Skill.defaults[1])
-            compareVM.multipleModels = true
             var second = fixture.providers.first(where: { $0.kind.isLLMKind })!
             second.defaultModel = "demo-2"
             compareVM.chooseModel(second)
@@ -1275,15 +1281,9 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let panel = InputView(viewModel: compareVM, onPinChanged: { _ in }, onOpenHistory: {})
             try await snapshot("skillsPicker", panel.skillPicker, 282, 320)
             let modelPicker = ConnectionMenu(store: fixture, selected: compareVM.session.provider(fixture),
-                                             selection: compareVM, select: compareVM.chooseModel)
+                                             select: compareVM.chooseModel)
             try await snapshot("modelPicker", modelPicker.pickerContent, 310, 508)
             try await snapshot("matrix", panel, 660, 208)
-            for (lane, plan) in compareVM.prepareLanes()?.entries ?? [] { lane.request = plan }
-            compareVM.inputText = ""
-            for lane in compareVM.lanes {
-                lane.session.output = "今天下午三点开会，期待你的参与。"
-            }
-            try await snapshot("results", panel, 660, 520)
             compareVM.resetForFreshInput()
             compareVM.session.status = "准备调用"
             compareVM.session.running = true
@@ -1583,9 +1583,10 @@ private struct RoutingFixture: LLMClient {
             let output: String
             if system == ActionReview.instructions {
                 output = "ALLOW"
-            } else if system.contains("Select the best workflow") {
-                precondition(system.contains("minutes-editor") && !system.contains("Translate"))
-                output = #"{"skill":1}"#
+            } else if system.contains("Optional workflow:") {
+                let line = system.components(separatedBy:"\n").first { $0.contains("minutes-editor") }!
+                let index = line.split(separator:" ").first!
+                output = "{\"skill\":\(index)}"
             } else if system.contains("Decide whether a tool") {
                 if !system.contains("echo") {
                     stream.yield(.init(text:#"{"server":0}"#))
@@ -1774,7 +1775,7 @@ extension AgentTests {
         try native.configure(&req)
         native.ground(&req)
         precondition(req.messages[0].content.components(separatedBy:AgentLoop.grounding).count == 2)
-        precondition(req.tools.map(\.name) == ["read_folder"])
+        precondition(req.tools.contains { $0.name == "read_folder" })
         let args = #"{"folder":1,"action":"read","path":"Sources/value.swift","start":2,"count":1}"#
         try await native.advance([.init(id:"a",name:"read_folder",arguments:args),
                                   .init(id:"b",name:"read_folder",arguments:args),
@@ -1869,7 +1870,7 @@ extension AgentTests {
                 precondition(!session.running || session.grant != nil)
             }
             let vm = make()
-            vm.select(.automatic)
+            vm.select(.free)
             vm.inputText = "test-first"
             vm.session.prepare(vm,context:db.mainContext)
             try await wait(vm.session)
@@ -1885,7 +1886,7 @@ extension AgentTests {
             if engine == .claudeCode { precondition(restored.session.chat.turns.last?.reportedModel == "claude-resolved") }
             restored.inputText = "test-next"
             let plan = try restored.session.makePlan(restored)
-            precondition(plan.cli?.resume != nil && plan.cli?.engine == engine && plan.codex == nil && plan.runtime == nil)
+            precondition(plan.cli?.resume != nil && plan.cli?.engine == engine && plan.codex == nil && plan.runtime?.candidates.isEmpty == false)
             restored.session.run(plan,store:store,context:db.mainContext)
             try await wait(restored.session)
             precondition(restored.session.output == "Answer" && restored.session.chat.turns.count == 2)
@@ -1982,7 +1983,7 @@ extension AgentTests {
             .appendingPathComponent("tools/tests/fixtures/codex-fixture.py")
         func make() -> InputViewModel {
             let vm = InputViewModel(providerStore:store, library:SkillLibrary())
-            vm.session.codexServer = { try CodexServer(executable:fixture) }
+            vm.session.codexServer = { try CodexServer(executable:fixture,bridge:$0) }
             vm.session.override = .codex("fixture-model")
             return vm
         }
@@ -2152,7 +2153,7 @@ private final class WritingFixture: LLMClient, @unchecked Sendable {
     func stream(_ request:LLMRequest) -> AsyncThrowingStream<TextDelta,Error> {
         lock.withLock { recorded.append(request) }
         let prompt = request.messages.first?.content ?? ""
-        let reply = prompt.contains("Select the best workflow") ? #"{"skill":1}"# :
+        let reply = prompt.contains("Optional workflow:") ? #"{"skill":1}"# :
             prompt.contains("Decide whether a tool") ? #"{"tool":0,"arguments":{}}"# : "Finished"
         return AsyncThrowingStream { stream in
             stream.yield(.init(text:reply))
@@ -2173,7 +2174,7 @@ extension AgentTests {
             vm.inputText = sample
             session.override = config
             if mode == "automatic" {
-                session.routing = TaskRouting(automatic:true,skillIDs:["translate"])
+                vm.select(.free)
             } else {
                 session.skill = Skill.defaults.first { $0.id == mode } ?? Skill.defaults[0]
                 if mode == "custom" { session.skill.instruction += " Consult the terminology service when necessary." }
@@ -2221,65 +2222,36 @@ extension AgentTests {
 }
 
 extension AgentTests {
-    @MainActor static func testParallel(_ vm: InputViewModel, _ config: ProviderConfig) async throws {
+    @MainActor static func testCombinedPlugins(_ vm: InputViewModel, _ config: ProviderConfig) async throws {
         var a = config, b = config
         a.defaultModel = "side-a"
         b.defaultModel = "side-b"
         let translation = Skill.defaults.first { $0.id == "translate" }!
         let refine = Skill.defaults.first { $0.id == "refine" }!
+        vm.inputText = "Combine this request"
         vm.select(translation)
         vm.chooseModel(a)
-        precondition(!vm.parallel && vm.runCount == 1 && vm.lanes.isEmpty)
-        vm.multipleSkills = true
+        vm.multiplePlugins = true
         vm.toggleSkill(refine)
-        precondition(vm.runCount == 2 && vm.selectedModels.count == 1)
-        vm.multipleModels = true
         vm.chooseModel(b)
-        vm.toggleSkill(refine)
-        precondition(vm.runCount == 2 && vm.selectedModels.map(\.defaultModel) == ["side-a","side-b"])
-        vm.toggleSkill(refine)
-        precondition(vm.runCount == 4 && vm.lanes.isEmpty)
+        precondition(vm.selectedSkills == [translation,refine] && vm.session.provider(vm.providerStore) == b)
         let db = try ModelContainer(for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         vm.session.materials.add([Material(name:"Shared", source:.selection("Shared first turn only"))])
         for _ in 0..<100 where vm.session.materials.issue != nil { try await Task.sleep(for:.milliseconds(10)) }
-        guard let batch = vm.prepareLanes(), batch.entries.count == 4 else { fatalError("Missing combinations") }
-        precondition(batch.entries.allSatisfy { $0.0.session.materials === vm.session.materials && $0.1.input == vm.inputText })
-        precondition(batch.entries.map { $0.1.skill.id } == ["translate","translate","refine","refine"])
-        vm.execute(batch, context: db.mainContext)
-        precondition(vm.inputText.isEmpty)
-        precondition(vm.session.materials.items.isEmpty && batch.entries.allSatisfy { $0.0.session.materials.items.count == 1 })
-        precondition(vm.waiting.count == 1 && vm.lanes.filter { $0.session.running }.count == 3)
-        for _ in 0..<700 where vm.parallelBusy { try await Task.sleep(for: .milliseconds(10)) }
-        precondition(!vm.parallelBusy && vm.lanes.map { $0.session.output } == ["side-a","side-b","side-a","side-b"])
-        let history = try db.mainContext.fetch(FetchDescriptor<HistoryEntry>())
-        precondition(history.count == 1 && history[0].turnCount == 4)
-        let turns = try history[0].conversation()
-        precondition(Set(turns.compactMap(\.lane)).count == 4)
-        vm.inputText = "A follow-up"
-        let more = vm.prepareLanes()!
-        for (lane, plan) in more.entries {
-            let rows = plan.requests[0].messages
-            precondition(rows.count == 4 && rows[2].content == lane.model.defaultModel && rows[3].content == vm.inputText)
-            precondition(!lane.session.requiresReview(plan))
-        }
-        // Stopping before launch must drop every queued request.
-        vm.waiting = more.entries
-        for lane in vm.lanes { lane.queued = true }
-        vm.cancelAll()
-        precondition(!vm.parallelBusy && vm.lanes.allSatisfy { !$0.queued && !$0.session.running })
-        print("PASS: cancellation discards the pending queue without starting requests")
-        let chosen = batch.entries[1].0
-        vm.chooseModel(b)
+        let plan = try vm.session.makePlan(vm)
+        precondition(plan.requests.count == 1 && plan.runtime == nil)
+        let prompt = plan.requests[0].messages[0].content
+        precondition(prompt.contains("Translate") && prompt.contains("Return only the edited text."))
+        vm.session.prepare(vm, context:db.mainContext,clearDraft:true)
+        for _ in 0..<700 where vm.session.running { try await Task.sleep(for:.milliseconds(10)) }
+        precondition(vm.session.output == "side-b" && vm.session.chat.turns.count == 1, vm.session.error ?? vm.session.output)
+        precondition(vm.session.chat.turns[0].skill.contains(" + ") && vm.inputText.isEmpty)
+        precondition(vm.session.materials.items.isEmpty)
         vm.toggleSkill(translation)
-        precondition(!vm.parallel && vm.session.skill.id == refine.id && vm.lanes.isEmpty)
-        vm.continueWith(chosen)
-        precondition(vm.session.override?.defaultModel == "side-b" && vm.session.skill.id == translation.id)
-        let single = try vm.session.makePlan(vm)
-        precondition(single.requests[0].messages.count == 4 && single.requests[0].messages[2].content == "side-b")
-        print("PASS: continue with one lane, preserving only that model’s context")
+        precondition(vm.selectedSkills == [refine] && vm.session.usesLatestAnswer)
         vm.resetForFreshInput()
-        precondition(!vm.multipleModels && !vm.multipleSkills && vm.session.chat.turns.isEmpty && vm.runCount == 1)
-        print("PASS: 2×2 skill/model execution, three active slots, one history, isolated follow-ups and reset")
+        precondition(!vm.multiplePlugins && vm.session.routing == TaskRouting())
+        print("PASS: combined instructions, one model request, one chat turn and clean reset")
     }
 }
 
@@ -2350,6 +2322,18 @@ extension AgentTests {
         let server = MCPServer(name:"fixture",endpoint:"http://127.0.0.1:\(port)/async",trustReadOnly:true)
         prefs.set(try JSONEncoder().encode([server]),forKey:MCPServer.key)
         let db = try ModelContainer(for:HistoryEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        let probe = InputViewModel(providerStore:source.providerStore, library:source.library, toolDefaults:prefs)
+        probe.session.override = config
+        probe.inputText = "Translate the test message"
+        let draft = try probe.session.makePlan(probe)
+        let ready = try await draft.runtime!.prepare(draft,client:NativeLoopFixture(),session:probe.session)
+        var request = ready.requests[0]
+        precondition(request.tools.contains { $0.name == "load_plugin" })
+        let index = draft.runtime!.candidates.firstIndex { $0.id == "translate" }! + 1
+        try await ready.loop!.advance([.init(id:"load",name:"load_plugin",arguments:"{\"index\":\(index)}")],request:&request)
+        precondition(!request.tools.contains { $0.name == "load_plugin" } && request.messages[0].content.contains("Translate the supplied"))
+        precondition(request.tools.contains { $0.name == "inspect_service_0" })
+        print("PASS: Ask discovers prompt plugins in the native loop without a separate model preflight")
         let task = TaskSession(clientFactory:{ _,_ in NativeLoopFixture() })
         let vm = InputViewModel(providerStore:source.providerStore,library:source.library,session:task,toolDefaults:prefs)
         task.override = config

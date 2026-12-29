@@ -42,7 +42,7 @@ struct SkillImport {
               header.name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }),
               !header.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               header.description.count <= 1024, (header.compatibility?.count ?? 0) <= 500, !body.isEmpty
-        else { throw TaskIssue(String(localized: "Check the skill name, description and Markdown instructions.")) }
+        else { throw TaskIssue(String(localized: "Check the plugin name, description and Markdown instructions.")) }
         return Skill(name: header.name, instruction: body, summary: header.description, origin: origin,
                      compatibility: header.compatibility)
     }
@@ -102,7 +102,7 @@ struct SkillInstaller: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Install skill", systemImage: "square.and.arrow.down").font(.title2.bold())
+            Label("Install plugin", systemImage: "square.and.arrow.down").font(.title2.bold())
             HStack {
                 TextField("GitHub folder or SKILL.md URL", text: Binding(get: { link }, set: { link = $0; preview = nil; error = "" }))
                 Button("Preview") {

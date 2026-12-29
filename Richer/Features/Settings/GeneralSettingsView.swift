@@ -21,7 +21,7 @@ struct GeneralSettingsView: View {
         Form {
             Section {
                 Toggle("Automatically include selection", isOn: Binding(get: { !blank }, set: { blank = !$0 }))
-                hint("The Ask shortcut adds selected text or Finder files. Skill shortcuts always use your selection.")
+                hint("The Ask shortcut adds selected text or Finder files. Plugin shortcuts always use your selection.")
                 Toggle("Use clipboard when no selection is added", isOn: $clipboard)
                 hint("Ask fills the input from the clipboard. Nothing is sent until you press Run.")
                 Toggle("Send images along with recognized text", isOn: $sendImage)

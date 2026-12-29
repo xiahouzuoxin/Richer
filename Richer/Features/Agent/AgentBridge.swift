@@ -103,7 +103,7 @@ import Network
         if name == "richer_skill", let id = args["id"] as? String,
            let skill = runtime.candidates.first(where:{ $0.id == id }) {
             let plan = try runtime.resolve(skill)
-            session.lastSkill = skill
+            session.identifyPlugin(plan)
             return plan.requests.first?.messages.first?.content ?? skill.instruction
         }
         if name == "richer_discover", let index = args["server"] as? Int { return try await discover(index) }

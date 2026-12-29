@@ -8,12 +8,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
 import sys
-from threading import Thread, Barrier
+from threading import Thread
 import time
 
 requests = []
 remote = []
-parallel = Barrier(2, timeout=5)
+
 
 
 def mcp(data):
@@ -144,8 +144,7 @@ class Endpoint(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/x-ndjson")
         self.end_headers()
         parts = ["第一段", "第二段"]
-        if model in ("side-a", "side-b"):
-            parallel.wait()
+        if model == "side-b":
             parts = [model]
         if model == "dialog":
             turn = requests.count("dialog")
@@ -181,5 +180,5 @@ if __name__ == "__main__":
             server.shutdown()
     assert remote == ["ask_data_copilot", "get_run", "get_run", "get_run", "batch"], remote
     print("PASS: one submission, running → finalizing → complete, one standard async task")
-    assert sorted(requests) == ["dialog"] * 3 + ["side-a", "side-a", "side-b", "side-b", "slow", "success", "unavailable"], requests
-    print("PASS: loopback received exactly ten explicit model requests")
+    assert sorted(requests) == ["dialog"] * 3 + ["side-b", "slow", "success", "unavailable"], requests
+    print("PASS: loopback received exactly seven explicit model requests")

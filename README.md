@@ -8,10 +8,10 @@ A native **macOS menu bar assistant** for quick tasks and longer conversations. 
 
 - **Two windows, one conversation** — switch between a compact floating window and a resizable, full-screen chat. Keep your draft, attachments and running task as you switch.
 - **Agents** — use Richer with a model of your choice, or connect an installed Codex, Claude Code or OpenCode CLI.
-- **Skills** — translate, refine, draft replies and look up words. Edit prompts, install a `SKILL.md` or assign a global shortcut to a skill.
+- **Prompt plugins** — translate, refine, draft replies and look up words. Edit prompts, install a `SKILL.md` or assign a global shortcut to a plugin.
 - **Files and folders** — paste screenshots, drop documents or attach a repository. Richer can search a folder and read excerpts on demand.
 - **MCP tools** — connect services once. The agent decides when to use them and shows tool activity alongside the answer.
-- **Parallel runs** — try several models, several skills or both. Continue from the answer you prefer.
+- **Combined plugins** — apply several plugins to the same input in one chat turn.
 - **Rich answers** — read formatted text, code, tables, images and charts inline. Toggle **Source** to inspect the original response.
 - **Speech and OCR** — dictate, read answers aloud, transcribe microphone audio in a floating caption bar or capture part of the screen with Apple Vision.
 
@@ -37,21 +37,11 @@ You can send a follow-up while an answer streams. Richer queues messages in orde
 
 ### Plugins and models
 
-Type **/** at the start of a message or **$** at the cursor to find enabled plugins. Choose a skill to apply its instructions, or pick a tool plugin to limit the available Richer tool connections to that plugin. Select **Ask** to return to automatic tool discovery. Tool calls still use your approval settings. CLI agents keep their own commands and tools.
+Type **/** at the start of a message or **$** at the cursor to find enabled plugins. Combine prompt plugins with a selection of tool plugins. Only selected Richer tools are offered when you specify a tool. Select **Ask** to return to automatic tool discovery. Tool calls still use your approval settings. CLI agents keep their own commands and tools.
 
-In **Settings → Plugins → Installed**, open a skill to edit its prompt, shortcut and input options. Translate, Refine, Reply and Dictionary can be disabled but cannot be removed. The default Eudic entry stays available in Providers. Use **Add plugin → Add skill** to start from scratch or **Install skill from URL or file** to import instructions. Richer accepts a local file or directory, a direct HTTPS link to `SKILL.md` or a GitHub file or directory URL. Review the instructions before installing. Richer imports the instructions without running scripts from the skill package.
+In **Settings → Plugins → Installed**, open a prompt plugin to edit its prompt, shortcut and input options. Translate, Refine, Reply and Dictionary can be disabled but cannot be removed. The default Eudic entry stays available in Providers. Use **Add plugin → Create prompt plugin** to start from scratch or **Install plugin from URL or file** to import instructions. Richer accepts a local file or directory, a direct HTTPS link to `SKILL.md` or a GitHub file or directory URL. Review the instructions before installing. Richer imports the instructions without running scripts from the skill package.
 
-![Richer floating window with two skills and two models selected for four runs](image/parallel.png)
-
-Both menus default to single selection. Turn on **Select multiple skills** or **Select multiple models** in the corresponding menu.
-
-| Choose | Result |
-|---|---|
-| Refine with two models | Compare two edits of the same text |
-| Refine and Translate with one model | Get an edit and a translation of the original |
-| Two skills and two models | Run all four combinations |
-
-Each combination uses a separate request and may incur charges. Up to three run at once. Select **Continue with this answer** to follow one result. Dictionary lookup runs separately using Eudic or the macOS dictionary.
+Choose one agent and model. Turn on **Select multiple plugins** to apply several plugins to one input and get one answer. For example, combine **Translate** and **Refine** to polish a translation, or add **Local Shell** to read a document with your approval. Dictionary lookup runs separately using Eudic or the macOS dictionary.
 
 ### Agents and providers
 

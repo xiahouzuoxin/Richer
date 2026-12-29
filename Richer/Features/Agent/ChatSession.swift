@@ -29,10 +29,10 @@ struct ChatSession {
         let id: UUID
         var question: String
         var attachments: [String]
-        let skill: String
-        let skillID: String
+        var skill: String
+        var skillID: String
         let model: String
-        let target: String
+        var target: String
         let notes: String
         var answer = ""
         var pictures: [Data]?
@@ -101,11 +101,6 @@ struct ChatSession {
         self.provider = provider
     }
 
-    func fork(_ key: String, provider destination: ProviderConfig) -> ChatSession {
-        let history = turns.filter { $0.lane == nil || $0.lane == key }
-        return ChatSession(id: id, turns: history, provider: history.last?.lane == key ? destination : (history.last?.id == turns.last?.id ? provider : nil))
-    }
-
     var contextTurns: some BidirectionalCollection<Turn> {
         let key = turns.last?.lane
         return turns.lazy.filter { key == nil || $0.lane == nil || $0.lane == key }
@@ -143,10 +138,16 @@ struct ChatSession {
 
     mutating func begin(_ plan: TaskPlan, attachments: [String], inputs: [InputPicture] = [], paths: [String] = []) {
         pending = Turn(id: plan.id, question: plan.input, attachments: attachments,
-                       skill: plan.skill.displayName, skillID: plan.skill.id, model: plan.provider.defaultModel,
-                       target: plan.target, notes: plan.skill.id == "reply" ? plan.notes : "",
+                       skill: ([plan.skill] + (plan.routing?.extraSkills ?? [])).map(\.displayName).joined(separator:" + "), skillID: plan.skill.id, model: plan.provider.defaultModel,
+                       target: plan.target, notes: plan.skill.id == "reply" || plan.routing?.extraSkills.contains(where: { $0.id == "reply" }) == true ? plan.notes : "",
                        inputs: inputs.isEmpty ? nil : inputs, agentID: (plan.provider.kind.engine ?? .richer).rawValue,
                        fileReferences: paths.isEmpty ? nil : paths)
+    }
+
+    mutating func identify(_ plan: TaskPlan) {
+        pending?.skill = plan.skill.displayName
+        pending?.skillID = plan.skill.id
+        pending?.target = plan.target
     }
 
     mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil, thread: String? = nil, lane: String? = nil, tools: [ToolRecord] = [], files: [Material] = []) {

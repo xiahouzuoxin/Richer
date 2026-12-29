@@ -1,9 +1,8 @@
 import SwiftUI
 
 struct TaskRouting: Equatable {
-    var automatic = false
-    var skillIDs: Set<String>?
-    var pluginID: UUID?
+    var extraSkills: [Skill] = []
+    var pluginIDs: Set<UUID> = []
 }
 
 struct ToolGrant: Identifiable {
@@ -70,19 +69,17 @@ struct TaskRuntime {
     init?(vm: InputViewModel, session: TaskSession, provider: ProviderConfig, input: String) throws {
         let routing = session.routing
         let items = session.requestMaterials.items
-        let choices = routing.automatic && session.skill.id == "free" ? vm.library.list.filter { skill in
-            skill.enabled && skill.id != "dictionary" && (routing.skillIDs?.contains(skill.id) ?? true)
+        let choices = session.skill.id == "free" && routing.pluginIDs.isEmpty && session.codexOptions.skill == nil ? vm.library.list.filter { skill in
+            skill.enabled && skill.id != "dictionary"
                 && max(1, items.count) >= skill.minItems && items.allSatisfy { skill.types.contains($0.type) }
         } : []
         attachments = AttachmentTool.available(for:items)
         let available = vm.mcpServers
         let selected: [MCPServer]
-        if let id = routing.pluginID {
-            guard let plugin = available.first(where:{ $0.id == id }) else {
-                throw TaskIssue(String(localized:"Plugin unavailable. Choose another plugin or Ask."))
-            }
-            selected = [plugin]
-        } else { selected = available }
+        selected = routing.pluginIDs.isEmpty ? available : available.filter { routing.pluginIDs.contains($0.id) }
+        guard routing.pluginIDs.isEmpty || selected.count == routing.pluginIDs.count else {
+            throw TaskIssue(String(localized:"Plugin unavailable. Choose another plugin or Ask."))
+        }
         let bridge = provider.kind.engine == nil ? nil : vm.pluginReviewer
         bridgeProvider = bridge
         let automatic = vm.automaticApprovals
@@ -103,6 +100,12 @@ struct TaskRuntime {
             guard let session, let vm else { throw Self.changed }
             return try session.makePlan(vm, resolved: skill, submitted: input)
         }
+    }
+
+    var catalog: String {
+        candidates.enumerated().map { index, item in
+            "\(index + 1) \(item.name.prefix(64)) \((item.summary ?? "").prefix(96))"
+        }.joined(separator:"\n")
     }
 
     private func decide(_ instructions: String, request: LLMRequest, client: LLMClient) async throws -> (Decision, Data) {
@@ -141,23 +144,7 @@ struct TaskRuntime {
     func prepare(_ plan: TaskPlan, client: LLMClient, session: TaskSession) async throws -> TaskPlan {
         try verify()
         var work = plan
-        if !candidates.isEmpty {
-            session.status = String(localized: "Selecting skill…")
-            let menu = candidates.enumerated().map { i, skill in
-                "\(i + 1) \(skill.name) — \((skill.summary ?? skill.instruction).prefix(280))"
-            }.joined(separator: "\n")
-            let (choice, _) = try await decide("""
-            Select the best workflow for the last user request. Return {"skill":1} using a listed index, or {"skill":0} for general help or a follow-up. Do not carry out the workflow.
-            \(menu)
-            """, request: plan.requests[0], client: client)
-            guard let index = choice.skill, (0...candidates.count).contains(index) else { throw TaskIssue("Unknown skill.") }
-            if index > 0 {
-                work = try resolve(candidates[index - 1])
-                session.lastSkill = work.skill
-            }
-        }
-        // Automatic routing may have just resolved to a built-in writing skill.
-        if attachments.isEmpty && (servers.isEmpty || work.skill.usesStandardWritingPrompt) { return work }
+        if attachments.isEmpty && servers.isEmpty && (!client.supportsTools || candidates.isEmpty) { return work }
         let loop = AgentLoop(runtime: self, session: session, destination: plan.provider.destination, reviewer: client)
         if client.supportsTools {
             work.loop = loop
@@ -174,18 +161,26 @@ struct TaskRuntime {
         work.loop = nil
         var request = work.requests[0]
         request.tools = []
-        let instruction = request.messages.first?.content ?? ""
+        var instruction = request.messages.first?.content ?? ""
         for _ in 0..<AgentLoop.limit {
             try verify()
             loop.thinking()
             let prompt = "Decide whether a tool is necessary. Return one action or {\"done\":true}.\nWorkflow: " +
-                instruction.prefix(3000) + "\n" + loop.menu
+                instruction.prefix(3000) + "\n" + loop.menu + (work.skill.id == "free" && !candidates.isEmpty
+                    ? "\nOptional workflow: return {\"skill\":1} to load one by index.\n" + catalog : "")
             let decision: Decision
             let data: Data
             do { (decision, data) = try await decide(prompt, request: request, client: client) }
             catch let error as TaskIssue {
                 try loop.recover(error.localizedDescription)
                 request.messages.append(.init(role:.assistant,content:"Invalid decision. Return a valid JSON object."))
+                continue
+            }
+            if let index = decision.skill, work.skill.id == "free", index > 0, index <= candidates.count, loop.isEmpty {
+                work = try loop.loadPlugin(index)
+                request = work.requests[0]
+                instruction = request.messages.first?.content ?? ""
+                if work.skill.usesStandardWritingPrompt && attachments.isEmpty { return work }
                 continue
             }
             if decision.done == true && decision.tool == nil && decision.server == nil { break }

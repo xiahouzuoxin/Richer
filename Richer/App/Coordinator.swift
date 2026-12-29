@@ -20,6 +20,7 @@ final class Coordinator {
     let captionController = CaptionWindowController()
     private let hotkeys = HotkeyManager()
     private let selection = SelectionCapture()
+    @ObservationIgnored private var captureTask: Task<Void,Never>?
     let regionController = ScreenshotRegionController()
     private let actionBarController = ActionBarController()
     let skills: SkillLibrary
@@ -114,6 +115,7 @@ final class Coordinator {
     func stop() {
         pressure?.cancel()
         pressure = nil
+        captureTask?.cancel()
         hotkeys.unregister()
         captionController.close()
         inputController.close()
@@ -151,27 +153,39 @@ final class Coordinator {
     }
 
     private func startShortcut(_ skill: Skill, ownWindow: Bool, source:NSRunningApplication?) {
+        captureTask?.cancel()
         if ownWindow || (skill.id == "free" && !Self.includeSelection()) {
             if skill.id == "free" { openAsk() } else { openInputWindow(skill: skill) }
             return
         }
         // Prepare the editor in the shortcut callback. Accessibility lookup
         // must never block the first keystroke or overwrite a newer task.
-        let quick = skill.id == "free" && source?.bundleIdentifier != "com.apple.finder"
+        let quick = skill.id == "free"
         if quick { openInputWindow() }
         let revision = inputController.viewModel?.session.materials.revision
         let destination = presentation
-        Task {
-            guard presentation == destination else { return }
-            let result = try? await selection.capture(from:source, allowCopy:!quick, direct:skill.direct && skill.id != "free")
+        captureTask = Task {
+            @MainActor func current() -> Bool {
+                guard !Task.isCancelled, presentation == destination else { return false }
+                if !quick { return true }
+                guard let vm = inputController.viewModel, vm.acceptsSelection(revision) else { return false }
+                return inputController.panel?.isVisible == true || inputController.window?.isVisible == true
+            }
+            guard current() else { return }
+            let result: SelectionCapture.Result?
+            let denied: Bool
+            do {
+                result = try await selection.capture(from:source, intent:quick ? .include : .plugin(direct:skill.direct), current:current)
+                denied = false
+            } catch {
+                result = nil
+                denied = (error as? SelectionCaptureError) == .accessibilityDenied
+            }
             let captured = result?.materials ?? []
             let directText = result?.directText(for:skill)
-            guard presentation == destination else { return }
-            if quick, let vm = inputController.viewModel,
-               vm.hasDraft || vm.session.running || vm.session.materials.revision != revision || !vm.session.lastInput.isEmpty { return }
-            if !AccessibilityGuard.isTrusted && !IsSecureEventInputEnabled() && captured.isEmpty {
-                if !quick { openInputWindow(skill: skill.id == "free" ? nil : skill) }
-                if skill.id == "free" { fillIfEnabled() }
+            guard current() else { return }
+            if denied && !IsSecureEventInputEnabled() {
+                if quick { fillIfEnabled() } else { openInputWindow(skill:skill) }
                 inputController.viewModel?.session.error = String(
                     localized: "Allow Accessibility to capture selections, or paste manually.")
                 return
@@ -184,13 +198,12 @@ final class Coordinator {
                 openPopup(with: text, intent: .dictionary, providerID: skill.providerID)
                 return
             }
-            if captured.isEmpty && skill.id == "free" { openAsk(); return }
             openInputWindow(skill: skill)
             guard let vm = inputController.viewModel else { return }
             if captured.isEmpty {
                 vm.session.error = String(localized:"No selection received. Copy the text and paste it here.")
             }
-            if captured.count == 1, case .selection(let text) = captured[0].source, skill.id != "free" {
+            if captured.count == 1, case .selection(let text) = captured[0].source {
                 vm.inputText = text
                 if directText != nil, let modelContainer { vm.session.prepare(vm, context: modelContainer.mainContext, clearDraft: true) }
             } else {
@@ -332,7 +345,9 @@ final class Coordinator {
     func windowRetired() {
         restoreRequest = UUID()
         cooling?.cancel()
-        guard let vm = inputController.viewModel, case .saved = slot(vm) else { return }
+        guard let vm = inputController.viewModel else { return }
+        vm.discardPresentationCache()
+        guard case .saved = slot(vm) else { return }
         cooling = Task { [weak self, weak vm] in
             do { try await Task.sleep(for:.seconds(5), tolerance:.seconds(1)) } catch { return }
             guard let self, let vm, self.inputController.viewModel === vm else { return }

@@ -346,3 +346,32 @@ Twenty additional alternating runs per build isolated short workload variance. P
 In the five mixed runs, ten pages of 1,000 and 10,000 synthetic chats took 23.79 to 25.00 and 57.49 to 50.81 ms CPU respectively. The catalog went from 755 to 741 bytes and eight identical tool results from 9,513 to 9,415 bytes. These are payload bytes. No provider usage or billing was sampled. Permission checks still run for each invocation.
 
 The headless suite passed 169 checks, including exact session identity, rapid selection and native arrow-key navigation. The sidebar test programmatically selects a row and sends keys to the actual responder. Visible lifecycle, menu and full-screen IME checks were excluded to avoid taking focus. The signed Apple Silicon app remained 6,728 KiB on disk. After background restart the single app process measured 11.7 MiB with 0.0% CPU and zero idle wakeups in a ten-second sample.
+
+## Global shortcut latency and window retirement
+
+Compared 05d3ae3 with signed arm64 measurement builds on the same Mac. The measurement app posted Option-A through the system event queue, used the registered global shortcut, waited until the visible key panel's first responder was the Richer editor and inserted one synthetic character through AppKit. The end time includes verification in the input model. Nothing was submitted. This excludes physical keyboard travel, display scan-out and IME conversion. The blank reference window was a native test window inside the measurement app. No Raycast measurement was made.
+
+Each complete sequence had nine invocations per target. The first and the post-retirement samples are single observations. Warm medians use the other seven. Incomplete runs stopped on focus loss. The final build removes measurement instrumentation and adds checks before the clipboard fallback and before selection delivery.
+
+| Option-A through accepted input, ms | Before | After |
+| --- | ---: | ---: |
+| Empty desktop, first | 1395 | 182 |
+| Empty desktop, warm median | 1205 | 33 |
+| Empty desktop, after retirement | 1312 | 127 |
+| Blank window, warm median | 47 | 52 |
+| Blank window, after retirement | 313 | 97 |
+
+The old file-selection path waited for modifiers and pasteboard retries before opening. Ordinary Ask now opens immediately across sources. Direct plugins still wait for verified input. On the blank window, 175 ms of the old 313 ms preceded shortcut delivery. The replacement sample spent 14 ms there. That difference cannot be attributed to panel construction.
+
+A separate hidden stress probe recorded elapsed and main-thread CPU time around hosting, panel construction, attachment and layout. In an exploratory 200-rebuild baseline under load, two slow rebuilds took 204 and 243 ms. Panel initialization consumed 190 and 228 ms elapsed with 5 ms thread CPU each. The probe collected the raw samples but its temporary summary attempted to index an empty warm subset. Subsequent runs collected raw phases separately. The slowdown was localized to AppKit construction. No specific system service was proven responsible. Window backing creation is now deferred until needed.
+
+| Rebuild samples per version | Before P50 / P95 / max, ms | After P50 / P95 / max, ms |
+| --- | ---: | ---: |
+| 360 with concurrent work | 28 / 42 / 110 | 20 / 36 / 91 |
+| 360 without concurrent builds | 23 / 33 / 51 | 17 / 26 / 38 |
+
+Median main-thread CPU for idle rebuilds moved from 18 to 16 ms. With concurrent work both measured 19 ms. None of the paired runs reproduced a 200 ms outlier on either build. These results do not establish an upper bound.
+
+The synthetic shortcut sequence went from 11,680 to 20,720 KiB on the old build and 11,872 to 20,208 KiB on the candidate. The separate older long-lived process measured 66 MiB after a 170.9 MiB peak. Its heap contained a task model, SwiftUI settings state, graphics and runtime allocations. No live Richer chat panel or standard chat window appeared in the heap summary. The short benchmark cannot establish long-session memory savings. The settings detail and decoded connection cache are now discarded on close or retirement. Drafts, active tasks and temporary conversations are preserved.
+
+172 background checks passed. The installed arm64 Release measured 11.5 MiB shortly after launch, 0.0% CPU and zero idle wakeups over ten seconds. No battery energy comparison or foreground settings reopening test was performed.

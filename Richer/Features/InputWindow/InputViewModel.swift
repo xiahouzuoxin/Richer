@@ -12,6 +12,11 @@ final class InputViewModel {
     let library: SkillLibrary
     var onScreenshot: () -> Void = {}
 
+    func acceptsSelection(_ revision: UUID?) -> Bool {
+        !hasDraft && !isRecording && !session.running && session.pending == nil &&
+        session.materials.revision == revision && session.lastInput.isEmpty && session.chat.turns.isEmpty
+    }
+
     func fillFromClipboard(_ board: NSPasteboard) {
         guard inputText.isEmpty, session.materials.items.isEmpty, !session.running,
             session.chat.turns.isEmpty, session.skill.id == "free", !isRecording else { return }
@@ -68,6 +73,10 @@ final class InputViewModel {
     let providerStore: ProviderStore
     private let toolDefaults: UserDefaults
     @ObservationIgnored private var cachedServers: (data:Data, servers:[MCPServer])?
+    func discardPresentationCache() {
+        cachedServers = nil
+    }
+
     var pluginReviewer: ProviderConfig? {
         guard automaticApprovals, let selected = providerStore.activeProvider,
               selected.kind.engine == nil, selected.kind.isLLMKind else { return nil }

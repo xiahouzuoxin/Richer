@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsScene: View {
     @Environment(Coordinator.self) private var coordinator
+    @State private var closed = false
     @State private var pane: Pane?
     @State private var route: SettingsNavigator.Request?
     private let navigator = SettingsNavigator.shared
@@ -71,8 +72,13 @@ struct SettingsScene: View {
             .frame(width: 173)
             .padding(.vertical, 8)
             .background(Color.primary.opacity(0.032))
-            detail.navigationTitle((pane ?? .general).title)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            // SwiftUI keeps the settings window alive after close. Drop the
+            // form and its observers, keeping the selected destination.
+            Group {
+                if closed { Color.clear } else { detail }
+            }
+            .navigationTitle((pane ?? .general).title)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(minWidth: 830, idealWidth: 960, maxWidth: .infinity, minHeight: 460, idealHeight: 660, maxHeight: .infinity)
         .scrollContentBackground(.hidden).richerTheme()
@@ -85,8 +91,13 @@ struct SettingsScene: View {
         .onChange(of:pane) { _, value in
             if route?.pane != value { route = nil }
         }
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.didBecomeKeyNotification)) { notice in
+            if let window = notice.object as? NSWindow, window === navigator.window { closed = false }
+        }
         .onReceive(NotificationCenter.default.publisher(for:NSWindow.willCloseNotification)) { notice in
             if let window = notice.object as? NSWindow, window === navigator.window {
+                closed = true
+                coordinator.inputController.scheduleMemoryRelief()
                 navigator.restoreInput()
                 route = nil
             }

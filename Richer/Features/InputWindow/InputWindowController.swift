@@ -170,7 +170,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         viewModel.resize = { [weak self] height in
             guard let self else { return }
             self.floatingSize.height = height
-            guard let panel = self.panel else { return }
+            guard let panel = self.panel, panel.frame.height != max(panel.minSize.height,height) else { return }
             guard let screen = panel.screen?.visibleFrame else { return }
             var frame = panel.frame
             let top = frame.maxY
@@ -487,8 +487,9 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         panel?.delegate = nil
         panel?.initialFirstResponder = nil
         panel?.makeFirstResponder(nil)
-        panel?.close()
         panel?.contentView = nil
+        panel?.close()
+        placement = nil
         panel = nil
         scheduleMemoryRelief()
     }

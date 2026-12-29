@@ -13,7 +13,7 @@ final class InputPanel: NSPanel {
             contentRect: contentRect,
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
-            defer: false
+            defer: true
         )
         AppAppearance.applySolidBackground(to: self)
         self.titleVisibility = .hidden

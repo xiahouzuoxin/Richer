@@ -79,6 +79,7 @@ final class SelectionCapture {
                     initial = count
                     break
                 }
+                if filesOnly && board.types?.contains(.fileURL) != true { throw failed }
                 let values = Material.pasteboard(board)
                 guard !values.isEmpty else { continue }
                 guard candidate == nil, active(), board.changeCount == count else { throw failed }
@@ -92,24 +93,35 @@ final class SelectionCapture {
         throw failed
     }
 
-    private var capturing = false
+    enum Intent: Equatable {
+        case include
+        case plugin(direct:Bool)
+    }
 
-    func capture(from source: NSRunningApplication?, allowCopy: Bool, direct:Bool) async throws -> Result {
-        guard !capturing, !IsSecureEventInputEnabled(), AccessibilityGuard.isTrusted else {
-            throw SelectionCaptureError.accessibilityDenied
-        }
-        capturing = true
-        defer { capturing = false }
-        guard let app = source, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { throw SelectionCaptureError.noSelection }
+    // Passive inclusion must not synthesize Copy in a text editor. File
+    // managers can deliver file URLs through the existing targeted fallback.
+    static func needsCopy(_ intent:Intent, filesOnly:Bool, selectedCount:Int?) -> Bool {
+        if filesOnly { return selectedCount != 0 }
+        return intent != .include
+    }
+
+    func capture(from source:NSRunningApplication?, intent:Intent, current:@MainActor () -> Bool) async throws -> Result {
+        guard !IsSecureEventInputEnabled(), let app = source,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { throw SelectionCaptureError.noSelection }
         let pid = app.processIdentifier
-        if app.bundleIdentifier != "com.apple.finder" {
-            let value = await Task.detached(priority: .userInitiated) { AXFallback.readSelectedText(pid: pid) }.value
-            if let value, Self.usable(value), !IsSecureEventInputEnabled(),
-               !allowCopy || app == NSWorkspace.shared.frontmostApplication {
-                return Result(materials:[Material(name: app.localizedName ?? "Selection", source: .selection(value))],verified:true)
-            }
-            guard allowCopy else { throw SelectionCaptureError.noSelection }
+        let filesOnly = app.bundleIdentifier == "com.apple.finder"
+        let probe = try await Task.detached(priority:.userInitiated) { () throws -> (text:String?,count:Int?) in
+            guard AXIsProcessTrusted() else { throw SelectionCaptureError.accessibilityDenied }
+            if filesOnly { return (nil,AXFallback.selectedChildCount(pid:pid)) }
+            return (AXFallback.readSelectedText(pid:pid),nil)
+        }.value
+        try Task.checkCancellation()
+        guard current(), !IsSecureEventInputEnabled(), !app.isTerminated else { throw SelectionCaptureError.noSelection }
+        if let value = probe.text, Self.usable(value),
+           intent == .include || app == NSWorkspace.shared.frontmostApplication {
+            return Result(materials:[Material(name:app.localizedName ?? "Selection",source:.selection(value))],verified:true)
         }
+        guard Self.needsCopy(intent,filesOnly:filesOnly,selectedCount:probe.count) else { throw SelectionCaptureError.noSelection }
         guard app == NSWorkspace.shared.frontmostApplication, !IsSecureEventInputEnabled() else {
             throw SelectionCaptureError.noSelection
         }
@@ -122,8 +134,8 @@ final class SelectionCapture {
         guard board.changeCount == initial, app == NSWorkspace.shared.frontmostApplication,
               !IsSecureEventInputEnabled() else { throw SelectionCaptureError.noSelection }
         return try await Self.readCopy(board,sourceName:app.localizedName ?? "Selection",
-            filesOnly:app.bundleIdentifier == "com.apple.finder",verify:direct,
-            active:{ app == NSWorkspace.shared.frontmostApplication && !IsSecureEventInputEnabled() },
+            filesOnly:filesOnly,verify:intent == .plugin(direct:true),
+            active:{ current() && app == NSWorkspace.shared.frontmostApplication && !IsSecureEventInputEnabled() },
             copy:{ self.postCommandC(pid) })
     }
 

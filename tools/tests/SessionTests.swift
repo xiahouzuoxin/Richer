@@ -137,12 +137,40 @@ private struct LocalModel: LLMClient {
         precondition(promoted.count == 1 && promoted[0].id == originalID &&
                      promotedTurns.map(\.question) == ["First", "Second", "After saving"])
         print("PASS: saving temporary chat preserves all turns, ID and subsequent writes")
+        let target = InputViewModel(providerStore:store, library:vm.library, toolDefaults:prefs)
+        let rev = target.session.materials.revision
+        precondition(target.acceptsSelection(rev))
+        target.inputText = "first typed character"
+        precondition(!target.acceptsSelection(rev))
+        target.inputText = ""
+        precondition(!target.acceptsSelection(UUID()))
+        print("PASS: late selection cannot overwrite typed input or a changed attachment set")
+        for intent in [SelectionCapture.Intent.include,.plugin(direct:true),.plugin(direct:false)] {
+            precondition(!SelectionCapture.needsCopy(intent,filesOnly:true,selectedCount:0))
+            precondition(SelectionCapture.needsCopy(intent,filesOnly:true,selectedCount:1))
+            precondition(SelectionCapture.needsCopy(intent,filesOnly:true,selectedCount:nil))
+            precondition(SelectionCapture.needsCopy(intent,filesOnly:false,selectedCount:nil) == (intent != .include))
+        }
+        print("PASS: passive text never issues copy, empty file selections skip copy, unknown state keeps fallback")
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         board.setData(png,forType:.png)
         board.setString("Google Docs 文本",forType:.string)
         precondition(SelectionCapture.copiedText(board) == "Google Docs 文本")
         precondition(!SelectionCapture.usable("\u{200b}\u{fffc} "))
+        let selection = try await SelectionCapture.readCopy(board,sourceName:"Files",filesOnly:true,verify:false,
+            active:{ true },copy:{
+                board.clearContents()
+                board.writeObjects([folder as NSURL])
+            })
+        precondition(selection.materials.count == 1 && selection.materials.first?.localPath == folder.path)
+        let unrelated = try? await SelectionCapture.readCopy(board,sourceName:"Files",filesOnly:true,verify:false,
+            active:{ true },copy:{
+                board.clearContents()
+                board.setData(png,forType:.png)
+            })
+        precondition(unrelated == nil)
+        print("PASS: file copy accepts selected file URLs and rejects unrelated images")
         let translate = Skill.defaults.first { $0.id == "translate" }!
         func copied(_ texts:[String], direct:Bool = true, rich:Bool = false) async throws -> SelectionCapture.Result {
             var index = 0

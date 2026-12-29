@@ -22,10 +22,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     lazy var coordinator = Coordinator()
     lazy var modelContainer: ModelContainer = {
-        let schema = Schema([HistoryEntry.self, HistoryImage.self])
-        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+        let schema = HistoryStorage.schema
         do {
-            return try ModelContainer(for: schema, configurations: [config])
+            return try HistoryStorage.launch { error in
+                let alert = NSAlert(error: error)
+                alert.messageText = String(localized: "Could not copy history. Richer is still using the original folder.")
+                alert.runModal()
+            }
         } catch {
             NSLog("[Richer] History unavailable. Using temporary sessions.")
             HistoryWriter.offline = true

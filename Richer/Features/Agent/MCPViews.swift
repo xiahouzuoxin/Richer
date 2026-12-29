@@ -83,9 +83,9 @@ struct MCPServerEditor: View {
                     Text("Always ask").tag(Optional(false))
                     Text("Trust read-only tools").tag(Optional(true))
                 }
-                Picker("Transport", selection: $server.local) {
+                Picker("Connection method", selection: $server.local) {
                     Text("Streamable HTTP").tag(false)
-                    Text("stdio").tag(true)
+                    Text("Local command (stdio)").tag(true)
                 }.pickerStyle(.menu)
                 if server.local {
                     TextField("Executable", text: $server.endpoint, prompt: Text("/opt/homebrew/bin/node"))

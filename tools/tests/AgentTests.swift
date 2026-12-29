@@ -919,7 +919,10 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             }
             preferences.orderBack(nil)
             SettingsNavigator.shared.attach(preferences)
-            try await Task.sleep(for:.milliseconds(100))
+            // WindowServer activation is asynchronous, especially during a Space change.
+            for _ in 0..<40 where !preferences.isKeyWindow {
+                try await Task.sleep(for:.milliseconds(25))
+            }
             precondition(preferences.isKeyWindow && preferences.level == .normal, "Settings should take key focus")
             if NSScreen.screens.count == 1 {
                 precondition(NSScreen.screens[0].visibleFrame.contains(preferences.frame))

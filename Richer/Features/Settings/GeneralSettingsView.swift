@@ -5,7 +5,6 @@ struct GeneralSettingsView: View {
     @AppStorage("richer.showDockIcon") private var showDockIcon: Bool = false
 
     @AppStorage("richer.allowNetworkSpeech") private var networkSpeech = false
-    @AppStorage(HistoryWriter.floatingTemporaryKey) private var floatingTemporary = true
     @AppStorage("richer.blank") private var blank = false
     @AppStorage("richer.markdown") private var automatic = true
     @AppStorage("richer.clipboardOnWake") private var clipboard = false
@@ -14,25 +13,25 @@ struct GeneralSettingsView: View {
     @AppStorage("richer.previousDocumentLimit") private var previousLimit = DocumentPages.standard
     @AppStorage(DocumentPages.key) private var pageLimit = DocumentPages.standard
 
+    private func hint(_ text: LocalizedStringKey) -> some View {
+        Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
     var body: some View {
         Form {
-            Section("Input & output") {
-                Picker("Answer display", selection: $automatic) {
-                    Text("Automatic").tag(true)
-                    Text("Source").tag(false)
-                }
-                Toggle("Start floating windows in temporary chat", isOn: $floatingTemporary)
-                Toggle("Open without selection", isOn: $blank)
-                Toggle("Fill empty tasks from clipboard", isOn: $clipboard)
-                Text("Only when opening Ask without a selection. Nothing is sent until you run the task.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("Include images with recognized text", isOn: $sendImage)
-                Text("Applies to new attachments. Turn off for OCR only, or change each image in its preview.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             Section {
+                Toggle("Automatically include selection", isOn: Binding(get: { !blank }, set: { blank = !$0 }))
+                hint("The Ask shortcut adds selected text or Finder files. Skill shortcuts always use your selection.")
+                Toggle("Use clipboard when no selection is added", isOn: $clipboard)
+                hint("Ask fills the input from the clipboard. Nothing is sent until you press Run.")
+                Toggle("Send images along with recognized text", isOn: $sendImage)
+                hint("Turn off to send only the text extracted from new images. You can change this in each image preview.")
+                Picker("Show answers as", selection: $automatic) {
+                    Text("Formatted text").tag(true)
+                    Text("Original text").tag(false)
+                }
                 HStack {
-                    Text("Default page limit")
+                    Text("Pages to read per document")
                     Spacer()
                     if pageLimit > 0 {
                         TextField("Pages",value:$pageLimit,format:.number.grouping(.never))
@@ -50,24 +49,19 @@ struct GeneralSettingsView: View {
                         .toggleStyle(.checkbox)
                 }
             } header: {
-                Text("Document reading")
+                Text("Input & output")
             } footer: {
                 Text("Applies to new attachments. Each PDF page, slide or worksheet counts as one page. Text without page breaks uses 4,000 characters per page. You can always choose a range or read the entire document.")
             }
             HistoryPreferences()
+            StoragePreferences()
             Section("General") {
-                Toggle("Show Dock icon", isOn: $showDockIcon)
+                Toggle("Keep Richer in the Dock", isOn: $showDockIcon)
                     .onChange(of: showDockIcon) { _, newValue in
                         if !NSApp.windows.contains(where: { $0 is ChatWindow }) { NSApp.setActivationPolicy(newValue ? .regular : .accessory) }
                     }
-                Text("When off, Richer lives only in the menu bar.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
+                hint("When off, the Dock icon appears only while the standard window is open.")
                 LanguageSection()
-            }
-
-            Section("Speech Recognition") {
                 Toggle(
                     "Allow Apple to process audio online when on-device recognition is unavailable",
                     isOn: $networkSpeech)
@@ -92,7 +86,7 @@ private struct LanguageSection: View {
     }
 
     var body: some View {
-        Picker("Language", selection: $selection) {
+        Picker("App language", selection: $selection) {
             Text("Follow System").tag("system")
             Text(verbatim: "English").tag("en")
             Text(verbatim: "简体中文").tag("zh-Hans")

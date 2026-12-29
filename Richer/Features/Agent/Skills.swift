@@ -322,14 +322,14 @@ struct SkillsView: View {
                         }
                     }
                     if item.id != "dictionary" {
-                        Picker("Model", selection: $item.providerID) {
+                        Picker("Provider", selection: $item.providerID) {
                             Text("Default").tag(UUID?.none)
                             ForEach(store.providers.filter(\.kind.isLLMKind)) {
                                 Text($0.label).tag(Optional($0.id))
                             }
                         }
                     }
-                    Toggle("Run text selections immediately", isOn: $item.direct)
+                    Toggle("Run immediately when text is selected", isOn: $item.direct)
                     if library.list.contains(where: { $0.id == item.id }) {
                         ShortcutRecorder(name: item.shortcut, label: "Shortcut", library: library).id(item.id)
                     }

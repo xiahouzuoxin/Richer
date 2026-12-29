@@ -34,7 +34,7 @@ struct Launcher: View {
                 var first:NSWindow?
                 for (index,request) in [SettingsNavigator.Request(pane:.skills,skill:test),
                                        .init(pane:.providers,provider:draft),
-                                       .init(pane:.agents),.init(pane:.skills,skill:test)].enumerated() {
+                                       .init(pane:.agents),.init(pane:.general),.init(pane:.skills,skill:test)].enumerated() {
                     nav.show(request,using:open)
                     try await Task.sleep(for:.milliseconds(850))
                     guard let w = nav.window, w.isVisible, nav.pending == nil, let view = w.contentView else {
@@ -47,10 +47,15 @@ struct Launcher: View {
                         ((v as? NSTextField).map { [$0.stringValue] } ?? []) + v.subviews.flatMap(fields)
                     }
                     let values = fields(view)
-                    if index == 0 || index == 3 { precondition(values.contains(test.name)) }
+                    if index == 0 || index == 4 { precondition(values.contains(test.name)) }
                     if index == 1 { precondition(!values.contains(test.name)) }
                     if index == 1 { precondition(values.contains(draft.label)) }
                     if index == 3 {
+                        precondition(!values.contains(draft.label) && !values.contains(test.name))
+                        precondition(view.fittingSize.width <= w.frame.width)
+                        print("PASS: General opens without widening the settings window")
+                    }
+                    if index == 4 {
                         w.close()
                         try await Task.sleep(for:.milliseconds(350))
                         nav.show(.init(pane:.providers,provider:draft),using:open)
@@ -60,7 +65,7 @@ struct Launcher: View {
                     }
                 }
                 nav.window?.close()
-                print("PASS: same native settings window for four navigation requests")
+                print("PASS: same native settings window for five navigation requests")
                 exit(0)
             }
         }

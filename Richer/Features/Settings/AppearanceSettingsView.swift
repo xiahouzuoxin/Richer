@@ -34,7 +34,7 @@ struct AppearanceSettingsView: View {
                 Stepper("Input and output text size · \(size) pt", value: $size, in: 13...22)
             }
             Section("Captions") {
-                Toggle("Follow global appearance", isOn: caption.$follows)
+                Toggle("Use the app’s appearance for captions", isOn: caption.$follows)
                 if !caption.follows {
                     LabeledContent("Background transparency") {
                         Slider(value: caption.$amount, in: 0...1, step: 0.05)

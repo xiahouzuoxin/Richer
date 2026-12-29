@@ -18,3 +18,6 @@ swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xl
 swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
     tools/tests/SessionLifecycleTests.swift -o "$temp/session-lifecycle-tests"
 "$temp/session-lifecycle-tests"
+swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
+    tools/tests/HistoryStorageTests.swift -o "$temp/history-storage-tests"
+"$temp/history-storage-tests"

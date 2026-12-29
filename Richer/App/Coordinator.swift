@@ -114,8 +114,12 @@ final class Coordinator {
         }
     }
 
+    static func includeSelection(_ defaults: UserDefaults = .standard) -> Bool {
+        !defaults.bool(forKey: "richer.blank")
+    }
+
     private func startShortcut(_ skill: Skill, ownWindow: Bool, source:NSRunningApplication?) {
-        if ownWindow || (skill.id == "free" && UserDefaults.standard.bool(forKey: "richer.blank")) {
+        if ownWindow || (skill.id == "free" && !Self.includeSelection()) {
             if skill.id == "free" { openAsk() } else { openInputWindow(skill: skill) }
             return
         }

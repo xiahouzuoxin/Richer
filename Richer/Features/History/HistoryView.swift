@@ -3,6 +3,7 @@ import SwiftUI
 
 struct HistoryPreferences: View {
     @Environment(\.modelContext) private var context
+    @AppStorage(HistoryWriter.floatingTemporaryKey) private var floatingTemporary = true
     @AppStorage(HistoryWriter.retentionKey) private var days = 0
     @AppStorage(HistoryWriter.enabledKey) private var save = true
     @AppStorage(HistoryWriter.toolsKey) private var tools = true
@@ -17,13 +18,12 @@ struct HistoryPreferences: View {
         Group {
             Section {
                 Toggle("Save chat history", isOn:$save)
-                Toggle("Save chats using MCP", isOn:$tools).disabled(!save)
-                Toggle("Save compressed input images", isOn:$images).disabled(!save)
-                Toggle("Remember local file paths", isOn:$paths).disabled(!save)
-            } header: { Text("History") } footer: {
-                Text("Richer keeps visible answers, file names and tool activity locally. Answers may quote private data. Original documents and raw tool responses are excluded. Image settings apply when a chat is saved. Local agents may keep their own history.")
-            }
-            Section {
+                Toggle("Start floating windows in temporary chat", isOn: $floatingTemporary).disabled(!save)
+                Text(save ? "Temporary chats stay out of history unless you choose Save chat after a reply." : "All new chats are temporary while history is off. Existing chats are kept.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Save chats that use MCP tools", isOn:$tools).disabled(!save)
+                Toggle("Keep compressed copies of attached images", isOn:$images).disabled(!save)
+                Toggle("Remember where attached files are stored", isOn:$paths).disabled(!save)
                 Picker("Keep history", selection: Binding(get: { days }, set: { value in
                     if value > 0 && (days == 0 || value < days) {
                         proposed = value
@@ -34,7 +34,10 @@ struct HistoryPreferences: View {
                     Text("1 day").tag(1)
                     ForEach([7,30,90,365], id:\.self) { Text("\($0) days").tag($0) }
                 }
-                Button("Clear history…", role:.destructive) { clear = true }
+                .disabled(HistoryTransfer.shared.active)
+                Button("Clear history…", role:.destructive) { clear = true }.disabled(HistoryTransfer.shared.active)
+            } header: { Text("History") } footer: {
+                Text("Retention starts after the last reply. Richer saves messages, attachment names and tool activity, not original documents. Local agents may keep separate histories.")
             }
         }
         .onChange(of:days) { _,_ in NotificationCenter.default.post(name:HistoryWriter.retentionChanged,object:nil) }

@@ -246,13 +246,13 @@ struct ProviderForm: View {
         VStack(spacing: 0) {
             Form {
                 Section("Provider") {
-                    Picker("Kind", selection: newKind) {
+                    Picker("Provider type", selection: newKind) {
                         ForEach(ProviderKind.allCases.filter { $0.engine == nil }) { kind in
                             Text(kind.displayName).tag(kind)
                         }
                     }
                     .disabled(chatGPTBusy || isEditing)
-                    TextField("Label", text: $draft.label)
+                    TextField("Display name", text: $draft.label)
                     if draft.kind != .chatgpt {
                         TextField("Base URL", text: endpoint).lineLimit(1)
                     }

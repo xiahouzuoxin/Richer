@@ -173,7 +173,7 @@ struct AgentsSettingsView: View {
                         .accessibilityAddTraits(engine == store.defaultAgent ? .isSelected : [])
                 }
             } header: { Text("Default agent") } footer: {
-                Text("Applies to new tasks. Switch agents or models in the input window.")
+                Text("New chats start with this agent. You can switch agents or models beside the message box.")
             }
             let others = LocalAgent.allCases.filter { !AgentEngine.allCases.compactMap(\.local).contains($0) && detected[$0] != nil }
             if !others.isEmpty {

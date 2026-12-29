@@ -116,9 +116,11 @@ struct ConnectionMenu: View {
                         Divider()
                     }
                     Button("Edit connection…") { edit(config) }
-                    Button("Remove connection…", role: .destructive) {
-                        choosing = false
-                        removing = config
+                    if store.canRemove(config.id) {
+                        Button("Remove connection…", role: .destructive) {
+                            choosing = false
+                            removing = config
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")

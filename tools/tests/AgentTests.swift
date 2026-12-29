@@ -10,6 +10,58 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main struct AgentTests {
+    @MainActor static func testPluginCommands(_ vm: InputViewModel, _ config:ProviderConfig, _ endpoint:MCPServer, _ prefs:UserDefaults) throws {
+        var hidden = endpoint
+        hidden.name = "Hidden"
+        hidden.id = UUID()
+        hidden.disabled = true
+        var second = endpoint
+        second.name = "Test Server"
+        second.id = UUID()
+        let saved = prefs.data(forKey:MCPServer.key)
+        defer { prefs.set(saved,forKey:MCPServer.key); vm.select(.free); vm.inputText = "" }
+        prefs.set(try JSONEncoder().encode([endpoint,hidden,second]),forKey:MCPServer.key)
+        let picker = CodexComposer()
+        let custom = Skill(name:"Example workflow",instruction:"Test")
+        let disabled = Skill(name:"Disabled",enabled:false)
+        for engine in [AgentEngine.richer,.codex,.claudeCode,.openCode] {
+            for marker in ["/","$"] {
+                picker.dismiss()
+                picker.update(marker,selection:NSRange(location:1,length:0),folder:nil,engine:engine,
+                              skills:Skill.defaults + [custom,disabled],servers:vm.mcpServers)
+                let ids = picker.rows.compactMap { row -> UUID? in
+                    if case .plugin(let id) = row.action { return id }
+                    return nil
+                }
+                precondition(ids == [endpoint.id,second.id])
+                let skills = picker.rows.compactMap { row -> String? in
+                    if case .richer(let skill) = row.action { return skill.id }
+                    return nil
+                }
+                precondition(skills == Skill.defaults.map(\.id) + [custom.id])
+                picker.dismiss()
+            }
+        }
+        vm.inputText = "📎 $test-server next"
+        picker.update(vm.inputText,selection:NSRange(location:15,length:0),folder:nil,engine:.richer,servers:vm.mcpServers)
+        precondition(picker.rows.count == 1)
+        picker.replace("",vm:vm)
+        precondition(vm.inputText == "📎  next")
+        picker.update("$125",selection:NSRange(location:4,length:0),folder:nil,engine:.richer,servers:vm.mcpServers)
+        precondition(picker.token == nil)
+        vm.session.override = config
+        vm.selectPlugin(second.id)
+        let plan = try vm.session.makePlan(vm)
+        precondition(plan.runtime?.servers == [second] && plan.runtime?.current() == true)
+        second.disabled = true
+        prefs.set(try JSONEncoder().encode([endpoint,second]),forKey:MCPServer.key)
+        precondition(plan.runtime?.current() == false && (try? vm.session.makePlan(vm)) == nil)
+        vm.select(.free)
+        let normal = try vm.session.makePlan(vm)
+        precondition(normal.runtime?.servers == [endpoint])
+        print("PASS: slash and dollar plugin choices across agents, scoped routing, revocation and Ask fallback")
+    }
+
     @MainActor static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -299,6 +351,17 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         let limitedSkill = Skill(name:"Text workflow",instruction:"Check",minItems:2,types:["Text"])
         precondition(limitedSkill.normalizedInputs == limitedSkill)
         print("PASS: writing skills accept all inputs, retaining custom prompts and custom workflow restrictions")
+        let protectedSkills = sortable.list
+        for skill in protectedSkills { sortable.remove(skill) }
+        precondition(sortable.list == protectedSkills && protectedSkills.count == 4)
+        var created = Skill(name:"My Plugin",instruction:"Make notes")
+        sortable.save(created)
+        created.instruction = "Edit notes"
+        sortable.save(created)
+        precondition(SkillLibrary(defaults:orderDefaults).list.last == created)
+        sortable.remove(created)
+        precondition(sortable.list == protectedSkills)
+        print("PASS: built-in skill plugins remain editable and protected, custom skills save, edit and remove")
         let firstSkill = sortable.list[0]
         sortable.move(fromOffsets: IndexSet(integer: 0), toOffset: sortable.list.count)
         precondition(SkillLibrary(defaults: orderDefaults).list.last == firstSkill)
@@ -312,6 +375,18 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         let reloaded = ProviderStore(defaults: orderDefaults)
         precondition(reloaded.providers == [second, config] && reloaded.activeProvider?.id == config.id)
         print("PASS: skill and provider reorder survives reload with stable IDs and active provider")
+        let dictionary = orderedProviders.eudicSetup
+        orderedProviders.add(dictionary)
+        var duplicate = dictionary
+        duplicate.id = UUID()
+        orderedProviders.add(duplicate)
+        orderedProviders.move(fromOffsets:IndexSet(integer:3),toOffset:0)
+        let protectedStore = ProviderStore(defaults:orderDefaults)
+        precondition(!protectedStore.canRemove(dictionary.id) && protectedStore.canRemove(duplicate.id))
+        protectedStore.remove(dictionary.id)
+        protectedStore.remove(duplicate.id)
+        precondition(protectedStore.providers.last == dictionary && protectedStore.activeProvider?.id == config.id)
+        print("PASS: default Eudic survives reorder and removal attempts without changing the active LLM")
         precondition(lib.list[0].primaryTarget == "fr" && lib.list[1].instruction.hasPrefix("Earlier prompt"))
         precondition(lib.list[1].adjustment(.casual) == "Earlier tone" && lib.list[2].instruction.hasPrefix("Previous reply"))
         for var skill in lib.list.filter(\.writing) {
@@ -491,6 +566,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let robot = RoutingFixture()
             let task = TaskSession(clientFactory: { _, _ in robot })
             let testVM = InputViewModel(providerStore: store, library: demoLibrary, session: task, toolDefaults: extDefaults)
+            try testPluginCommands(testVM, config, endpoint, extDefaults)
             testVM.select(.automatic)
             precondition(task.routing.automatic)
             task.routing.skillIDs = [imported.id]
@@ -721,8 +797,11 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(content.bounds.height == 520)
             let commandEditor = window.initialFirstResponder as! RicherInputTextView
             window.makeFirstResponder(commandEditor)
-            commandEditor.doCommand(by:#selector(NSResponder.moveDown(_:)))
-            commandEditor.doCommand(by:#selector(NSResponder.moveDown(_:)))
+            let pluginCount = vm.library.list.filter(\.enabled).count + vm.mcpServers.count
+            let mention = CodexSuggestion.commands.firstIndex { $0.title == "/mention" }!
+            for _ in 0..<(pluginCount + mention) {
+                commandEditor.doCommand(by:#selector(NSResponder.moveDown(_:)))
+            }
             commandEditor.doCommand(by:#selector(NSResponder.insertTab(_:)))
             try await Task.sleep(for:.milliseconds(150))
             precondition(vm.inputText == "@" && !session.running)
@@ -775,7 +854,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             vm.inputText = draftWithFiles
             try await Task.sleep(for: .milliseconds(160))
             precondition(content.bounds.height == 214 && files.items.count == 2)
-            print("PASS: attachments stay compact and slash opens the manual skill palette")
+            print("PASS: attachments stay compact and slash opens the plugin palette")
             let card = ImageRenderer(content: HStack(spacing: 14) {
                 Image(systemName: "calendar").font(.system(size: 36)).foregroundStyle(.white)
                 VStack(alignment: .leading) {
@@ -1129,6 +1208,13 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await Task.sleep(for: .milliseconds(120))
             precondition(content.bounds.height < 300 && vm.inputText == "/")
             print("PASS: input window, expanded, reset, slash palette, Escape preserve editor and draft")
+            vm.inputText = "$trans"
+            try await Task.sleep(for:.milliseconds(150))
+            editor.doCommand(by:#selector(NSResponder.insertTab(_:)))
+            try await Task.sleep(for:.milliseconds(150))
+            precondition(vm.inputText.isEmpty && vm.session.skill.id == "translate" && !session.running)
+            vm.select(.free)
+            print("PASS: dollar plugin picker applies Translate via Tab without sending")
             controller.close()
             vm.inputText = "Can you send me the final slides by noon?"
             session.output = "Could you please send me the final slides by noon?"
@@ -1167,6 +1253,10 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let demoServer = MCPServer(name: "Demo", endpoint: "https://example.org/mcp")
             uiDefaults.set(try JSONEncoder().encode([demoServer, PluginKind.web.preset(), PluginKind.browser.preset()]), forKey: MCPServer.key)
             try await snapshot("discover", PluginSettings(discover:true).defaultAppStorage(uiDefaults), 650, 490)
+            let commandVM = InputViewModel(providerStore:fixture,library:coordinator.skills,toolDefaults:uiDefaults)
+            commandVM.inputText = "/"
+            try await snapshot("pluginCommands",InputView(viewModel:commandVM,onPinChanged:{ _ in },onOpenHistory:{}),660,510)
+            try await snapshot("pluginPicker",InputView(viewModel:commandVM,onPinChanged:{ _ in },onOpenHistory:{}).skillPicker,282,440)
             try await snapshot("installed", PluginSettings().defaultAppStorage(uiDefaults), 650, 490, dark:true)
             if let port = ProcessInfo.processInfo.environment["RICHER_TEST_PORT"] {
                 let connection = MCPClient(MCPServer(name: "Demo", endpoint: "http://127.0.0.1:\(port)/mcp"))
@@ -1199,10 +1289,10 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             compareVM.session.running = true
             compareVM.session.grant = ToolGrant(id:UUID(),title: "Demo · search", detail: "{ \"query\": \"会议安排\" }", destination: "example.org → Ollama")
             try await snapshot("permission", InputView(viewModel: compareVM, onPinChanged: { _ in }, onOpenHistory: {}), 660, 520)
-            try await snapshot("mcp", SettingsScene(initial: .mcp).defaultAppStorage(uiDefaults), 930, 640)
+            try await snapshot("mcp", SettingsScene(initial: .plugins).defaultAppStorage(uiDefaults), 930, 640)
             try await snapshot("install", SkillInstaller(library: vm.library, installed: { _ in }), 560, 245)
             try await snapshot("connection", MCPServerEditor(server: demoServer, existing: [], save: { _ in }), 500, 275)
-            try await snapshot("orderSkills", SettingsScene(initial: .skills), 950, 640)
+            try await snapshot("orderSkills", SettingsScene(initial: .plugins), 950, 640)
             try await snapshot("orderProviders", SettingsScene(initial: .providers), 950, 640)
             let oneSuite = suite + ".single"
             let onePrefs = UserDefaults(suiteName: oneSuite)!
@@ -1242,9 +1332,9 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await snapshot("providerDetail", ProvidersSettingsView(), 640, 458)
             try await snapshot("small", SettingsScene(initial: .providers), 830, 460)
             try await snapshot("hotkeys", HotkeysSettingsView())
-            try await snapshot("editor", SkillsView(library: vm.library, store: store, initial: Skill.defaults.last))
+            try await snapshot("editor", SkillEditor(library: vm.library, store: store, initial: Skill.defaults.last!))
             for skill in Skill.defaults.filter(\.writing) {
-                try await snapshot(skill.id, SkillsView(library: vm.library, store: store, initial: skill), 680, 458)
+                try await snapshot(skill.id, SkillEditor(library: vm.library, store: store, initial: skill), 680, 458)
             }
             for kind in [ProviderKind.zhipu, .chatgpt] {
                 let cfg = ProviderConfig(id: UUID(), kind: kind, label: kind.displayName,

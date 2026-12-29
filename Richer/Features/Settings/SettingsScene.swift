@@ -9,16 +9,15 @@ struct SettingsScene: View {
     init(initial: Pane = .general) { _pane = State(initialValue: initial) }
 
     enum Pane: String, CaseIterable, Identifiable {
-        case general, appearance, agents, skills, providers, mcp, hotkeys, privacy, about
+        case general, appearance, agents, providers, plugins, hotkeys, privacy, about
         var id: Self { self }
         var title: LocalizedStringKey {
             switch self {
             case .general: "General"
             case .appearance: "Appearance"
             case .agents: "Agents"
-            case .skills: "Skills"
             case .providers: "Providers"
-            case .mcp: "Plugins"
+            case .plugins: "Plugins"
             case .hotkeys: "Hotkeys"
             case .privacy: "Privacy"
             case .about: "About App"
@@ -29,9 +28,8 @@ struct SettingsScene: View {
             case .general: "gearshape"
             case .appearance: "circle.lefthalf.filled"
             case .agents: "cpu"
-            case .skills: "sparkles"
             case .providers: "server.rack"
-            case .mcp: "puzzlepiece.extension"
+            case .plugins: "puzzlepiece.extension"
             case .hotkeys: "keyboard"
             case .privacy: "hand.raised"
             case .about: "info.circle"
@@ -47,20 +45,13 @@ struct SettingsScene: View {
         } else { coordinator.openInputWindow(skill:skill) }
     }
 
-    private var skillEditor: SkillsView {
-        SkillsView(library: coordinator.skills, store: coordinator.providerStore,
-                   initial: route?.skill, trySkill:trySkill)
-    }
-
     @ViewBuilder private var detail: some View {
         switch pane ?? .general {
         case .general: GeneralSettingsView()
         case .appearance: AppearanceSettingsView()
         case .agents: AgentsSettingsView(store:coordinator.providerStore)
-        case .skills:
-            skillEditor.id(route?.id)
         case .providers: ProvidersSettingsView(initial:route?.provider, saved:route?.saved).id(route?.id)
-        case .mcp: PluginSettings(addServer:route?.addServer == true).id(route?.id)
+        case .plugins: PluginSettings(addServer:route?.addServer == true, skill:route?.skill, trySkill:trySkill).id(route?.id)
         case .hotkeys: HotkeysSettingsView()
         case .privacy: PrivacySettingsView()
         case .about: AboutSettingsView()

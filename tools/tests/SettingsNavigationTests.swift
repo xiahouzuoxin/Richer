@@ -32,9 +32,9 @@ struct Launcher: View {
                 var draft = ProviderDraft.new()
                 draft.label = "Provider target"
                 var first:NSWindow?
-                for (index,request) in [SettingsNavigator.Request(pane:.skills,skill:test),
+                for (index,request) in [SettingsNavigator.Request(pane:.plugins,skill:test),
                                        .init(pane:.providers,provider:draft),
-                                       .init(pane:.agents),.init(pane:.general),.init(pane:.skills,skill:test)].enumerated() {
+                                       .init(pane:.agents),.init(pane:.general),.init(pane:.plugins,skill:test)].enumerated() {
                     nav.show(request,using:open)
                     try await Task.sleep(for:.milliseconds(850))
                     guard let w = nav.window, w.isVisible, nav.pending == nil, let view = w.contentView else {

@@ -173,183 +173,152 @@ final class SkillLibrary {
     }
 }
 
-struct SkillsView: View {
+struct SkillEditor: View {
     let library: SkillLibrary
     let store: ProviderStore
-    @State private var item = Skill(name: "")
+    @State private var item: Skill
     @State private var component = RefinePromptComponent.professional
-    @State private var installing = false
+    var close: () -> Void
     @State private var deleting = false
     var trySkill: ((Skill) -> Void)?
     init(
-        library: SkillLibrary, store: ProviderStore, initial: Skill? = nil,
+        library: SkillLibrary, store: ProviderStore, initial: Skill, close: @escaping () -> Void = {},
         trySkill: ((Skill) -> Void)? = nil
     ) {
         self.library = library
         self.store = store
+        self.close = close
         self.trySkill = trySkill
-        _item = State(initialValue: initial ?? library.list.first ?? Skill(name: ""))
+        _item = State(initialValue: initial)
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                List(selection: Binding<String?>(
-                    get: { library.list.contains(where: { $0.id == item.id }) ? item.id : nil },
-                    set: { id in
-                        if let next = library.list.first(where: { $0.id == id }), next.id != item.id { item = next }
-                    })
-                ) {
-                    ForEach(library.list) { skill in
-                        Label(skill.displayName, systemImage: skill.symbol)
-                            .lineLimit(1).help(skill.displayName)
-                            .opacity(skill.enabled ? 1 : 0.55)
-                            .settingsSelection(item.id == skill.id)
-                            .tag(skill.id)
-                    }.onMove(perform: library.move)
-                }.listStyle(.inset).scrollContentBackground(.hidden)
-                Button { installing = true } label: {
-                    Label("Install skill", systemImage: "square.and.arrow.down")
-                        .frame(maxWidth: .infinity)
-                }.padding(10)
-                Divider()
-                HStack {
-                    Button {
-                        item = Skill(name: "")
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    Button {
-                        deleting = true
-                    } label: {
-                        Image(systemName: "minus")
-                    }
-                    .disabled(item.builtin || !library.list.contains(where: { $0.id == item.id }))
-                    Button {
-                        item.id = UUID().uuidString
-                        item.name += " copy"
-                        item.direct = false
-                    } label: { Image(systemName: "plus.square.on.square") }
-                    .help("Duplicate").accessibilityLabel("Duplicate")
-                    Spacer(minLength: 0)
-                    ReorderButtons(index: library.list.firstIndex { $0.id == item.id },
-                                   count: library.list.count, move: library.move)
-                }.buttonStyle(.borderless).padding(.horizontal, 9).frame(height: 52)
-            }.frame(width: 175)
+        VStack(spacing: 0) {
+            HStack {
+                Button(action: close) { Label("Plugins", systemImage:"chevron.left") }
+                Spacer()
+                ReorderButtons(index:library.list.firstIndex { $0.id == item.id },
+                               count:library.list.count,move:library.move)
+                Button {
+                    item.id = UUID().uuidString
+                    item.name += " copy"
+                    item.direct = false
+                } label: { Label("Duplicate", systemImage:"plus.square.on.square") }
+                .disabled(item.id == "dictionary")
+                if !item.builtin && library.list.contains(where:{ $0.id == item.id }) {
+                    Button("Delete",role:.destructive) { deleting = true }
+                }
+            }.buttonStyle(.borderless).padding(.horizontal,18).frame(height:42)
             Divider()
-            VStack(spacing: 0) {
-                Form {
-                    Section {
-                        TextField("Name", text: $item.name)
-                        Toggle("Enabled", isOn: $item.enabled)
-                        if let summary = item.summary { Text(verbatim: summary).foregroundStyle(.secondary) }
-                        if let origin = item.origin { Text(verbatim: origin).font(.caption).textSelection(.enabled) }
-                        if let hint = item.compatibility { Text(verbatim: hint).font(.caption) }
-                    } header: {
-                        Label(
-                            item.name.isEmpty ? String(localized: "New skill") : item.displayName,
-                            systemImage: item.symbol
-                        )
-                        .font(.title3.weight(.semibold)).foregroundStyle(.primary)
-                    }
-                    if item.id != "dictionary" {
-                        Section("Prompt") {
-                            if item.id == "translate" {
-                                Text("Use {{targetLanguage}} for the selected or detected target.").font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Text("Instructions · {{input}} and {{materials}}").font(.caption).foregroundStyle(
-                                .secondary)
-                            TextEditor(text: $item.instruction).frame(minHeight: 88).font(.body)
-                                .scrollContentBackground(.hidden)
-                        }
+            Form {
+                Section {
+                    TextField("Name", text: $item.name)
+                    Toggle("Enabled", isOn: $item.enabled)
+                    if let summary = item.summary { Text(verbatim: summary).foregroundStyle(.secondary) }
+                    if let origin = item.origin { Text(verbatim: origin).font(.caption).textSelection(.enabled) }
+                    if let hint = item.compatibility { Text(verbatim: hint).font(.caption) }
+                } header: {
+                    Label(
+                        item.name.isEmpty ? String(localized: "New skill") : item.displayName,
+                        systemImage: item.symbol
+                    )
+                    .font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                }
+                if item.id != "dictionary" {
+                    Section("Prompt") {
                         if item.id == "translate" {
-                            Section("Targets") {
-                                languagePicker("Primary target", value: $item.primaryTarget, fallback: "en")
-                                languagePicker("Secondary target", value: $item.secondaryTarget, fallback: "zh")
-                                Text(
-                                    "If detected source matches the primary, Richer translates to the secondary instead."
-                                )
-                                .font(.caption).foregroundStyle(.secondary)
-                            }
+                            Text("Use {{targetLanguage}} for the selected or detected target.").font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                        if item.id == "refine" {
-                            Section("Prompt component") {
-                                Picker("Prompt component", selection: $component) {
-                                    ForEach(RefinePromptComponent.allCases.filter { $0 != .polish }) {
-                                        Text($0.label).tag($0)
-                                    }
-                                }.labelsHidden()
-                                TextEditor(
-                                    text: Binding(
-                                        get: { item.adjustment(component) },
-                                        set: { text in
-                                            var values = item.adjustments ?? [:]
-                                            values[component.rawValue] = text
-                                            item.adjustments = values
-                                        })
-                                ).id(component).frame(minHeight: 64).scrollContentBackground(.hidden)
-                                Button("Restore default") { item.adjustments?[component.rawValue] = nil }
-                                    .buttonStyle(.link)
-                            }
+                        Text("Instructions · {{input}} and {{materials}}").font(.caption).foregroundStyle(
+                            .secondary)
+                        TextEditor(text: $item.instruction).frame(minHeight: 88).font(.body)
+                            .scrollContentBackground(.hidden)
+                    }
+                    if item.id == "translate" {
+                        Section("Targets") {
+                            languagePicker("Primary target", value: $item.primaryTarget, fallback: "en")
+                            languagePicker("Secondary target", value: $item.secondaryTarget, fallback: "zh")
+                            Text(
+                                "If detected source matches the primary, Richer translates to the secondary instead."
+                            )
+                            .font(.caption).foregroundStyle(.secondary)
                         }
-                        if !item.writing {
-                            Stepper("Minimum inputs: \(item.minItems)", value: $item.minItems, in: 1...8)
-                            HStack {
-                                ForEach(["Text", "PDF", "Image"], id: \.self) { type in
-                                    Toggle(
-                                        LocalizedStringKey(type),
-                                        isOn: Binding(
-                                            get: { item.types.contains(type) },
-                                            set: {
-                                                if $0 { item.types.insert(type) } else { item.types.remove(type) }
-                                            }))
+                    }
+                    if item.id == "refine" {
+                        Section("Prompt component") {
+                            Picker("Prompt component", selection: $component) {
+                                ForEach(RefinePromptComponent.allCases.filter { $0 != .polish }) {
+                                    Text($0.label).tag($0)
                                 }
+                            }.labelsHidden()
+                            TextEditor(
+                                text: Binding(
+                                    get: { item.adjustment(component) },
+                                    set: { text in
+                                        var values = item.adjustments ?? [:]
+                                        values[component.rawValue] = text
+                                        item.adjustments = values
+                                    })
+                            ).id(component).frame(minHeight: 64).scrollContentBackground(.hidden)
+                            Button("Restore default") { item.adjustments?[component.rawValue] = nil }
+                                .buttonStyle(.link)
+                        }
+                    }
+                    if !item.writing {
+                        Stepper("Minimum inputs: \(item.minItems)", value: $item.minItems, in: 1...8)
+                        HStack {
+                            ForEach(["Text", "PDF", "Image"], id: \.self) { type in
+                                Toggle(
+                                    LocalizedStringKey(type),
+                                    isOn: Binding(
+                                        get: { item.types.contains(type) },
+                                        set: {
+                                            if $0 { item.types.insert(type) } else { item.types.remove(type) }
+                                        }))
                             }
                         }
-                        Picker("Output", selection: $item.format) {
-                            ForEach(["Automatic", "Table", "Bullets", "Markdown", "JSON"], id: \.self) {
-                                Text(LocalizedStringKey($0)).tag($0)
-                            }
-                        }
-                        Picker("Icon", selection: $item.symbol) {
-                            ForEach(
-                                [
-                                    "sparkles", "globe", "book", "doc.on.doc", "list.bullet", "wand.and.stars",
-                                    "arrowshape.turn.up.left",
-                                ], id: \.self
-                            ) { Image(systemName: $0).tag($0) }
+                    }
+                    Picker("Output", selection: $item.format) {
+                        ForEach(["Automatic", "Table", "Bullets", "Markdown", "JSON"], id: \.self) {
+                            Text(LocalizedStringKey($0)).tag($0)
                         }
                     }
-                    if item.id != "dictionary" {
-                        Picker("Provider", selection: $item.providerID) {
-                            Text("Default").tag(UUID?.none)
-                            ForEach(store.providers.filter(\.kind.isLLMKind)) {
-                                Text($0.label).tag(Optional($0.id))
-                            }
+                    Picker("Icon", selection: $item.symbol) {
+                        ForEach(
+                            [
+                                "sparkles", "globe", "book", "doc.on.doc", "list.bullet", "wand.and.stars",
+                                "arrowshape.turn.up.left",
+                            ], id: \.self
+                        ) { Image(systemName: $0).tag($0) }
+                    }
+                }
+                if item.id != "dictionary" {
+                    Picker("Provider", selection: $item.providerID) {
+                        Text("Default").tag(UUID?.none)
+                        ForEach(store.providers.filter(\.kind.isLLMKind)) {
+                            Text($0.label).tag(Optional($0.id))
                         }
                     }
-                    Toggle("Run immediately when text is selected", isOn: $item.direct)
-                    if library.list.contains(where: { $0.id == item.id }) {
-                        ShortcutRecorder(name: item.shortcut, label: "Shortcut", library: library).id(item.id)
-                    }
-                }.formStyle(.grouped).toggleStyle(SettingsSwitch()).tint(.blue).id(item.id)
-                Divider()
-                HStack {
-                    if let initial = Skill.defaults.first(where: { $0.id == item.id }) {
-                        Button("Restore default") { item.instruction = initial.instruction }
-                    }
-                    Spacer()
-                    if let trySkill { Button("Try…") { trySkill(item) }.disabled(!valid) }
-                    Button("Save") { library.save(item) }.disabled(!valid).buttonStyle(.borderedProminent)
-                }.padding(.horizontal, 12).frame(height: 52)
-            }
-        }.sheet(isPresented: $installing) {
-            SkillInstaller(library: library) { item = $0 }
+                }
+                Toggle("Run immediately when text is selected", isOn: $item.direct)
+                if library.list.contains(where: { $0.id == item.id }) {
+                    ShortcutRecorder(name: item.shortcut, label: "Shortcut", library: library).id(item.id)
+                }
+            }.formStyle(.grouped).toggleStyle(SettingsSwitch()).tint(.blue).id(item.id)
+            Divider()
+            HStack {
+                if item.id != "dictionary", let initial = Skill.defaults.first(where: { $0.id == item.id }) {
+                    Button("Restore default") { item.instruction = initial.instruction }
+                }
+                Spacer()
+                if let trySkill { Button("Try…") { trySkill(item) }.disabled(!valid) }
+                Button("Save") { library.save(item); close() }.keyboardShortcut("s",modifiers:.command).disabled(!valid).buttonStyle(.borderedProminent)
+            }.padding(.horizontal, 12).frame(height: 52)
         }.confirmationDialog("Delete skill?", isPresented: $deleting) {
             Button("Delete", role: .destructive) {
                 library.remove(item)
-                item = Skill(name: "")
+                close()
             }
         }
     }

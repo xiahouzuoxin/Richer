@@ -30,10 +30,13 @@ struct ProvidersSettingsView: View {
                         .settingsSelection(selectedID == p.id)
                         .tag(p.id)
                     }.onMove(perform: providerStore.move)
+                    if !providerStore.providers.contains(where:{ $0.kind == .eudic }) {
+                        let entry = providerStore.eudicSetup
+                        Label(entry.label, systemImage:"book").lineLimit(1)
+                            .settingsSelection(selectedID == entry.id).tag(entry.id)
+                    }
                 }
-                .listStyle(.inset).scrollContentBackground(.hidden).overlay {
-                    if providerStore.providers.isEmpty { Text("No connections").foregroundStyle(.secondary) }
-                }
+                .listStyle(.inset).scrollContentBackground(.hidden)
 
                 Divider()
                 HStack {
@@ -53,7 +56,7 @@ struct ProvidersSettingsView: View {
                     } label: {
                         Image(systemName: "minus")
                     }
-                    .disabled(selectedID == nil)
+                    .disabled(selectedID.map(providerStore.canRemove) != true)
                     Spacer()
                     ReorderButtons(index: providerStore.providers.firstIndex { $0.id == selectedID },
                                    count: providerStore.providers.count, move: providerStore.move)
@@ -71,7 +74,7 @@ struct ProvidersSettingsView: View {
                     saveDraft(savedDraft, providerStore: providerStore)
                 },
                 onSetActive: {
-                    if let id = selectedID { providerStore.setActive(id) }
+                    if let id = selectedID, providerStore.providers.contains(where:{ $0.id == id }) { providerStore.setActive(id) }
                 }, store: providerStore
             )
             .id(draft.id).frame(maxWidth: .infinity)
@@ -91,6 +94,8 @@ struct ProvidersSettingsView: View {
         .onChange(of: selectedID) { _, newID in
             if let id = newID, let provider = providerStore.providers.first(where: { $0.id == id }) {
                 draft = ProviderDraft(from: provider)
+            } else if newID == providerStore.eudicSetup.id {
+                draft = ProviderDraft(from:providerStore.eudicSetup)
             }
         }
     }
@@ -321,7 +326,7 @@ struct ProviderForm: View {
             }
             Divider()
             HStack {
-                if isEditing {
+                if isEditing && draft.kind.isLLMKind {
                     Button("Set Active") { onSetActive() }
                 }
                 if draft.kind.requiresAPIKey || draft.kind == .ollama {

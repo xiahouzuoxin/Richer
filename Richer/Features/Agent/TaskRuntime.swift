@@ -3,6 +3,7 @@ import SwiftUI
 struct TaskRouting: Equatable {
     var automatic = false
     var skillIDs: Set<String>?
+    var pluginID: UUID?
 }
 
 struct ToolGrant: Identifiable {
@@ -74,7 +75,14 @@ struct TaskRuntime {
                 && max(1, items.count) >= skill.minItems && items.allSatisfy { skill.types.contains($0.type) }
         } : []
         attachments = AttachmentTool.available(for:items)
-        let selected = vm.mcpServers
+        let available = vm.mcpServers
+        let selected: [MCPServer]
+        if let id = routing.pluginID {
+            guard let plugin = available.first(where:{ $0.id == id }) else {
+                throw TaskIssue(String(localized:"Plugin unavailable. Choose another plugin or Ask."))
+            }
+            selected = [plugin]
+        } else { selected = available }
         let bridge = provider.kind.engine == nil ? nil : vm.pluginReviewer
         bridgeProvider = bridge
         let automatic = vm.automaticApprovals
@@ -89,7 +97,7 @@ struct TaskRuntime {
             guard let vm, let session else { return false }
             return session.requestMaterials.revision == revision &&
                 (provider.kind.engine == nil || vm.pluginReviewer == bridge) && session.routing == routing && session.skill == original && session.provider(vm.providerStore) == provider &&
-                vm.library.list == library && vm.mcpServers == selected && vm.automaticApprovals == automatic
+                vm.library.list == library && vm.mcpServers == available && vm.automaticApprovals == automatic
         }
         resolve = { [weak session, weak vm] skill in
             guard let session, let vm else { throw Self.changed }

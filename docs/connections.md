@@ -30,7 +30,11 @@ In a saved conversation Richer binds each CLI to its own thread or session ID. R
 
 During a run, Richer can forward text through Codex steering, Claude Code streaming input or OpenCode ACP. Support depends on the installed CLI. Recover unconfirmed text from the queue before resending.
 
-## Skills and plugins
+## Plugins
+
+Open **Settings → Plugins → Add plugin** to write a skill or import instructions from a URL or file. Select its name in **Installed** to edit, reorder, test or assign a shortcut. Existing skill and server IDs, shortcuts and credentials stay in place.
+
+Type **/** or **$** to choose a plugin. A selected tool plugin limits the Richer tool catalog until you choose Ask, change skills or start another task. This selection grants no permissions. Attached files and the CLI’s own tools retain their separate controls.
 
 Richer imports the name, description, compatibility information and Markdown instructions from an [Agent Skills](https://agentskills.io/specification) file. The import limit is 96 KB of UTF-8 text. Installation takes a snapshot. Companion scripts, automatic updates and permissions are excluded.
 

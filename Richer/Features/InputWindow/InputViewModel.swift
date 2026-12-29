@@ -92,6 +92,7 @@ final class InputViewModel {
         let models: [ProviderConfig]
         let skills: [Skill]
         let options: CodexOptions
+        let pluginID: UUID?
     }
     private(set) var followUps = [FollowUp]()
     private(set) var queuePaused = false
@@ -108,7 +109,7 @@ final class InputViewModel {
         }
         followUps.append(FollowUp(text:text, revision:session.materials.revision,
                                    models:selectedModels, skills:nextSkill.map { [$0] } ?? selectedSkills,
-                                   options:session.codexOptions))
+                                   options:session.codexOptions, pluginID:nextSkill == nil ? session.routing.pluginID : nil))
         inputText = ""
         if !parallel {
             session.finished = { [weak self] in self?.advanceQueue(context) }
@@ -141,7 +142,7 @@ final class InputViewModel {
             self.nextSkill = nil
             session.codexOptions.skill = nil
         }
-        guard selectedSkills == item.skills, selectedModels == item.models else { return }
+        guard selectedSkills == item.skills, selectedModels == item.models, session.routing.pluginID == item.pluginID else { return }
         if parallel {
             guard let batch = prepareLanes(submitted:item.text) else { return }
             removeFollowUp(item.id)
@@ -315,6 +316,14 @@ final class InputViewModel {
         if inputText.trimmingCharacters(in: .whitespacesAndNewlines) == plan.input {
             inputText = ""
         }
+    }
+
+    func selectPlugin(_ id: UUID) {
+        guard !session.running, !parallelBusy, mcpServers.contains(where:{ $0.id == id }) else { return }
+        select(.free)
+        session.routing.pluginID = id
+        session.codexOptions.skill = nil
+        session.error = nil
     }
 
     func select(_ choice: Skill) {

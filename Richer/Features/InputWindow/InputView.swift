@@ -18,7 +18,7 @@ struct InputView: View {
     @State private var showCodex = false
     @State private var composer = CodexComposer()
     private var workspace: Material? { session.materials.items.first { $0.directory != nil } }
-    private var completing: Bool { nativeAgent && composer.token != nil }
+    private var completing: Bool { composer.token != nil }
     private var engine: AgentEngine? {
         !parallel && session.skill.id != "dictionary" ? session.override?.kind.engine : nil
     }
@@ -26,8 +26,6 @@ struct InputView: View {
     @State private var dropping = false
     @State private var batch: RunBatch?
     @State private var pendingDrops = 0
-    @State private var highlighted = 0
-    @State private var showPalette = false
     private var nextSkill: Skill? {
         get { viewModel.nextSkill }
         nonmutating set { viewModel.nextSkill = newValue }
@@ -36,15 +34,6 @@ struct InputView: View {
     @State private var pausedCaption = false
     private var session: TaskSession { viewModel.session }
     private var parallel: Bool { viewModel.parallel }
-    private var choices: [Skill] {
-        let query = viewModel.inputText.hasPrefix("/") ? String(viewModel.inputText.dropFirst()) : ""
-        return ((nativeAgent ? [Skill.free] : [Skill.free, .automatic]) + viewModel.library.list.filter(\.enabled))
-            .filter {
-                query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
-                    || $0.displayName.localizedCaseInsensitiveContains(query)
-            }
-    }
-
     private var hasFiles: Bool { !session.materials.items.isEmpty }
     private var hasResult: Bool { session.running || !session.output.isEmpty || !session.status.isEmpty }
     private var editorHeight: CGFloat {
@@ -55,7 +44,7 @@ struct InputView: View {
             let count = composer.loading ? 7 : max(1,min(8,composer.rows.count))
             return min(520, 182 + editorHeight + (hasFiles ? 44 : 0) + CGFloat(count * 38))
         }
-        if !viewModel.lanes.isEmpty || hasResult || session.retry != nil || showPalette { return 520 }
+        if !viewModel.lanes.isEmpty || hasResult || session.retry != nil { return 520 }
         var height = 124 + editorHeight
         if hasFiles { height += 44 }
         if session.materials.notice != nil { height += 38 }
@@ -68,7 +57,7 @@ struct InputView: View {
         @Bindable var session = session
         VStack(alignment: .leading, spacing: 12) {
             topToolbar
-            if !viewModel.lanes.isEmpty && !showPalette {
+            if !viewModel.lanes.isEmpty && !completing {
                 parallelResults
                     .environment(\.chatTextSize,size)
                     .environment(\.automaticAnswer,markdown)
@@ -139,9 +128,8 @@ struct InputView: View {
                 session.temporary = true
             }
         }
-        .onChange(of:engine, initial:true) { _, current in
+        .onChange(of:engine, initial:true) { _, _ in
             composer.dismiss()
-            showPalette = current == nil && viewModel.inputText.hasPrefix("/")
             refreshCompletion()
         }
         .onChange(of:workspace?.id) { _, _ in refreshCompletion() }
@@ -184,11 +172,7 @@ struct InputView: View {
         .onChange(of: desiredHeight, initial: true) { _, height in
             DispatchQueue.main.async { viewModel.resize(height) }
         }
-        .onChange(of: viewModel.inputText) { _, value in
-            highlighted = 0
-            if nativeAgent { refreshCompletion() }
-            showPalette = !nativeAgent && value.hasPrefix("/") && !value.contains("\n")
-        }
+        .onChange(of: viewModel.inputText) { _, _ in refreshCompletion() }
         .onChange(of: session.materials.revision) { _, _ in
             guard session.activeRevision != session.materials.revision else { return }
             if !session.running, let id = session.codexOptions.writableFolder, !session.materials.items.contains(where: { $0.id == id }) {
@@ -200,6 +184,7 @@ struct InputView: View {
             if parallel && !viewModel.parallelBusy { viewModel.clearLanes() }
         }
         .onChange(of: viewModel.library.list) { _, items in
+            if completing { composer.dismiss(); refreshCompletion() }
             if let updated = items.first(where: { $0.id == session.skill.id && $0.enabled }) {
                 session.skill = updated
             } else {
@@ -266,8 +251,7 @@ struct InputView: View {
 
     private func pick(_ skill: Skill) {
         guard !viewModel.parallelBusy else { return }
-        if viewModel.inputText.hasPrefix("/") { viewModel.inputText = "" }
-        showPalette = false
+        composer.dismiss()
         if session.running {
             nextSkill = skill
             return
@@ -285,18 +269,23 @@ struct InputView: View {
     private var placeholder:String {
         if session.running || viewModel.parallelBusy { return String(localized: "Ask a follow-up") }
         if session.usesLatestAnswer && !session.running { return String(localized: "Use the latest answer") }
-        if engine == .codex { return String(localized:"Ask Codex · / commands · @ files · $ skills") }
-        if let engine { return engine.title + String(localized:" · / commands · @ files") }
-        return session.chat.turns.isEmpty ? String(localized:"Ask or type / for skills") : String(localized:"Ask a follow-up")
+        if engine == .codex { return String(localized:"Ask Codex · / commands · @ files · $ plugins") }
+        if let engine { return engine.title + String(localized:" · / commands · @ files · $ plugins") }
+        return session.chat.turns.isEmpty ? String(localized:"Ask or type / or $ for plugins") : String(localized:"Ask a follow-up")
     }
 
-    private func refreshCompletion() {
-        guard nativeAgent, !session.running else { composer.dismiss(); return }
+    private func refreshCompletion(browse: Bool = false) {
+        guard !viewModel.parallelBusy, !session.running || !nativeAgent else { composer.dismiss(); return }
         let text = viewModel.inputText
         let editor = composer.editor
         guard editor?.hasMarkedText() != true else { return }
         let range = editor?.string == text ? editor?.selectedRange() : nil
-        composer.update(text,selection:range ?? NSRange(location:text.utf16.count,length:0),folder:workspace,engine:engine ?? .codex,skills:viewModel.library.list)
+        // Most typing needs no catalog or JSON decoding.
+        if !browse && !nativeAgent && !text.hasPrefix("/") && !text.utf8.contains(36) { composer.dismiss(); return }
+        composer.update(text,selection:range ?? NSRange(location:text.utf16.count,length:0),
+                        folder:workspace,engine:engine ?? .richer,
+                        skills:(nativeAgent ? [] : [.free,.automatic]) + viewModel.library.list,
+                        servers:session.running ? [] : viewModel.mcpServers,browse:browse)
     }
 
     private func openCLI(_ command: String) {
@@ -332,7 +321,7 @@ struct InputView: View {
         switch name {
         case "mcp":
             viewModel.inputText = ""
-            SettingsNavigator.shared.show(.init(pane:.mcp),using:openSettings)
+            SettingsNavigator.shared.show(.init(pane:.plugins),using:openSettings)
         case "model","skills","permissions","status":
             guard engine == .codex else { openCLI(draft); return }
             viewModel.inputText = ""
@@ -367,9 +356,19 @@ struct InputView: View {
         case .attach: chooseWorkspace()
         case .file(let path): composer.replace(CodexComposer.reference(path),vm:viewModel)
         case .richer(let skill):
+            guard skill == .free || skill == .automatic || viewModel.library.list.contains(skill) else {
+                composer.dismiss()
+                return
+            }
             composer.replace("",vm:viewModel)
-            viewModel.select(skill)
-            session.codexOptions.skill = nil
+            pick(skill)
+        case .plugin(let id):
+            guard !session.running, viewModel.mcpServers.contains(where:{ $0.id == id }) else {
+                composer.dismiss()
+                return
+            }
+            composer.replace("",vm:viewModel)
+            viewModel.selectPlugin(id)
         case .skill(let skill):
             session.skill = .free
             session.routing = TaskRouting()
@@ -388,11 +387,11 @@ struct InputView: View {
         return composer.loading
     }
 
-    private var codexList: some View {
+    private var pluginList: some View {
         VStack(alignment:.leading,spacing:6) {
             Divider()
             HStack {
-                Text(verbatim:engine?.title ?? "").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                Text(verbatim:composer.token?.marker == "@" ? engine?.title ?? "" : String(localized:"Plugins")).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                 Spacer()
                 if composer.loading { ProgressView().controlSize(.small) }
             }
@@ -423,7 +422,7 @@ struct InputView: View {
 
     private var canSubmit: Bool {
         if pendingDrops > 0 || session.savingTemporary { return false }
-        if viewModel.isRecording || completing || showPalette { return true }
+        if viewModel.isRecording || completing { return true }
         if viewModel.inputText.contains(where: { !$0.isWhitespace }) { return true }
         guard !session.running, !viewModel.parallelBusy else { return false }
         return session.usesLatestAnswer || (hasFiles && (session.skill.id != "free" || session.routing.automatic)) ||
@@ -436,13 +435,12 @@ struct InputView: View {
             viewModel.toggleDictation()
             return
         }
+        if complete() { return }
         if session.running || viewModel.parallelBusy {
-            if showPalette, choices.indices.contains(highlighted) { pick(choices[highlighted]); return }
             viewModel.enqueue(modelContext)
             return
         }
         if nativeAgent {
-            if complete() { return }
             let draft = viewModel.inputText
             if draft.hasPrefix("/"), draft != "/", let word = draft.split(whereSeparator:\.isWhitespace).first,
                !word.dropFirst().contains("/") {
@@ -451,56 +449,12 @@ struct InputView: View {
             }
             composer.dismiss()
         }
-        if showPalette {
-            if choices.indices.contains(highlighted) { pick(choices[highlighted]) }
-            return
-        }
         if parallel { runParallel() } else { session.prepare(viewModel, context: modelContext, clearDraft: true) }
-    }
-
-    private var skillList: some View {
-        let rows = choices.prefix(9)
-        return VStack(alignment: .leading, spacing: 6) {
-            Divider().padding(.horizontal, -21)
-            Text("Skills").font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary).padding(.top, 5)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, skill in
-                            Button {
-                                pick(skill)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: skill.symbol).frame(width: 20).foregroundStyle(.tint)
-                                    Text(skill.displayName).fontWeight(.medium)
-                                    Text(hint(skill)).foregroundStyle(.secondary).lineLimit(1)
-                                    Spacer()
-                                    Text("⌘\(index + 1)").foregroundStyle(.secondary)
-                                }.padding(.horizontal, 10).frame(height: 38).contentShape(Rectangle())
-                            }.buttonStyle(.plain).background(
-                                index == highlighted ? Color.accentColor.opacity(0.11) : .clear,
-                                in: .rect(cornerRadius: 8)
-                            ).keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command).id(index)
-                        }
-                    }
-                }.onChange(of: highlighted) { _, value in proxy.scrollTo(value) }
-            }
-        }
-    }
-
-    private func hint(_ skill: Skill) -> String {
-        switch skill.id {
-        case "translate": String(localized: "Translate extracted text")
-        case "refine": String(localized: "Improve the wording")
-        case "reply": String(localized: "Draft a response")
-        default: ""
-        }
     }
 
     @State private var choosingSkill = false
     private func skillChoice(_ skill: Skill) -> some View {
-        let checked = viewModel.selectedSkills.contains { $0.id == skill.id }
+        let checked = session.routing.pluginID == nil && viewModel.selectedSkills.contains { $0.id == skill.id }
         return Button {
             if !viewModel.multipleSkills { choosingSkill = false }
             pick(skill)
@@ -517,6 +471,9 @@ struct InputView: View {
     private var skillTitle: String {
         if let nextSkill { return "→ " + nextSkill.displayName }
         if !viewModel.extraSkills.isEmpty { return String(localized: "\(viewModel.extraSkills.count + 1) Skills") }
+        if let id = session.routing.pluginID {
+            return viewModel.mcpServers.first { $0.id == id }?.displayName ?? String(localized:"Plugin unavailable")
+        }
         if session.routing.automatic { return Skill.automatic.displayName }
         return session.codexOptions.skill?.name ?? session.skill.displayName
     }
@@ -553,16 +510,33 @@ struct InputView: View {
                 }.buttonStyle(.link)
             }
             if !viewModel.multipleSkills { skillChoice(.automatic) }
-            if !skills.isEmpty {
+            let tools = viewModel.multipleSkills || session.running ? [] : viewModel.mcpServers
+            if !skills.isEmpty || !tools.isEmpty {
                 ScrollView {
-                    LazyVStack(spacing: 3) { ForEach(skills) { skillChoice($0) } }
-                }.frame(height: min(238, CGFloat(skills.count) * 35))
+                    LazyVStack(spacing:3) {
+                        ForEach(skills) { skillChoice($0) }
+                        if !tools.isEmpty { Divider() }
+                        ForEach(tools) { tool in
+                            Button {
+                                choosingSkill = false
+                                composer.dismiss()
+                                viewModel.selectPlugin(tool.id)
+                            } label: {
+                                HStack {
+                                    Label { Text(verbatim:tool.displayName).lineLimit(1) }
+                                        icon: { Image(systemName:tool.plugin?.icon ?? "puzzlepiece.extension") }
+                                    Spacer()
+                                    if session.routing.pluginID == tool.id { Image(systemName:"checkmark").foregroundStyle(.tint) }
+                                }.padding(7).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }.frame(height:min(238,CGFloat(skills.count + tools.count)*35))
             }
             Divider()
-            Button("Edit skills…") {
+            Button("Manage plugins…") {
                 choosingSkill = false
-                let initial = viewModel.library.list.first { $0.id == session.skill.id }
-                SettingsNavigator.shared.show(.init(pane:.skills,skill:initial),using:openSettings)
+                SettingsNavigator.shared.show(.init(pane:.plugins),using:openSettings)
             }.buttonStyle(.link)
         }.padding(14).frame(width: 282)
     }
@@ -580,7 +554,7 @@ struct InputView: View {
     private func saveSkill() {
         let initial = Skill(
             name: "", instruction: (session.lastSkill ?? session.skill).instruction, providerID: nativeAgent ? nil : session.override?.id)
-        SettingsNavigator.shared.show(.init(pane:.skills,skill:initial),using:openSettings)
+        SettingsNavigator.shared.show(.init(pane:.plugins,skill:initial),using:openSettings)
     }
 
     private var topToolbar: some View {
@@ -637,7 +611,7 @@ struct InputView: View {
                                     Spacer()
                                     Button("Edit prompt…") {
                                         writingOptions = false
-                                        SettingsNavigator.shared.show(.init(pane:.skills,skill:skill),using:openSettings)
+                                        SettingsNavigator.shared.show(.init(pane:.plugins,skill:skill),using:openSettings)
                                     }.buttonStyle(.link)
                                 }
                                 switch skill.id {
@@ -807,12 +781,11 @@ struct InputView: View {
     }
 
     @ViewBuilder private var completions: some View {
-            if completing { codexList }
-            else if showPalette { skillList }
+            if completing { pluginList }
     }
 
     private var inputBlock: some View {
-        let expandable = !viewModel.standard && viewModel.lanes.isEmpty && !hasResult && !showPalette && !completing && session.retry == nil
+        let expandable = !viewModel.standard && viewModel.lanes.isEmpty && !hasResult && !completing && session.retry == nil
         return ZStack(alignment: .topLeading) {
             RicherTextEditor(
                 text: $viewModel.inputText,
@@ -826,33 +799,23 @@ struct InputView: View {
                 },
                 onEscape: {
                     if completing { composer.dismiss() }
-                    else if showPalette {
-                        showPalette = false
-                    } else if !viewModel.standard && !session.running && !viewModel.parallelBusy {
+                    else if !viewModel.standard && !session.running && !viewModel.parallelBusy {
                         viewModel.hide()
                     }
                 },
                 onDown: nativeAgent && !completing ? nil : {
-                    if nativeAgent {
-                        composer.index = (composer.index + 1) % max(1,composer.rows.count)
-                        return
-                    }
-                    highlighted = showPalette ? (highlighted + 1) % max(1, min(choices.count, 9)) : 0
-                    showPalette = true
+                    if completing { composer.index = (composer.index + 1) % max(1,composer.rows.count) }
+                    else { refreshCompletion(browse:true) }
                 },
                 onCompletion: complete,
-                onCaret: nativeAgent ? { editor in
+                onCaret: { editor in
                     composer.editor = editor
                     refreshCompletion()
-                } : nil,
+                },
                 wantsNavigation: completing,
                 onUp: {
-                    if completing {
-                        composer.index = max(0,composer.index - 1)
-                        return true
-                    }
-                    guard showPalette else { return false }
-                    highlighted = max(0, highlighted - 1)
+                    guard completing else { return false }
+                    composer.index = max(0,composer.index - 1)
                     return true
                 }
             )

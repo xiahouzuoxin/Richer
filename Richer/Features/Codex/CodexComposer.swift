@@ -25,7 +25,7 @@ struct CodexToken: Equatable {
 
 struct CodexSuggestion: Identifiable {
     enum Action {
-        case command(String), file(String), skill(CodexSkill), richer(Skill), attach
+        case command(String), file(String), skill(CodexSkill), richer(Skill), plugin(UUID), attach
     }
     let title: String
     let detail: String
@@ -42,6 +42,28 @@ struct CodexSuggestion: Identifiable {
         ("copy","Copy result"),("clear","New task"),("help","Terminal")
     ].map { name, hint in
         Self(title:"/" + name,detail:String(localized:String.LocalizationValue(hint)),symbol:"command",action:.command(name))
+    }
+
+    // Only enumerate installed metadata. Discovery and grants belong to Run.
+    static func plugins(_ token: CodexToken, skills: [Skill], servers: [MCPServer]) -> [Self] {
+        let query = token.query
+        func matches(_ name: String) -> Bool {
+            query.isEmpty || name.localizedCaseInsensitiveContains(query) ||
+                name.replacingOccurrences(of:" ",with:"-").localizedCaseInsensitiveContains(query)
+        }
+        let marker = String(token.marker)
+        var result = [Self]()
+        for skill in skills where skill.enabled && (matches(skill.name) || matches(skill.displayName) ||
+            (skill.builtin && skill.id.hasPrefix(query.lowercased()))) {
+            result.append(Self(title:marker + skill.displayName.replacingOccurrences(of:" ",with:"-"),
+                               detail:String(localized:"Skill"),symbol:skill.symbol,action:.richer(skill)))
+        }
+        for server in servers where server.available && (matches(server.name) || matches(server.displayName)) {
+            result.append(Self(title:marker + server.displayName.replacingOccurrences(of:" ",with:"-"),
+                               detail:String(localized:"Tool plugin"),symbol:server.plugin?.icon ?? "puzzlepiece.extension",
+                               action:.plugin(server.id)))
+        }
+        return result
     }
 
     static func files(in folder: Material, query: String) async throws -> [Self] {
@@ -79,9 +101,11 @@ struct CodexSuggestion: Identifiable {
         index = 0
     }
 
-    func update(_ text: String, selection: NSRange, folder: Material?, engine:AgentEngine = .codex, skills:[Skill] = []) {
-        guard let next = CodexToken.parse(text,selection:selection) else { dismiss(); return }
-        if engine != .codex && next.marker == "$" { dismiss(); return }
+    func update(_ text: String, selection: NSRange, folder: Material?, engine:AgentEngine = .codex,
+                skills:[Skill] = [], servers: @autoclosure () -> [MCPServer] = [], browse:Bool = false) {
+        let parsed = browse ? CodexToken(marker:"/",query:"",range:NSRange(location:selection.location,length:0))
+                            : CodexToken.parse(text,selection:selection)
+        guard let next = parsed, !(engine == .richer && next.marker == "@") else { dismiss(); return }
         guard next != token || snapshot != text || rootID != folder?.id else { return }
         dismiss()
         rootID = folder?.id
@@ -92,25 +116,26 @@ struct CodexSuggestion: Identifiable {
             rows = [.init(title:String(localized:"Choose a workspace…"),detail:"",symbol:"folder.badge.plus",action:.attach)]
             return
         }
-        if next.marker == "/" {
-            rows = CodexSuggestion.commands.filter { query.isEmpty || $0.title.dropFirst().hasPrefix(query.lowercased()) }
-            if engine != .codex {
-                rows = rows.filter { ["/mention","/new","/clear","/history","/copy","/resume","/help","/model"].contains($0.title) }
-            }
-            for skill in skills where skill.enabled && skill.id != "dictionary" {
-                let label = skill.displayName.replacingOccurrences(of:" ",with:"-")
-                if query.isEmpty || label.localizedCaseInsensitiveContains(query) || skill.id.hasPrefix(query) {
-                    rows.append(.init(title:"/" + label,detail:"Richer",symbol:skill.symbol,action:.richer(skill)))
+        if next.marker != "@" {
+            if next.marker == "$", query.first?.isNumber == true && query.allSatisfy({ $0.isNumber || "., ".contains($0) }) { dismiss(); return }
+            rows = CodexSuggestion.plugins(next,skills:skills,servers:servers())
+            if next.marker == "/" && engine != .richer {
+                let commands = CodexSuggestion.commands.filter { row in
+                    (query.isEmpty || row.title.dropFirst().hasPrefix(query.lowercased())) &&
+                    (engine == .codex || ["/mention","/new","/clear","/history","/copy","/resume","/help","/model"].contains(row.title))
                 }
+                // Preserve exact CLI commands even if a user installed a namesake.
+                let exact = "/" + query.lowercased()
+                rows = commands.filter { $0.title == exact } + rows + commands.filter { $0.title != exact }
             }
-            if rows.isEmpty { dismiss() }
-            return
+            if next.marker == "/" || engine != .codex {
+                if rows.isEmpty { dismiss() }
+                return
+            }
         }
         let url = folder?.directory ?? CodexServer.workspace
         func appendSkills(_ skills: [CodexSkill]) {
-            let names = Set(rows.map(\.title))
             rows += skills.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
-                .filter { !names.contains(String(next.marker) + $0.name) }
                 .map { .init(title:String(next.marker) + $0.name, detail:"Codex", symbol:"sparkles", action:.skill($0)) }
         }
         if next.marker != "@", let cached, cached.0 == url { appendSkills(cached.1); return }

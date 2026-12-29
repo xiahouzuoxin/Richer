@@ -14,7 +14,11 @@ private struct MCPRegistry: DynamicProperty {
 
 struct PluginSettings: View {
     let addServer: Bool
-    init(addServer: Bool = false, discover: Bool = false) {
+    @State private var skill: Skill?
+    let trySkill: ((Skill) -> Void)?
+    init(addServer: Bool = false, discover: Bool = false, skill: Skill? = nil, trySkill: ((Skill) -> Void)? = nil) {
+        _skill = State(initialValue:skill)
+        self.trySkill = trySkill
         self.addServer = addServer
         _discover = State(initialValue:discover)
     }
@@ -27,7 +31,6 @@ struct PluginSettings: View {
     @State private var importing = false
     @State private var installingSkill = false
     @Environment(Coordinator.self) private var coordinator
-    @Environment(\.openSettings) private var openSettings
     @AppStorage(TaskRuntime.approvalsKey) private var automaticApprovals = true
     @State private var setup: MCPServer?
     @State private var connecting: MCPServer?
@@ -143,12 +146,62 @@ struct PluginSettings: View {
     }
 
     var body: some View {
+        if let skill {
+            SkillEditor(library:coordinator.skills, store:coordinator.providerStore, initial:skill,
+                        close:{ self.skill = nil }, trySkill:trySkill).id(skill.id)
+        } else {
+            installedAndDiscover
+        }
+    }
+
+    private var addPlugin: some View {
+        Menu {
+            Button("Add skill…") { discover = false; skill = Skill(name:"") }
+            Button("Install skill from URL or file…") { installingSkill = true }
+            Divider()
+            Button("Add MCP server…") { editing = MCPServer() }.disabled(!registry.valid)
+            Button("Import MCP connections…") { importing = true }.disabled(!registry.valid)
+        } label: { Label("Add plugin",systemImage:"plus") }.fixedSize().disabled(busy != nil)
+    }
+
+    private var skillRows: some View {
+        Section("Skills") {
+            ForEach(coordinator.skills.list) { item in
+                HStack(spacing:10) {
+                    Image(systemName:item.symbol).font(.title3).frame(width:24).foregroundStyle(.tint)
+                    Button {
+                        skill = item
+                    } label: {
+                        VStack(alignment:.leading,spacing:3) {
+                            Text(verbatim:item.displayName).fontWeight(.medium)
+                            if let summary = item.summary {
+                                Text(verbatim:summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Toggle("Enabled",isOn:Binding(get:{ item.enabled },set:{ enabled in
+                        var updated = item
+                        updated.enabled = enabled
+                        coordinator.skills.save(updated)
+                    })).toggleStyle(SettingsSwitch()).controlSize(.mini).accessibilityLabel(Text(verbatim:item.displayName))
+                    Button { skill = item } label: { Image(systemName:"chevron.right") }
+                        .buttonStyle(.borderless).help("Edit").accessibilityLabel("Edit")
+                }.padding(.vertical,4)
+            }.onMove(perform:coordinator.skills.move)
+        }
+    }
+
+    private var installedAndDiscover: some View {
         Form {
-            Section {
+            HStack {
                 Picker("Plugins",selection:$discover) {
                     Text("Installed").tag(false)
                     Text("Discover").tag(true)
                 }.pickerStyle(.segmented).labelsHidden().disabled(busy != nil)
+                addPlugin
+            }
+            if !discover { skillRows }
+            Section {
                 if !registry.valid {
                     Text("Could not read saved connections. Changes are disabled.").foregroundStyle(.red)
                 } else if discover {
@@ -170,6 +223,8 @@ struct PluginSettings: View {
                 } else {
                     ForEach(registry.servers) { installedRow($0) }
                 }
+            } header: {
+                if !discover { Text("Tools") }
             } footer: {
                 Text("Agents choose enabled tools when needed. Check the destination before sharing private information.")
                 if !discover && registry.servers.contains(where:{ $0.deferredDriver || $0.plugin == .browser }) {
@@ -194,16 +249,7 @@ struct PluginSettings: View {
                     }
                 }
             }
-            if registry.valid {
-                Section {
-                    Menu {
-                        Button("Add MCP server…") { editing = MCPServer() }
-                        Button("Import MCP connections…") { importing = true }
-                        Button("Install skill…") { installingSkill = true }
-                    } label: { Label("Add plugin",systemImage:"plus") }.fixedSize().disabled(busy != nil)
-                    if !error.isEmpty { Text(verbatim:error).foregroundStyle(.red).textSelection(.enabled) }
-                }
-            }
+            if !error.isEmpty { Text(verbatim:error).foregroundStyle(.red).textSelection(.enabled) }
         }.formStyle(.grouped).tint(.blue)
         .onAppear { if addServer && registry.valid { editing = MCPServer() } }
         .onDisappear { job?.cancel() }
@@ -244,7 +290,9 @@ struct PluginSettings: View {
         }
         .sheet(isPresented:$installingSkill) {
             SkillInstaller(library:coordinator.skills) { skill in
-                SettingsNavigator.shared.show(.init(pane:.skills,skill:skill),using:openSettings)
+                installingSkill = false
+                discover = false
+                self.skill = skill
             }
         }
         .sheet(item: $editing) { server in
@@ -470,7 +518,7 @@ struct MCPTools: View {
             } else {
                 Button("Add MCP server…") {
                     dismiss()
-                    SettingsNavigator.shared.show(.init(pane:.mcp,addServer:true),using:openSettings)
+                    SettingsNavigator.shared.show(.init(pane:.plugins,addServer:true),using:openSettings)
                 }
             }
             if !error.isEmpty { Text(verbatim: error).foregroundStyle(.red).lineLimit(3).textSelection(.enabled) }

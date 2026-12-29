@@ -58,7 +58,7 @@ extension InputViewModel {
             return
         }
         clearLanes()
-        if session.routing.automatic || session.skill.id == "dictionary" {
+        if session.routing.pluginID != nil || session.routing.automatic || session.skill.id == "dictionary" {
             session.skill = skill
             session.routing = TaskRouting()
         } else if session.skill.id == skill.id {
@@ -105,6 +105,7 @@ extension InputViewModel {
     func continueWith(_ lane: RunLane) {
         guard !parallelBusy else { return }
         select(lane.session.skill)
+        session.routing.pluginID = lane.session.routing.pluginID
         clearModels()
         session.override = lane.model
         session.focus(lane.session)
@@ -143,6 +144,7 @@ extension InputViewModel {
             for model in models {
                 let lane = RunLane(source: session, skill: skill, model: model)
                 lane.session.sharedText = sharedText
+                lane.session.routing.pluginID = session.routing.pluginID
                 if skill.id == Skill.automatic.id {
                     lane.session.skill = .free
                     lane.session.routing = TaskRouting(automatic: true)

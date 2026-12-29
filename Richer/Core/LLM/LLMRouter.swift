@@ -110,6 +110,8 @@ final class ProviderStore {
     var activeProviderID: UUID?
 
     private let storageKey = "richer.providers.v1"
+    private let dictionaryKey = "richer.defaultEudicID"
+    private(set) var defaultEudicID: UUID?
     private let activeKey = "richer.activeProviderID.v1"
 
     private let defaults: UserDefaults
@@ -155,6 +157,7 @@ final class ProviderStore {
 
     func add(_ provider: ProviderConfig) {
         providers.append(provider)
+        if provider.kind == .eudic && defaultEudicID == nil { defaultEudicID = provider.id }
         if activeProviderID == nil { activeProviderID = provider.id }
         save()
     }
@@ -180,7 +183,17 @@ final class ProviderStore {
         update(saved)
     }
 
+    // Keep a dictionary entry point even for older installs that removed it.
+    // Showing this placeholder never changes the active model or reads Keychain.
+    let eudicSetup = ProviderConfig(id:UUID(),kind:.eudic,label:String(localized:"Eudic (欧路词典)"),
+                                    baseURL:ProviderConfig.defaultBaseURL(for:.eudic),defaultModel:"",keychainKeyId:nil)
+    func canRemove(_ id: UUID) -> Bool {
+        guard let config = providers.first(where:{ $0.id == id }) else { return false }
+        return config.kind != .eudic || (config.id != defaultEudicID && providers.contains { $0.kind == .eudic && $0.id != id })
+    }
+
     func remove(_ id: UUID) {
+        guard canRemove(id) else { return }
         let account = providers.first { $0.id == id }?.keychainKeyId
         providers.removeAll { $0.id == id }
         if let account, !providers.contains(where: { $0.keychainKeyId == account }) {
@@ -246,6 +259,9 @@ final class ProviderStore {
         if let data = defaults.data(forKey: storageKey),
            let decoded = try? JSONDecoder().decode([ProviderConfig].self, from: data) {
             providers = decoded
+            let id = defaults.string(forKey:dictionaryKey).flatMap(UUID.init(uuidString:))
+            defaultEudicID = (decoded.first { $0.kind == .eudic && $0.id == id } ??
+                              decoded.first { $0.kind == .eudic })?.id
         }
         if let activeRaw = defaults.string(forKey: activeKey), let uuid = UUID(uuidString: activeRaw) {
             activeProviderID = uuid
@@ -256,6 +272,7 @@ final class ProviderStore {
         if let data = try? JSONEncoder().encode(providers) {
             defaults.set(data, forKey: storageKey)
         }
+        if let defaultEudicID { defaults.set(defaultEudicID.uuidString,forKey:dictionaryKey) }
         if let id = activeProviderID {
             defaults.set(id.uuidString, forKey: activeKey)
         } else {

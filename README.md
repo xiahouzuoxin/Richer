@@ -35,9 +35,11 @@ Use the expand button to keep working in the same chat. **Switching windows pres
 
 You can send a follow-up while an answer streams. Richer queues messages in order and forwards compatible follow-ups to a running CLI agent. Use the stop button to interrupt a task. Closing the standard window lets it continue in the background while Richer is running.
 
-### Skills and models
+### Plugins and models
 
-Type **/** to choose a skill, or pick **Auto-select skill** to let the model choose. In **Settings → Skills**, edit a prompt, set a shortcut or choose **Install skill**. Richer accepts a local file or directory, a direct HTTPS link to `SKILL.md` or a GitHub file or directory URL. Review the instructions before installing. Richer imports the instructions without running scripts from the skill package.
+Type **/** at the start of a message or **$** at the cursor to find enabled plugins. Choose a skill to apply its instructions, or pick a tool plugin to limit the available Richer tool connections to that plugin. Select **Ask** to return to automatic tool discovery. Tool calls still use your approval settings. CLI agents keep their own commands and tools.
+
+In **Settings → Plugins → Installed**, open a skill to edit its prompt, shortcut and input options. Translate, Refine, Reply and Dictionary can be disabled but cannot be removed. The default Eudic entry stays available in Providers. Use **Add plugin → Add skill** to start from scratch or **Install skill from URL or file** to import instructions. Richer accepts a local file or directory, a direct HTTPS link to `SKILL.md` or a GitHub file or directory URL. Review the instructions before installing. Richer imports the instructions without running scripts from the skill package.
 
 ![Richer floating window with two skills and two models selected for four runs](image/parallel.png)
 
@@ -76,7 +78,7 @@ Drag files onto the window or menu bar icon, click **＋**, paste with **⌘V** 
 
 Fresh installs enable **Search & read the web**, **Browser automation**, **Cua Driver** and **Local Shell**. Upgrades preserve your choices. Browser and desktop helpers download only when needed. **Search & read the web** uses [Parallel](https://docs.parallel.ai/integrations/agent-frameworks) for public queries and pages. Requests go to Parallel and anonymous usage has rate limits. **Browser automation** downloads a verified [agent-browser](https://github.com/vercel-labs/agent-browser) binary and can open a visible tab in your own Chrome. Background interactions use an isolated session for one site per turn. **Apple Shortcuts** exposes only the shortcuts you select.
 
-Use **Installed** to disable or remove a plugin. Existing MCP connections and their credentials stay in place. **Add plugin** also accepts HTTPS server definitions from a local or remote mcp.json file. Install reusable instructions from SKILL.md and manage them under **Skills**.
+Use **Installed** to disable or remove a plugin. Existing MCP connections and their credentials stay in place. **Add plugin** also accepts HTTPS server definitions from a local or remote mcp.json file. Manage imported skills and tool connections together under **Installed**.
 
 **Approve for me** is on by default in **Settings → Plugins → Installed**. The current model independently reviews each proposed call against the request, recent context, target and risk. High-risk and uncertain calls need confirmation. CLI agents manage their native permissions. When they use a Richer plugin, the same setting applies and the default Richer model handles review.
 

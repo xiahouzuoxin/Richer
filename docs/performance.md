@@ -277,3 +277,38 @@ One run per build replayed four real sessions. The largest transcript had three 
 The resize CPU difference is too small to claim an improvement. Closed footprints in this run are higher than in the earlier allocator pass for both binaries. The cause has not been isolated. Two attempts at foreground window regression stopped at the Settings key-window assertion with the console locked. Rerun the original focus check before installing.
 
 The final candidate passed 156 checks in the independently runnable suites (97 agent and input, 49 local state and plugins, 3 writing, 2 provider, 3 Settings navigation, 2 speech). These runs do not replace the full foreground scenario. Both arm64 binaries and the signed Release bundle verified. The candidate occupied 6,812 KiB on disk compared with 6,796 KiB for the installed version.
+
+## Foreground resize follow-up on Apple Silicon
+
+A same-window diagnostic toggled AppKit frame autosaving, keeping the transcript and sidebar in place. Five 60-event sweeps including settling took 1,076 and 1,053 ms of CPU with autosave, 417 and 408 ms without it, and 1,064 ms after re-enabling it. This isolated the main cost of scripted window resizing in this app. Native mouse drags may have different event timing.
+
+The workspace still reads and writes the AppKit RicherWorkspace record. It saves changed geometry on drag completion, loss of focus, before entering full screen and on release (including switching modes and normal termination). Intermediate frames and full-screen transitions are excluded. The last eight short messages can stay ready within the existing byte budget. At the end of a live resize the existing off-main allocator cleanup is coalesced and runs once after the transcript reflows. No polling or raster snapshots are used.
+
+Both the installed baseline (8a5c68d) and final revision used the updated optimized harness, the same machine and --transcript --distinct. The three-run medians below were taken with the screen unlocked, without concurrent builds. An intermediate candidate was tested between the baseline and final series. The test includes 180 turns, twelve 80-row tables and 60 events per phase. The settled resize row includes final frame persistence and a 300 ms settling interval. Paced intervals include a 16 ms yield. Memory is physical footprint at phase end.
+
+| Phase | CPU ms before → after | Paced p95 ms before → after | MiB before → after |
+| --- | ---: | ---: | ---: |
+| Resize | 1059 → 413 | 32.93 → 22.80 | 43.6 → 43.8 |
+| Resize including settling | 1082 → 443 | | 48.1 → 48.5 |
+| Scroll and reverse | 254 → 230 | 17.27 → 17.27 | 55.2 → 55.6 |
+| Continuous scroll | 497 → 412 | 21.29 → 20.00 | 56.5 → 55.3 |
+
+Settled resize footprint was 51.0 MiB in the intermediate candidate. The final median remains 351 KiB above the installed baseline. After streaming, median footprint was 47.7 → 47.3 MiB. The benchmark process sampled 0.054% → 0.074% idle CPU over short windows. CPU and wakeups are indirect indicators and do not measure battery draw.
+
+The two builds each ran three foreground replays of four real sessions, alternating the build order. Each process exercised the largest decoded transcript three times and the session with most turns once. The figures pool the nine or three measurements per build respectively.
+
+| Read-only local history | Before | After |
+| --- | ---: | ---: |
+| Largest transcript, resize CPU | 585 ms | 403 ms |
+| Largest transcript, round trip CPU | 178 ms | 167 ms |
+| Largest transcript, post-resize footprint | 83.1 MiB | 84.2 MiB |
+| Most turns, resize CPU | 625 ms | 400 ms |
+| Most turns, round trip CPU | 170 ms | 132 ms |
+| Most turns, post-resize footprint | 39.9 MiB | 40.3 MiB |
+| CPU for three session changes | 348 ms | 352 ms |
+| Six seconds after close | 36.3 MiB | 36.2 MiB |
+| Reopen through first synchronous display | 561 ms | 554 ms |
+
+Resize CPU improved consistently. There is still a small memory difference after resizing. Reopen times ranged from 355 to 563 ms before and 530 to 598 ms after. These samples cannot establish a change in reopen or switching performance.
+
+All 198 checks passed on the unlocked Mac, including Settings focus, IME composition, simulated fullscreen transition protection and restoration of the final frame across window modes. The signed Apple Silicon Release was installed and restarted normally. Its single process settled at 14.3 MiB. A ten-second idle sample reported 0.0% CPU and zero idle wakeups. The installed executable matched the build, SQLite quick_check succeeded and both binaries verified as arm64.

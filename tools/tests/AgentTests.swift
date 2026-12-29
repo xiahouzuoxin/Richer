@@ -1034,11 +1034,18 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             ime.setMarkedText("ni",selectedRange:NSRange(location:2,length:0),replacementRange:NSRange(location:end,length:0))
             precondition(ime.hasMarkedText() && ime.inputContext != nil)
             let originalFrame = standard.frame
+            precondition(standard.frameAutosaveName.isEmpty)
+            let endResize = Notification(name:NSWindow.didEndLiveResizeNotification, object:standard)
+            let frameKey = "NSWindow Frame RicherWorkspace"
+            coordinator.inputController.windowDidEndLiveResize(endResize)
+            let previousFrameRecord = UserDefaults.standard.string(forKey:frameKey)
+            precondition(previousFrameRecord != nil)
             for offset in [40, 80, 20, 0] {
                 var frame = originalFrame
                 frame.size.width += CGFloat(offset)
                 standard.setFrame(frame, display:true)
                 precondition(standard.firstResponder === ime && ime.hasMarkedText())
+                precondition(UserDefaults.standard.string(forKey:frameKey) == previousFrameRecord)
             }
             try await Task.sleep(for:.milliseconds(120))
             precondition(ime.hasMarkedText() && abs(editorHost.frame.maxX - split.bounds.maxX) < 1)
@@ -1090,6 +1097,18 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(editorHost.bounds.width > 900, "Collapsed sidebar")
             draftVM.toggleSidebar()
             precondition(abs(split.subviews[0].frame.width - target) < 2, "Restored divider")
+            var finalFrame = standard.frame
+            finalFrame.size.width -= 36
+            standard.setFrame(finalFrame,display:true)
+            coordinator.inputController.windowWillEnterFullScreen(endResize)
+            let beforeFullScreen = UserDefaults.standard.string(forKey:frameKey)
+            precondition(beforeFullScreen != previousFrameRecord)
+            standard.setFrame(originalFrame,display:true)
+            coordinator.inputController.windowDidEndLiveResize(endResize)
+            precondition(UserDefaults.standard.string(forKey:frameKey) == beforeFullScreen)
+            coordinator.inputController.windowDidFailToEnterFullScreen(standard)
+            finalFrame.size.width += 14
+            standard.setFrame(finalFrame,display:true)
             draftVM.switchWindow()
             precondition(coordinator.inputController.panel?.contentView === editorHost && coordinator.inputController.window == nil)
             precondition(draftVM.session.chat.id == preserved, "Switch changed the session")
@@ -1106,6 +1125,10 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             slowSession.prepare(pendingVM,context:container.mainContext,clearDraft:true)
             precondition(slowSession.running,slowSession.error ?? "no running session")
             coordinator.openStandardWindow()
+            guard let reopened = coordinator.inputController.window else { fatalError("Missing workspace") }
+            precondition(abs(reopened.frame.width - finalFrame.width) < 2 && abs(reopened.frame.height - finalFrame.height) < 2,
+                         "Workspace did not restore the last windowed size")
+            print("PASS: intermediate sizes skipped, fullscreen transition guarded, final size restored across modes")
             if let editor = coordinator.inputController.window?.initialFirstResponder as? NSTextView {
                 editor.doCommand(by:#selector(NSResponder.cancelOperation(_:)))
             } else { preconditionFailure("Missing editor while running") }

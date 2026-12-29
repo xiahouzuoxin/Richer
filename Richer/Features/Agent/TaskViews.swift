@@ -187,7 +187,7 @@ private struct TranscriptScroll: View, Equatable {
     static func liveTail(_ turns:[ChatSession.Turn]) -> Int {
         var remaining = 12000
         var count = 0
-        for turn in turns.suffix(6).reversed() {
+        for turn in turns.suffix(8).reversed() {
             remaining -= turn.answer.utf8.count + turn.question.utf8.count
             if count >= 2 && (remaining < 0 || turn.answer.utf8.count > 3000
                 || turn.inputs?.isEmpty == false || turn.pictures?.isEmpty == false) { break }

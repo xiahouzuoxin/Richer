@@ -84,6 +84,9 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     weak var coordinator: Coordinator?
     private var sidebar: NSView?
     private var workspace: NSSplitView?
+    private static let workspaceFrame = "RicherWorkspace"
+    private var savedFrame: NSRect?
+    private var changingSpace = false
     private static let widthKey = "richer.chatSidebarWidth"
     private var sidebarWidth: CGFloat = {
         let saved = UserDefaults.standard.double(forKey: InputWindowController.widthKey)
@@ -325,7 +328,9 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             win.collectionBehavior = [.managed, .participatesInCycle, .fullScreenPrimary]
             win.contentMinSize = NSSize(width:810,height:440)
             win.center()
-            win.setFrameAutosaveName("RicherWorkspace")
+            // Use the existing AppKit record without enabling a write on every
+            // intermediate size. The standard window is also closed on app quit.
+            win.setFrameUsingName(Self.workspaceFrame)
             win.restoreVisibleFrame()
             let list = NSHostingView(rootView: SessionSidebar(state:browser).environment(coordinator).modelContainer(container))
             list.sizingOptions = []
@@ -353,7 +358,37 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         editor.inputContext?.invalidateCharacterCoordinates()
     }
 
+    private func saveWorkspaceFrame() {
+        guard let window, !changingSpace, !window.styleMask.contains(.fullScreen),
+              !window.isMiniaturized, window.frame != savedFrame else { return }
+        window.saveFrame(usingName: Self.workspaceFrame)
+        savedFrame = window.frame
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard let window, notification.object as? NSWindow === window,
+              !changingSpace, !window.styleMask.contains(.fullScreen) else { return }
+        saveWorkspaceFrame()
+        // The transcript finishes reflow after the drag. Coalesce with pending
+        // window cleanup and return idle allocator pages off the UI thread.
+        scheduleMemoryRelief(after: .milliseconds(160))
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        if let window, notification.object as? NSWindow === window, !window.inLiveResize {
+            saveWorkspaceFrame()
+        }
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        saveWorkspaceFrame()
+        changingSpace = true
+    }
+
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { changingSpace = false }
+
     func windowDidExitFullScreen(_ notification: Notification) {
+        changingSpace = false
         let action = afterFullScreen
         afterFullScreen = nil
         action?()
@@ -362,6 +397,9 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     func windowDidFailToExitFullScreen(_ window: NSWindow) { afterFullScreen = nil }
 
     private func releaseWindow() {
+        saveWorkspaceFrame()
+        savedFrame = nil
+        changingSpace = false
         afterFullScreen = nil
         window?.delegate = nil
         window?.initialFirstResponder = nil
@@ -436,11 +474,11 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         scheduleMemoryRelief()
     }
 
-    func scheduleMemoryRelief() {
+    func scheduleMemoryRelief(after delay: Duration = .milliseconds(300)) {
         // Let AppKit finish releasing backing stores before returning idle heap pages.
         relief?.cancel()
         relief = Task.detached(priority:.utility) {
-            do { try await Task.sleep(for:.milliseconds(300)) } catch { return }
+            do { try await Task.sleep(for:delay) } catch { return }
             _ = malloc_zone_pressure_relief(nil, 0)
         }
     }

@@ -482,6 +482,7 @@ private struct StreamFixture: LLMClient {
                 try await Task.sleep(for:.milliseconds(16))
             }
             window.setContentSize(originalSize)
+            window.delegate?.windowDidEndLiveResize?(Notification(name:NSWindow.didEndLiveResizeNotification,object:window))
             try await Task.sleep(for:.milliseconds(300))
             print("history_resize_ms",(cpu()-start)/1000000,"pass",pass,"KiB",footprint())
             guard views(root).contains(where:{ ($0.documentView?.frame.height ?? 0) > 3000 }) else {
@@ -515,6 +516,9 @@ private struct StreamFixture: LLMClient {
                 distance = max(distance,abs(clip.bounds.minY-origin))
             }
             window.setContentSize(originalSize)
+            if phase == "resize" {
+                window.delegate?.windowDidEndLiveResize?(Notification(name:NSWindow.didEndLiveResizeNotification,object:window))
+            }
             try await Task.sleep(for:.milliseconds(300))
             print("longest",phase,"cpu_ms",(cpu()-start)/1000000,"KiB",footprint(),"distance",Int(distance))
             if phase == "wheel" && distance < 10 { throw TaskIssue("Longest chat did not move") }
@@ -611,8 +615,13 @@ private struct StreamFixture: LLMClient {
             if let event = CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,wheel1:delta,wheel2:0,wheel3:0),
                let wheel = NSEvent(cgEvent:event) { scroll.scrollWheel(with:wheel) }
         }
+        let resizeStart = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
         try await sample("resize") { window.setContentSize(NSSize(width:990+abs($0%30-15)*10,height:720)) }
+        // Programmatic frame changes omit AppKit's end-of-drag notification.
+        window.delegate?.windowDidEndLiveResize?(Notification(name:NSWindow.didEndLiveResizeNotification,object:window))
         try await Task.sleep(for:.milliseconds(300))
+        print("settled resize cpu_ms",(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)-resizeStart)/1000000,
+              "footprint_KiB",footprint())
         guard abs(document.bounds.maxY-clip.bounds.maxY) < 60 else { throw TaskIssue("Lost bottom anchor") }
         try await sample("scroll") { wheel($0 < 30 ? 160 : -160) }
         try await sample("long scroll") { _ in wheel(225) }

@@ -75,7 +75,7 @@ struct SettingsScene: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(minWidth: 830, idealWidth: 960, maxWidth: .infinity, minHeight: 460, idealHeight: 660, maxHeight: .infinity)
-        .richerSurface()
+        .scrollContentBackground(.hidden).richerTheme()
         .background(SettingsChrome())
         .onChange(of:navigator.pending?.id, initial:true) { _, id in
             guard id != nil, let request = navigator.consume() else { return }
@@ -100,8 +100,9 @@ struct SettingsChrome: NSViewRepresentable {
     @MainActor static func configure(_ window: NSWindow) {
         guard window.styleMask.contains(.titled) else { return }
         if !window.styleMask.contains(.fullSizeContentView) { window.styleMask.insert(.fullSizeContentView) }
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        // The settings surface is solid. Let AppKit fill it behind the native scroll views.
+        window.backgroundColor = AppAppearance.paper
+        window.isOpaque = true
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
     }

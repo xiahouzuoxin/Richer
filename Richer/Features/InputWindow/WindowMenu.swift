@@ -63,7 +63,7 @@ extension View {
     func windowPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge = .bottom,
                                      @ViewBuilder content: @escaping () -> Content) -> some View {
         popover(isPresented: isPresented, arrowEdge: arrowEdge) {
-            content().background(MenuWindowLayer()).background(PanelScrollHost())
+            content().background(MenuWindowLayer())
         }
     }
 }

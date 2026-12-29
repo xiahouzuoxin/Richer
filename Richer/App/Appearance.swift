@@ -55,8 +55,7 @@ extension View {
     func richerTheme() -> some View { modifier(WindowTheme()) }
 
     func richerSurface() -> some View {
-        scrollContentBackground(.hidden).background { RicherSurface().ignoresSafeArea() }
-            .background(PanelScrollHost()).richerTheme()
+        scrollContentBackground(.hidden).background { RicherSurface().ignoresSafeArea() }.richerTheme()
     }
 }
 

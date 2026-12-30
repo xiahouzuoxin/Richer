@@ -38,6 +38,9 @@ struct ChatMessage: Sendable, Equatable {
 }
 
 struct LLMRequest: Sendable {
+    // Local-only span. System, current user and reference messages never enter it.
+    var historyStart = 1
+    var historyCount = 0
     let model: String
     var messages: [ChatMessage]
     let temperature: Double
@@ -104,6 +107,7 @@ struct ToolExchange: Sendable {
     let call: FunctionCall
     var output: String
     var failed = false
+    var sameResponse = false
 }
 
 protocol LLMClient: Sendable {
@@ -213,28 +217,73 @@ extension LLMRequest {
     private func toolMessages(_ format: WireFormat) -> [[String: Any]] {
         var rows = [[String: Any]]()
         rows.reserveCapacity(exchanges.count * 2)
-        for exchange in exchanges {
-            let call = exchange.call
-            // Chat and Responses accept the original JSON string.
-            func argumentsObject() -> Any {
-                (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8))) ?? [:]
+        var first = 0
+        while first < exchanges.count {
+            var end = first + 1
+            while end < exchanges.count && exchanges[end].sameResponse { end += 1 }
+            let group = exchanges[first..<end]
+            first = end
+            func arguments(_ call: FunctionCall) -> Any {
+                (try? JSONSerialization.jsonObject(with:Data(call.arguments.utf8))) ?? [:]
             }
             switch format {
             case .responses:
-                rows.append(["type":"function_call","call_id":call.id,"name":call.name,"arguments":call.arguments])
-                rows.append(["type":"function_call_output","call_id":call.id,"output":exchange.output])
+                for item in group {
+                    rows.append(["type":"function_call","call_id":item.call.id,"name":item.call.name,"arguments":item.call.arguments])
+                }
+                for item in group {
+                    rows.append(["type":"function_call_output","call_id":item.call.id,"output":item.output])
+                }
             case .claude:
-                rows.append(["role":"assistant","content":[["type":"tool_use","id":call.id,"name":call.name,"input":argumentsObject()]]])
-                rows.append(["role":"user","content":[["type":"tool_result","tool_use_id":call.id,"content":exchange.output,"is_error":exchange.failed]]])
+                let calls: [[String:Any]] = group.map {
+                    ["type":"tool_use","id":$0.call.id,"name":$0.call.name,"input":arguments($0.call)]
+                }
+                let results: [[String:Any]] = group.map {
+                    ["type":"tool_result","tool_use_id":$0.call.id,"content":$0.output,"is_error":$0.failed]
+                }
+                rows.append(["role":"assistant","content":calls])
+                rows.append(["role":"user","content":results])
             case .chat, .ollama:
-                let arguments: Any = format == .ollama ? argumentsObject() : call.arguments
-                let function: [String:Any] = ["name":call.name, "arguments":arguments]
-                rows.append(["role":"assistant","content":"","tool_calls":[["id":call.id,"type":"function","function":function]]])
-                var result: [String:Any] = ["role":"tool","content":exchange.output]
-                result[format == .ollama ? "tool_name" : "tool_call_id"] = format == .ollama ? call.name : call.id
-                rows.append(result)
+                let calls: [[String:Any]] = group.map {
+                    let args: Any = format == .ollama ? arguments($0.call) : $0.call.arguments
+                    let function: [String:Any] = ["name":$0.call.name,"arguments":args]
+                    return ["id":$0.call.id,"type":"function","function":function]
+                }
+                rows.append(["role":"assistant","content":"","tool_calls":calls])
+                for item in group {
+                    var result: [String:Any] = ["role":"tool","content":item.output]
+                    result[format == .ollama ? "tool_name" : "tool_call_id"] = format == .ollama ? item.call.name : item.call.id
+                    rows.append(result)
+                }
             }
         }
         return rows
+    }
+}
+
+enum ReasoningEffort: String, CaseIterable, Sendable {
+    case automatic, off, low, medium, high, xhigh, max
+    var title: String {
+        switch self {
+        case .automatic: String(localized:"Model default")
+        case .off: String(localized:"Off")
+        case .low: String(localized:"Low")
+        case .medium: String(localized:"Medium")
+        case .high: String(localized:"High")
+        case .xhigh: String(localized:"Extra high")
+        case .max: String(localized:"Maximum")
+        }
+    }
+
+    enum Wire { case deepseek, chatgpt }
+
+    func apply(to body: inout [String:Any], kind:Wire) {
+        switch kind {
+        case .deepseek:
+            body["thinking"] = ["type": self == .off ? "disabled" : "enabled"]
+            if self != .off && self != .automatic { body["reasoning_effort"] = rawValue }
+        case .chatgpt:
+            if self != .automatic && self != .off { body["reasoning"] = ["effort":rawValue] }
+        }
     }
 }

@@ -4,6 +4,7 @@ struct OpenAICompatibleProvider: LLMClient {
     var supportsTools: Bool { true }
     let baseURL: URL
     let apiKey: String
+    var deepSeekEffort: ReasoningEffort? = nil
     let streaming = StreamingClient()
 
     func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
@@ -20,6 +21,11 @@ struct OpenAICompatibleProvider: LLMClient {
                         if payload == "[DONE]" { complete = true; break }
                         guard let data = payload.data(using: .utf8) else { continue }
                         let event = try calls.read(data,format:.chat,tools:!request.tools.isEmpty)
+                        if let report = request.reportUsage, let usage = event["usage"] as? [String:Any],
+                           let input = usage["prompt_tokens"] as? Int, let output = usage["completion_tokens"] as? Int {
+                            let details = usage["prompt_tokens_details"] as? [String:Any]
+                            report(input,output,details?["cached_tokens"] as? Int ?? 0)
+                        }
                         for part in Self.parts(event) { continuation.yield(part) }
                     }
                     for call in try calls.finish(complete: complete) { continuation.yield(call) }
@@ -47,6 +53,7 @@ struct OpenAICompatibleProvider: LLMClient {
             "max_tokens": req.maxTokens as Any
         ].compactMapValues { $0 is NSNull ? nil : $0 }
 
+        deepSeekEffort?.apply(to:&body,kind:.deepseek)
         if !req.tools.isEmpty { body["tools"] = try req.wireTools(.chat) }
         urlReq.httpBody = try req.encodedBody(body,format:.chat)
         return urlReq

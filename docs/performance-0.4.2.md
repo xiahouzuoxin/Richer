@@ -218,3 +218,9 @@ Six adjacent build pairs ran without concurrent compilation. Each process repeat
 | Nine short messages, 480 pt | +6.5% | 37,081 | 36,873 |
 
 The largest transcript improved in five of six pairs. The nine-turn sample had no tables or multiline answers. It was slower in five pairs. Its CPU result remains open. A future pass should isolate the cost of viewport layout and wheel dispatch without changing the rendering of ordinary messages. The 173 background app PASS records and 13 package tests completed successfully. Actual display refresh, system-wide hotkeys, full-screen input methods and battery discharge were not measured.
+
+### Background comparison
+
+Run `tools/tests/run-native-bench.sh "$products" --background-suite` against each Release build. This compiles the harness once and uses a fresh process for each workload. Supply a third argument with the path of a local history store only for an authorized read-only replay. Do not compare continuous scrolling if the measured distances differ. Record three interleaved runs per build and repeat after other build processes stop.
+
+Agent regressions in AgentTests cover discovery sizes 1, 2, 3, 6, 7 and 12, invalid indices, split protocol markers, bounded correction, grouped replies and context eviction. Compare tool directory bytes separately from actual usage. With `--measure-streams`, providers that supply token counts can report per-request usage. Cached input is a subset of input, not additional tokens. Never log credentials or raw tool payloads in a benchmark.

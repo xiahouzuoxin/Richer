@@ -76,6 +76,21 @@ enum AgentContext {
             request.exchanges[i].output = shorter
             used -= estimate(old) - estimate(shorter)
         }
+        let start = request.historyStart
+        var removed = 0
+        while used > limit && removed < request.historyCount {
+            let i = start + removed
+            guard i < request.messages.count else { break }
+            let count = removed + 1 < request.historyCount && i + 1 < request.messages.count &&
+                request.messages[i+1].role == .assistant ? 2 : 1
+            for message in request.messages[i..<(i+count)] { used -= (message.utf8Count + 2) / 3 + 6 }
+            removed += count
+        }
+        if removed > 0 {
+            request.messages.removeSubrange(start..<(start+removed))
+            request.historyCount -= removed
+        }
+        let protected = max(0, protected - removed)
         var end = protected
         while used > limit && end + 1 < request.messages.count {
             used -= (request.messages[end].utf8Count + 2) / 3 + 6

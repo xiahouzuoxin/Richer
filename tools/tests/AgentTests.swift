@@ -87,6 +87,39 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor static func run() async throws {
+        var multi = LLMRequest(model:"fixture",messages:[.init(role:.user,content:"sample")])
+        for i in 0..<3 {
+            multi.exchanges.append(.init(call:.init(id:"id\(i)",name:"fixture",arguments:"{}"),
+                                         output:"result",failed:i == 1,sameResponse:i == 1))
+        }
+        let wire = multi.wireMessages(.chat)
+        precondition(wire.count == 6 && (wire[1]["tool_calls"] as? [[String:Any]])?.count == 2)
+        precondition(wire[3]["tool_call_id"] as? String == "id1")
+        precondition(multi.wireMessages(.ollama).count == 6 && multi.wireMessages(.claude).count == 5)
+        precondition(multi.wireMessages(.responses)[2]["type"] as? String == "function_call")
+        print("PASS: parallel calls and results preserve one response across four transports")
+        let marker = "<｜DSML｜calls><｜DSML｜invoke name=\"list_tools_3\"></｜DSML｜invoke></｜DSML｜calls>"
+        for i in 1...marker.count { precondition(ToolEnvelope.pending(String(marker.prefix(i)))) }
+        precondition(ToolEnvelope.leaked(marker))
+        precondition(!ToolEnvelope.leaked("Example: " + marker))
+        precondition(!ToolEnvelope.leaked("```xml\n" + marker + "\n```"))
+        precondition(!ToolEnvelope.pending("Hello") && !ToolEnvelope.leaked("<html>"))
+        for count in [1,2,3,6,7,12] {
+            let servers = (0..<count).map { MCPServer(name:"Service \($0)") }
+            let specs = AgentLoop.discoverySpecs(servers,remaining:Array(servers.indices))
+            precondition(specs.map(\.name) == ["discover"])
+            let schema = try MCPClient.arguments(specs[0].schema)
+            let props = schema["properties"] as! [String:[String:Any]]
+            precondition(props["service"]?["enum"] as? [Int] == Array(servers.indices))
+            precondition(AgentLoop.discoverySpecs(servers,remaining:[]).isEmpty)
+        }
+        var budget = LLMRequest(model:"small",messages:[.init(role:.system,content:"policy"),
+            .init(role:.user,content:"old"),.init(role:.assistant,content:String(repeating:"a",count:130000)),
+            .init(role:.user,content:"attachment"),.init(role:.user,content:"current")])
+        budget.historyCount = 2
+        try AgentContext.fit(&budget,protected:budget.messages.count)
+        precondition(budget.messages.map(\.content) == ["policy","attachment","current"] && budget.historyCount == 0)
+        print("PASS: compact discovery 1–12, split envelopes, literal code and whole-turn budget eviction")
         let delegate = MenuBarTestDelegate()
         NSApplication.shared.delegate = delegate
         defer { withExtendedLifetime(delegate) {} }
@@ -501,7 +534,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             if kind == .chatgpt {
                 store.cacheModels(["a", "b"], for: saved)
                 let cached = ProviderStore(defaults: defaults).providers.first { $0.id == old.id }!
-                precondition(cached.defaultModel == "next" && cached.modelChoices == ["next", "a", "b"])
+                precondition(cached.defaultModel == "next" && cached.modelChoices == ["a", "b"])
                 var stale = saved
                 stale.keychainKeyId = UUID().uuidString
                 store.cacheModels(["stale"], for: stale)
@@ -1223,11 +1256,16 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(queueSession.chat.turns.map(\.attachments) == [["Only first"], [], []])
             print("PASS: queued follow-ups retain context without carrying original attachments")
             queueSession.prepare(queueVM,context:container.mainContext,clearDraft:true)
+            let frozen = CaptionViewModel(startImmediately:false)
+            frozen.commitPhrase("original")
+            queueVM.caption = { frozen }
             queueVM.inputText = "recover"
             queueVM.enqueue(container.mainContext)
             queueSession.stop()
             precondition(queueVM.queuePaused && queueVM.followUps.count == 1)
+            frozen.commitPhrase("later")
             queueVM.removeFollowUp(queueVM.followUps[0].id,edit:true)
+            precondition(queueVM.liveAttachment() == nil && queueSession.materials.items.count == 1)
             precondition(queueVM.inputText == "recover" && queueVM.followUps.isEmpty)
             print("PASS: Escape keeps generation, sequential follow-ups, unsent draft, explicit stop and recovery")
             let savedPages = try await SessionSummary.page(container,query:"PRIVATE_FIXTURE",limit:31)
@@ -1350,13 +1388,17 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
                 dark: true)
             try await snapshot("darksettings", SettingsScene(initial: .appearance).defaultAppStorage(uiDefaults), 930, 640, dark: true)
             try await snapshot("appearance", SettingsScene(initial: .appearance).defaultAppStorage(uiDefaults), 930, 640)
-            uiDefaults.set(true,forKey:"richer.compact")
+            uiDefaults.removeObject(forKey: AppAppearance.compactKey)
+            precondition(EnvironmentValues().compactTranscript && AppAppearance.compactByDefault)
             uiDefaults.set("violet",forKey:"richer.accent")
             let compactVM = InputViewModel(providerStore:fixture,library:SkillLibrary())
             compactVM.inputText = "Summarize this note"
             try await snapshot("compact", InputView(viewModel:compactVM,onPinChanged:{ _ in },onOpenHistory:{})
                 .defaultAppStorage(uiDefaults),560,170,dark:true)
-            uiDefaults.removeObject(forKey:"richer.compact")
+            uiDefaults.set(false, forKey: AppAppearance.compactKey)
+            try await snapshot("spacious", InputView(viewModel:compactVM,onPinChanged:{ _ in },onOpenHistory:{})
+                .defaultAppStorage(uiDefaults),560,210)
+            uiDefaults.removeObject(forKey: AppAppearance.compactKey)
             uiDefaults.removeObject(forKey:"richer.accent")
             uiDefaults.set(false, forKey: "richer.caption.follows")
             uiDefaults.set(0x061531, forKey: "richer.caption.background")
@@ -1407,8 +1449,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let panel = InputView(viewModel: compareVM, onPinChanged: { _ in }, onOpenHistory: {})
             try await snapshot("skillsPicker", panel.skillPicker, 282, 320)
             let modelPicker = ConnectionMenu(store: fixture, selected: compareVM.session.provider(fixture),
-                                             select: compareVM.chooseModel)
-            try await snapshot("modelPicker", modelPicker.pickerContent, 310, 508)
+                                             session: compareVM.session, select: compareVM.chooseModel)
+            try await snapshot("modelPicker", modelPicker.pickerContent, 338, 508)
             try await snapshot("matrix", panel, 660, 208)
             compareVM.resetForFreshInput()
             compareVM.session.status = "准备调用"
@@ -1429,7 +1471,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             pickerAccount.defaultModel = "gpt-6.2-astra"
             pickerAccount.availableModels = ["other-model"]
             single.add(pickerAccount)
-            try await snapshot("cliMenu",ConnectionMenu(store:single, selected:cliTask.override, codexSession:cliTask, select:{ _ in }).pickerContent,310,390)
+            try await snapshot("cliMenu",ConnectionMenu(store:single, selected:cliTask.override, session:cliTask, showsAgents: true, select:{ _ in }).pickerContent,338,390)
             single.codexDefaultModel = "codex-test"
             precondition(ProviderStore(defaults:onePrefs).codexDefaultModel == "codex-test" && single.defaultAgent == .richer)
             single.inputCodexModel = ""
@@ -1445,15 +1487,15 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             migrated.defaultAgent = .richer
             precondition(ProviderStore(defaults:onePrefs).defaultAgent == .richer)
             print("PASS: agent preference migration, persistence, independent provider selection")
-            let quick = ConnectionMenu(store: single, selected: pickerAccount, select: { _ in })
-            precondition(!quick.needsSearch && quick.models(for: pickerAccount).contains("other-model"))
-            try await snapshot("quick", quick.pickerContent, 310, 218)
+            let quick = ConnectionMenu(store: single, selected: pickerAccount, session: TaskSession(), select: { _ in })
+            precondition(!quick.needsSearch && pickerAccount.modelChoices.contains("other-model"))
+            try await snapshot("quick", quick.pickerContent, 338, 218)
             pickerAccount.availableModels = (1...15).map { "test-\($0)" }
             single.update(pickerAccount)
             precondition(quick.needsSearch)
             print("PASS: compact single account and automatic search for large model catalogs")
             try await snapshot(
-                "models", ConnectionMenu(store: fixture, selected: fixture.activeProvider, select: { _ in }).pickerContent, 310, 465)
+                "models", ConnectionMenu(store: fixture, selected: fixture.activeProvider, session: TaskSession(), select: { _ in }).pickerContent, 338, 465)
             try await snapshot("providers", SettingsScene(initial: .providers), 900, 548)
             try await snapshot("providerDetail", ProvidersSettingsView(), 640, 458)
             try await snapshot("small", SettingsScene(initial: .providers), 830, 460)
@@ -2463,9 +2505,9 @@ private struct NativeLoopFixture: LLMClient {
             }
             let index = request.exchanges.count
             if index < 3 {
-                let tool = ["inspect_service_0","t0_ask_data_copilot","t2_batch"][index]
+                let tool = ["discover","t0_ask_data_copilot","t2_batch"][index]
                 precondition(request.tools.contains { $0.name == tool })
-                stream.yield(.init(text:"",call:.init(id:"id\(index)", name:tool,arguments:"{}")))
+                stream.yield(.init(text:"",call:.init(id:"id\(index)", name:tool,arguments:index == 0 ? #"{"service":0}"# : "{}")))
             } else {
                 precondition(request.exchanges[1].output.contains("daily data") &&
                              !request.exchanges[1].output.contains("private trace") &&
@@ -2518,7 +2560,7 @@ extension AgentTests {
         let index = draft.runtime!.candidates.firstIndex { $0.id == "translate" }! + 1
         try await ready.loop!.advance([.init(id:"load",name:"load_plugin",arguments:"{\"index\":\(index)}")],request:&request)
         precondition(!request.tools.contains { $0.name == "load_plugin" } && request.messages[0].content.contains("Translate the supplied"))
-        precondition(request.tools.contains { $0.name == "inspect_service_0" })
+        precondition(request.tools.contains { $0.name == "discover" })
         print("PASS: Ask discovers prompt plugins in the native loop without a separate model preflight")
         let task = TaskSession(clientFactory:{ _,_ in NativeLoopFixture() })
         let vm = InputViewModel(providerStore:source.providerStore,library:source.library,session:task,toolDefaults:prefs)
@@ -2709,12 +2751,18 @@ extension AgentTests {
         let discovery = AgentLoop(runtime:runtime,session:session,destination:"offline",reviewer:ApprovalFixture(reply:"ALLOW"))
         var catalogRequest = plan.requests[0]
         try discovery.configure(&catalogRequest)
-        precondition(catalogRequest.tools.contains { $0.name == "list_tools_0" })
-        try await discovery.advance([.init(id:"bad",name:"list_tools_0",arguments:#"{"index":true}"#)],request:&catalogRequest)
+        let correcting = AgentLoop(runtime:runtime,session:session,destination:"offline",reviewer:ApprovalFixture(reply:"ALLOW"))
+        var corrected = catalogRequest
+        try correcting.repair(&corrected)
+        do { try correcting.repair(&corrected); preconditionFailure() } catch is TaskIssue {}
+        precondition(corrected.exchanges.isEmpty && !correcting.hasEvidence)
+        print("PASS: one correction only and no dispatch from markup")
+        precondition(catalogRequest.tools.contains { $0.name == "discover" })
+        try await discovery.advance([.init(id:"bad",name:"discover",arguments:#"{"service":true}"#)],request:&catalogRequest)
         precondition(catalogRequest.exchanges.last?.failed == true)
         let index = runtime.servers.firstIndex(of:captions)!
-        try await discovery.advance([.init(id:"valid",name:"list_tools_0",arguments:"{\"index\":\(index)}")],request:&catalogRequest)
-        precondition(catalogRequest.tools.contains { $0.name.hasSuffix("_get_status") })
+        try await discovery.advance([.init(id:"valid",name:"discover",arguments:"{\"service\":\(index)}")],request:&catalogRequest)
+        precondition(!discovery.hasEvidence && catalogRequest.tools.contains { $0.name.hasSuffix("_get_status") })
         do {
             let noise = "exit 1" + String(repeating:"repeated diagnostic line\n", count:500) + "final cause"
             let compact = ToolFailure(noise).localizedDescription
@@ -2726,13 +2774,13 @@ extension AgentTests {
                 try await discovery.advance([.init(id:"bad-args-\(n)",name:function,arguments:"[")],request:&catalogRequest)
             }
             precondition(!catalogRequest.tools.contains { $0.name == function })
-            precondition(catalogRequest.tools.contains { $0.name == "list_tools_0" })
+            precondition(catalogRequest.tools.contains { $0.name == "discover" })
             let other = runtime.servers.indices.first { $0 != index && runtime.servers[$0].localCatalog != nil }!
-            try await discovery.advance([.init(id:"alternative",name:"list_tools_0",arguments:"{\"index\":\(other)}")],request:&catalogRequest)
+            try await discovery.advance([.init(id:"alternative",name:"discover",arguments:"{\"service\":\(other)}")],request:&catalogRequest)
             precondition(catalogRequest.exchanges.last?.failed == false && discovery.recovery.guidance.isEmpty)
             precondition(catalogRequest.tools.contains { $0.name == function })
             for n in 0..<3 {
-                try await discovery.advance([.init(id:"bad-index-\(n)",name:"list_tools_0",arguments:"{}")],request:&catalogRequest)
+                try await discovery.advance([.init(id:"bad-index-\(n)",name:"discover",arguments:"{}")],request:&catalogRequest)
             }
             precondition(catalogRequest.tools.isEmpty && catalogRequest.messages[0].content.contains(ToolRecovery.finish))
             var streak = ToolRecovery()

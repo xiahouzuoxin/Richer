@@ -77,7 +77,12 @@ final class HistoryEntry {
     nonisolated static func index(_ turns:[ChatSession.Turn], title:String?, provider:String,
                                   original:String, result:String) -> String {
         var value = (title ?? "") + "\n" + provider
-        value.reserveCapacity(min(2_000_000, turns.reduce(0) { $0 + $1.question.utf8.count + $1.answer.utf8.count + 48 }))
+        var capacity = 0
+        for turn in turns {
+            capacity += turn.question.utf8.count + turn.answer.utf8.count + 48
+            if capacity >= 2_000_000 { break }
+        }
+        value.reserveCapacity(min(2_000_000,capacity))
         func field(_ text:String) {
             value.append("\n")
             value.append(text)
@@ -86,7 +91,7 @@ final class HistoryEntry {
         for turn in turns {
             field(turn.question)
             field(turn.answer)
-            field(turn.attachments.joined(separator:" "))
+            field(turn.attachments.isEmpty ? "" : turn.attachments.joined(separator:" "))
             if let names = turn.imageNames { field(names.joined(separator:" ")) }
             field(turn.skillLabel)
             field(turn.model)

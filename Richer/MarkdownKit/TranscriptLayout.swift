@@ -51,6 +51,7 @@ import SwiftUI
     }
 
     func purge() {
+        MathText.purge()
         spare = nil
         formats = [:]
         order = []
@@ -107,6 +108,5 @@ import SwiftUI
 }
 
 extension EnvironmentValues {
-    @Entry var compactTranscript = false
     @Entry var transcriptLayout: TranscriptLayout?
 }

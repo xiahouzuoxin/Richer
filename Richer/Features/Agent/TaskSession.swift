@@ -285,7 +285,22 @@ final class TaskSession {
     var review = false
     private var task: Task<Void, Never>?
 
+    func setChatEffort(_ level: ReasoningEffort?, for model: ProviderConfig, store: ProviderStore) {
+        guard !running, let current = provider(store), current.id == model.id,
+              current.defaultModel == model.defaultModel,
+              level.map({ current.effortOptions.contains($0) }) ?? true else { return }
+        chat.setEffort(level, for: current)
+        retry = nil
+        pending = nil
+    }
+
     func provider(_ store: ProviderStore) -> ProviderConfig? {
+        guard var config = baseProvider(store) else { return nil }
+        if let level = chat.effortOverride(for: config) { config.applyEffort(level) }
+        return config
+    }
+
+    private func baseProvider(_ store: ProviderStore) -> ProviderConfig? {
         if skill.id == "dictionary" {
             let requested = override?.kind == .eudic ? override?.id : skill.providerID
             return store.providers.first { $0.kind.isDictionaryKind && (requested == nil || requested == $0.id) }
@@ -470,7 +485,7 @@ final class TaskSession {
         var priorImageCount = 0
         var priorInputs = 0
         if followup, supportsVision, skill.types.contains("Image"), !items.contains(where: { $0.pages > 0 }) {
-            var left = 12_000_000
+            var left = 12_000_000 - images.reduce(0) { $0 + $1.count }
             for turn in delta.contextTurns.reversed() {
                 for picture in turn.inputs ?? [] where !picture.ocrOnly && images.count < 8 {
                     guard picture.data.count <= left,
@@ -482,9 +497,12 @@ final class TaskSession {
                 if images.count == 8 { break }
             }
             if let previous = delta.contextTurns.last(where: { $0.pictures != nil })?.pictures {
-                let references = previous.prefix(max(0, 8 - images.count))
-                priorImageCount = references.count
-                images.append(contentsOf: references)
+                for picture in previous where images.count < 8 && picture.count <= left {
+                    guard !images.contains(picture) else { continue }
+                    images.append(picture)
+                    left -= picture.count
+                    priorImageCount += 1
+                }
             }
         }
         guard images.isEmpty || supportsVision else {
@@ -505,6 +523,7 @@ final class TaskSession {
         else { sources = items.map(\.payload).joined(separator: "\n\n") }
         let original = useAnswer ? (chat.turns.last?.answer ?? input) : (items.isEmpty ? input : sources)
         var target = skill.name
+        var historyCount = 0
         var messages: [ChatMessage]
         if skill.id == "dictionary" {
             guard items.isEmpty else { throw TaskIssue(String(localized: "Enter a word without files.")) }
@@ -567,6 +586,7 @@ final class TaskSession {
                 let remaining = AgentContext.budget(provider.defaultModel) - AgentContext.estimate(input)
                     - AgentContext.estimate(sources) - AgentContext.estimate(instruction) - 6000 - images.count * 1024
                 messages += AgentContext.history(delta, remaining: remaining)
+                historyCount = messages.count - 1
             }
             if !items.isEmpty {
                 messages.append(ChatMessage(role: .user, content: ("Reference material:\n" + sources)))
@@ -578,6 +598,7 @@ final class TaskSession {
         }
         var request = LLMRequest(
             model: provider.defaultModel, messages: messages, temperature: 0.3)
+        request.historyCount = historyCount
         request.images = images
         var steps = [request]
         if review && !native && skill.id != "dictionary" {
@@ -588,6 +609,8 @@ final class TaskSession {
                         ChatMessage(role: .system, content: "Check the draft against the request and sources. Return only the corrected answer.")
                     ] + messages))
             steps[1].images = images
+            steps[1].historyStart = 2
+            steps[1].historyCount = historyCount
         }
         let directWriting = !native && routing.pluginID == nil && skill.usesStandardWritingPrompt && !items.contains { $0.folder != nil }
         let runtime = (!directWriting && resolved == nil && skill.id != "dictionary")
@@ -742,7 +765,7 @@ final class TaskSession {
                         do {
                             let automatic = UserDefaults.standard.object(forKey: "richer.markdown") as? Bool ?? true
                             let measuring = CommandLine.arguments.contains("--measure-streams")
-                            if measuring && request.reportUsage == nil {
+                            if measuring {
                                 let round = request.exchanges.count
                                 request.reportUsage = { input,output,cached in
                                     NSLog("[Richer] Model exchanges=%ld input=%ld output=%ld cached=%ld",round,input,output,cached)
@@ -767,6 +790,7 @@ final class TaskSession {
                                     calls = frame.calls
                                     break
                                 }
+                                if !request.tools.isEmpty && ToolEnvelope.pending(answer) { continue }
                                 let value = cleaner.clean(answer, streaming: true)
                                 let preview = frame.embedded || !frame.pictures.isEmpty ? VisualAnswer.preview(value) : value
                                 if self.output.utf8.count != preview.utf8.count || self.output != preview { self.output = preview }
@@ -782,6 +806,14 @@ final class TaskSession {
                             guard let loop = work.loop, work.step == 0 else { throw TaskIssue("Unexpected tool request.") }
                             self.output = ""
                             try await loop.advance(calls,request:&request)
+                            work.requests[0] = request
+                            continue
+                        }
+                        if work.step == 0, self.pictures.isEmpty, !request.tools.isEmpty,
+                           let loop = work.loop, ToolEnvelope.leaked(answer),
+                           !request.messages.contains(where: { $0.role == .user && $0.content.contains(answer) }) {
+                            self.output = ""
+                            try loop.repair(&request)
                             work.requests[0] = request
                             continue
                         }
@@ -829,8 +861,8 @@ final class TaskSession {
                 guard !Task.isCancelled else { return }
                 // A completed tool exchange is a checkpoint. Retrying synthesis must
                 // not replay the initial submission or re-run automatic selection.
-                if work.loop != nil, work.skill == self.skill,
-                   work.requests[0].exchanges.contains(where: { !$0.failed && !$0.call.name.hasPrefix("inspect_service_") }),
+                if work.skill == self.skill,
+                   work.loop?.hasEvidence == true,
                    plan.runtime?.current() == true {
                     work.runtime = nil
                     work.loop = nil

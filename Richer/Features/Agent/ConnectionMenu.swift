@@ -4,7 +4,8 @@ struct ConnectionMenu: View {
     let store: ProviderStore
     let selected: ProviderConfig?
     var dictionary = false
-    var codexSession: TaskSession? = nil
+    let session: TaskSession
+    var showsAgents = false
     var select: (ProviderConfig) -> Void
 
     private func checked(_ config: ProviderConfig, _ model: String) -> Bool {
@@ -12,7 +13,6 @@ struct ConnectionMenu: View {
     }
     @State private var codexDetails = false
     @Environment(\.openSettings) private var openSettings
-    @State private var removing: ProviderConfig?
 
     private var title: String {
         guard let selected else { return String(localized: "Choose model") }
@@ -22,12 +22,9 @@ struct ConnectionMenu: View {
     @State private var choosing = false
     @State private var query = ""
     @State private var modelID = ""
-    @State private var refreshing = false
-    @State private var refreshMessage = ""
     var body: some View {
         Button {
             query = ""
-            refreshMessage = ""
             customID = nil
             choosing = true
         } label: {
@@ -37,17 +34,10 @@ struct ConnectionMenu: View {
                 pickerContent
             }
             .windowPopover(isPresented: $codexDetails) {
-                if let codexSession { CodexSettings(session: codexSession) }
+                CodexSettings(session: session)
             }
             .help(title + (selected.map { " · " + $0.destination } ?? ""))
-            .confirmationDialog(
-                "Remove connection from this Mac?",
-                isPresented: Binding(
-                    get: { removing != nil }, set: { if !$0 { removing = nil } }
-                ), presenting: removing
-            ) { config in
-                Button("Remove", role: .destructive) { store.remove(config.id) }
-            }
+
     }
 
     @State private var customID: UUID?
@@ -55,16 +45,9 @@ struct ConnectionMenu: View {
         store.providers.filter { $0.kind.isDictionaryKind == dictionary }
     }
 
-    func models(for config: ProviderConfig) -> [String] {
-        let list = config.modelChoices
-        guard let selected, selected.id == config.id, !selected.defaultModel.isEmpty,
-              !list.contains(selected.defaultModel) else { return list }
-        return [selected.defaultModel] + list
-    }
-
     var needsSearch: Bool {
         let items = accounts
-        return items.count > 5 || (!dictionary && items.contains { models(for: $0).count > 12 })
+        return items.count > 5 || (!dictionary && items.contains { $0.modelChoices.count > 12 })
     }
 
     private func matches(_ config: ProviderConfig) -> Bool {
@@ -75,7 +58,7 @@ struct ConnectionMenu: View {
     private func row(_ config: ProviderConfig) -> some View {
         let active = selected?.id == config.id
         let current = (active ? selected?.defaultModel ?? config.defaultModel : config.defaultModel)
-        let options = models(for: config).filter { matches(config) || $0.localizedCaseInsensitiveContains(query) }
+        let options = config.modelChoices.filter { matches(config) || $0.localizedCaseInsensitiveContains(query) }
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Button {
@@ -89,42 +72,55 @@ struct ConnectionMenu: View {
                         Spacer(minLength: 0)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                WindowMenu {
-                    if !dictionary {
-                        Button("Enter model ID…") {
-                            modelID = current
-                            customID = config.id
-                        }
-                        if config.kind == .chatgpt {
-                            Button("Refresh models") { refresh(config) }.disabled(refreshing || config.keychainKeyId == nil)
-                        }
-                        Divider()
-                    }
-                    Button("Edit connection…") { edit(config) }
-                    if store.canRemove(config.id) {
-                        Button("Remove connection…", role: .destructive) {
-                            choosing = false
-                            removing = config
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }.menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden)
-                    .accessibilityLabel("Edit connection…")
             }
             if !dictionary {
+                HStack(spacing: 10) {
                     modelMenu(config, options: options, current: current)
-                if customID == config.id {
-                    HStack {
-                        TextField("Model ID", text: $modelID).textFieldStyle(.roundedBorder)
-                            .onSubmit { useModel(config) }
-                        Button("Use") { useModel(config) }
-                            .disabled(modelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        Button { customID = nil } label: { Image(systemName: "xmark") }.help("Cancel")
+                    if active, let selected, !selected.effortOptions.isEmpty {
+                        Spacer(minLength: 0)
+                        effortMenu(selected, defaults: config)
                     }
                 }
             }
         }.padding(8).background(Color.accentColor.opacity(active ? 0.1 : 0), in: .rect(cornerRadius: 8))
+    }
+
+    private func effortMenu(_ model: ProviderConfig, defaults: ProviderConfig) -> some View {
+        var base = defaults
+        base.defaultModel = model.defaultModel
+        let choice = session.chat.effortOverride(for: model)
+        let title = model.directDeepSeek ? String(localized: "Thinking mode") : String(localized: "Reasoning effort")
+        func display(_ level: ReasoningEffort) -> String {
+            model.directDeepSeek && level == .automatic ? String(localized: "On (auto)") : level.title
+        }
+        let inherited = String(localized: "Default settings") + " · " + display(base.effort)
+        return WindowMenu {
+            Section(title) {
+                Button {
+                    session.setChatEffort(nil, for: model, store: store)
+                } label: {
+                    if choice == nil { Label(inherited, systemImage: "checkmark") }
+                    else { Text(verbatim: inherited) }
+                }
+                Divider()
+                ForEach(model.effortOptions, id: \.self) { level in
+                    Button {
+                        session.setChatEffort(level, for: model, store: store)
+                    } label: {
+                        if choice == level { Label(display(level), systemImage: "checkmark") }
+                        else { Text(verbatim: display(level)) }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: model.effort == .off ? "lightbulb.slash" : "lightbulb")
+                Text(display(model.effort)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2)
+            }.font(.callout).foregroundStyle(choice == nil ? Color.secondary : Color.accentColor)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel(title).accessibilityValue(display(model.effort))
+            .help("Only affects this chat. Choose Default settings to reset.")
     }
 
     private func modelMenu(_ config: ProviderConfig, options: [String], current: String) -> some View {
@@ -150,7 +146,10 @@ struct ConnectionMenu: View {
                 }
             }
             if options.isEmpty {
-                Button("Enter model ID…") { modelID = current; customID = config.id }
+                Button("Providers") {
+                    choosing = false
+                    SettingsNavigator.shared.show(.init(pane: .providers), using: openSettings)
+                }
             }
         } label: {
             HStack(spacing: 5) {
@@ -201,20 +200,20 @@ struct ConnectionMenu: View {
     var pickerContent: some View {
         let matchingAgents = installedAgents.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
         let visible = accounts.filter { config in
-            matches(config) || (!dictionary && models(for: config).contains { $0.localizedCaseInsensitiveContains(query) })
+            matches(config) || (!dictionary && config.modelChoices.contains { $0.localizedCaseInsensitiveContains(query) })
         }
         return VStack(alignment: .leading, spacing: 10) {
             if needsSearch || !query.isEmpty {
                 TextField("Search models or accounts", text: $query).textFieldStyle(.roundedBorder)
             }
-            if let codexSession, !dictionary, query.isEmpty || !visible.isEmpty {
+            if showsAgents, !dictionary, query.isEmpty || !visible.isEmpty {
                 Button {
                     guard selected?.kind.engine != nil else { return }
                     if let provider = store.activeProvider {
                         choose(provider)
                     } else {
-                        codexSession.override = nil
-                        codexSession.codexOptions = CodexOptions()
+                        session.override = nil
+                        session.codexOptions = CodexOptions()
                         choosing = false
                     }
                 } label: {
@@ -237,7 +236,7 @@ struct ConnectionMenu: View {
                     }.frame(height: 236)
                 }
             }
-            if codexSession != nil, !dictionary {
+            if showsAgents, !dictionary {
                 if !visible.isEmpty && !matchingAgents.isEmpty { Divider() }
                 VStack(spacing:2) {
                     ForEach(matchingAgents) { engine in
@@ -255,12 +254,10 @@ struct ConnectionMenu: View {
                         if !Task.isCancelled && installedAgents != found { installedAgents = found }
                     }
             }
-            if refreshing { ProgressView().controlSize(.small) }
-            if !refreshMessage.isEmpty { Text(refreshMessage).font(.caption).foregroundStyle(.secondary) }
 
             if accounts.isEmpty && query.isEmpty {
                 if dictionary {
-                    Button("Connect Eudic…") { create(.eudic) }
+                    Button("Connect Eudic…") { connectDictionary() }
                 } else {
                     Button("Providers") {
                         choosing = false
@@ -268,7 +265,7 @@ struct ConnectionMenu: View {
                     }
                 }
             }
-        }.buttonStyle(.link).padding(16).frame(width: 310).fixedSize(horizontal: false, vertical: true)
+        }.buttonStyle(.link).padding(16).frame(width: 338).fixedSize(horizontal: false, vertical: true)
     }
 
     private func choose(_ config: ProviderConfig) {
@@ -281,26 +278,6 @@ struct ConnectionMenu: View {
         select(config)
     }
 
-    private func create(_ kind: ProviderKind) {
-        choosing = false
-        configure(ProviderDraft.new(kind))
-    }
-
-    private func refresh(_ config: ProviderConfig) {
-        guard !refreshing, let account = config.keychainKeyId else { return }
-        refreshing = true
-        refreshMessage = ""
-        Task { @MainActor in
-            defer { refreshing = false }
-            do {
-                let models = try await ChatGPTAuth.shared.models(account: account)
-                guard !models.isEmpty else { throw TaskIssue("No models returned. Enter a model ID manually.") }
-                store.cacheModels(models.map(\.id), for: config)
-                refreshMessage = String(localized: "Model list updated.")
-            } catch { refreshMessage = error.localizedDescription }
-        }
-    }
-
     private func useModel(_ config: ProviderConfig) {
         let id = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { return }
@@ -309,18 +286,14 @@ struct ConnectionMenu: View {
         choose(choice)
     }
 
-    private func edit(_ config: ProviderConfig) {
+    private func connectDictionary() {
         choosing = false
-        configure(ProviderDraft(from:config))
-    }
-
-    private func configure(_ draft: ProviderDraft) {
-        let task = codexSession?.chat.id
+        let draft = ProviderDraft.new(.eudic)
+        let task = session.chat.id
         let callback = select
-        let isDictionary = dictionary
-        SettingsNavigator.shared.show(.init(pane:.providers,provider:draft,saved:{ [weak codexSession] config in
-            guard task == codexSession?.chat.id, codexSession?.running != true,
-                  isDictionary == config.kind.isDictionaryKind else { return }
+        SettingsNavigator.shared.show(.init(pane:.providers,provider:draft,saved:{ [weak session] config in
+            guard task == session?.chat.id, session?.running != true,
+                  config.kind.isDictionaryKind else { return }
             callback(config)
         }),using:openSettings)
     }

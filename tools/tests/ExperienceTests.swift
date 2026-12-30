@@ -40,6 +40,78 @@ import SwiftData
     static func main() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         try await checkOpenRouter()
+        var legacy = ProviderConfig(id: UUID(), kind: .deepseek, label:"test",
+            baseURL: ProviderConfig.defaultBaseURL(for:.deepseek),defaultModel:"deepseek-chat",keychainKeyId:nil)
+        let migrationID = UUID().uuidString
+        let migration = UserDefaults(suiteName:migrationID)!
+        defer { migration.removePersistentDomain(forName:migrationID) }
+        legacy.availableModels = ["deepseek-chat","deepseek-reasoner"]
+        migration.set(try JSONEncoder().encode([legacy]),forKey:"richer.providers.v1")
+        let migrationStore = ProviderStore(defaults:migration)
+        let flash = migrationStore.activeProvider!
+        precondition(flash.defaultModel == "deepseek-flash" && flash.effort == .off)
+        precondition(flash.modelChoices == ["deepseek-flash","deepseek-v4-pro"])
+        var off = [String:Any]()
+        flash.effort.apply(to:&off,kind:.deepseek)
+        precondition((off["thinking"] as? [String:String])?["type"] == "disabled" && off["reasoning_effort"] == nil)
+        migrationStore.setEffort(.low,for:flash)
+        migrationStore.setRicherModel("deepseek-v4-pro",connection:flash.id)
+        precondition(migrationStore.activeProvider?.effort == .automatic)
+        migrationStore.setRicherModel("deepseek-flash",connection:flash.id)
+        precondition(ProviderStore(defaults:migration).activeProvider?.effort == .low)
+        migrationStore.cacheModels(["deepseek-flash"],for:flash)
+        precondition(migrationStore.activeProvider?.modelChoices == ["deepseek-flash"])
+        legacy.defaultModel = "deepseek-reasoner"
+        legacy.normalizeCatalog()
+        precondition(legacy.effort == .high)
+        var high = [String:Any]()
+        legacy.effort.apply(to:&high,kind:.deepseek)
+        precondition((high["thinking"] as? [String:String])?["type"] == "enabled" && high["reasoning_effort"] as? String == "high")
+        var medium = [String:Any]()
+        ReasoningEffort.medium.apply(to:&medium,kind:.chatgpt)
+        precondition((medium["reasoning"] as? [String:String])?["effort"] == "medium")
+        legacy.kind = .openai
+        legacy.defaultModel = "gpt-5"
+        precondition(legacy.effortOptions.isEmpty)
+        print("PASS: model migration, isolated settings and provider-specific reasoning parameters")
+        do {
+            let first = InputViewModel(providerStore:migrationStore, library:SkillLibrary(defaults:migration), toolDefaults:migration)
+            let other = TaskSession()
+            let selected = migrationStore.activeProvider!
+            precondition(selected.effort == .low)
+            first.session.setChatEffort(.off, for:selected, store:migrationStore)
+            let plan = try first.session.makePlan(first, submitted:"test")
+            precondition(plan.provider.effort == .off && other.provider(migrationStore)?.effort == .low)
+            var history = first.session.chat
+            history.begin(plan,attachments:[])
+            history.commit(plan,answer:"ok")
+            let turns = try JSONDecoder().decode([ChatSession.Turn].self,from:JSONEncoder().encode(history.turns))
+            let restored = ChatSession(id:history.id, turns:turns)
+            precondition(restored.effortOverride(for:selected) == .off)
+            var pro = selected
+            pro.defaultModel = "deepseek-v4-pro"
+            first.chooseModel(pro)
+            precondition(first.session.provider(migrationStore)?.effort == .automatic)
+            first.chooseModel(selected)
+            precondition(first.session.provider(migrationStore)?.effort == .off)
+            first.session.setChatEffort(nil,for:selected,store:migrationStore)
+            migrationStore.setEffort(.high,for:selected)
+            precondition(first.session.provider(migrationStore)?.effort == .high)
+            var gpt = selected
+            gpt.id = UUID()
+            gpt.kind = .chatgpt
+            gpt.defaultModel = "gpt-5"
+            gpt.baseURL = ProviderConfig.defaultBaseURL(for:.chatgpt)
+            migrationStore.add(gpt)
+            first.chooseModel(gpt)
+            first.session.setChatEffort(.medium,for:gpt,store:migrationStore)
+            first.session.setChatEffort(.off,for:gpt,store:migrationStore)
+            precondition(first.session.provider(migrationStore)?.effort == .medium)
+            precondition(ProviderStore(defaults:migration).providers.first { $0.id == gpt.id }?.effort == .automatic)
+            first.session.invalidate()
+            precondition(first.session.provider(migrationStore)?.effort == .automatic)
+            print("PASS: chat-only reasoning, request plan, model switch, reset, isolation and history")
+        }
         let suite = UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
         defer { prefs.removePersistentDomain(forName:suite) }

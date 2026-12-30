@@ -449,7 +449,7 @@ extension PluginTests {
         } catch let error as ToolFailure { precondition(error.localizedDescription.contains("get_window_state")) }
         let readPlan = try await plan.runtime!.prepare(plan,client:NoNetwork(),session:vm.session)
         var readRequest = readPlan.requests[0]
-        try await readPlan.loop!.advance([.init(id:"inspect",name:"inspect_service_0",arguments:"{}")],request:&readRequest)
+        try await readPlan.loop!.advance([.init(id:"inspect",name:"discover",arguments:#"{"service":0}"#)],request:&readRequest)
         let readSpec = readRequest.tools.first { $0.name.hasSuffix("_read_documents") }!
         let paths = (1...4).map { "~/Desktop/Synthetic-\($0).pdf" }
         var prompts = 0
@@ -463,7 +463,7 @@ extension PluginTests {
         try await readPlan.loop!.advance([.init(id:"docs",name:readSpec.name,arguments:params)],request:&readRequest)
         precondition(prompts == 1 && readRequest.exchanges.last?.failed == true && vm.session.toolRecords.isEmpty)
         precondition(!readRequest.tools.contains { $0.name == readSpec.name || $0.name.hasSuffix("_shell") })
-        precondition(readRequest.tools.contains { $0.name == "inspect_service_1" })
+        precondition(readRequest.tools.contains { $0.name == "discover" })
         print("PASS: one explicit document batch prompt, denial before file access, stale click rejected before review")
         guard let loop = ready.loop else { fatalError("Missing search loop") }
         precondition(loop.isEmpty && !ready.requests[0].tools.contains { $0.name.hasSuffix("_read_documents") })
@@ -482,7 +482,7 @@ extension PluginTests {
         var recoveryRequest = plan.requests[0]
         vm.session.lastInput = "Check sample.txt"
         try recovery.configure(&recoveryRequest)
-        try await recovery.advance([.init(id:"catalog",name:"inspect_service_0",arguments:"{}")],request:&recoveryRequest)
+        try await recovery.advance([.init(id:"catalog",name:"discover",arguments:#"{"service":0}"#)],request:&recoveryRequest)
         let command = recoveryRequest.tools.first { $0.name.hasSuffix("_shell") }!.name
         for (id,script) in [("failure","printf 'sample.txt unavailable'; exit 1"),("corrected","printf sample.txt")] {
             let json = try MCPClient.json(["command":script])

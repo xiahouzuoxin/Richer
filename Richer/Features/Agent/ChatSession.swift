@@ -9,6 +9,7 @@ struct ChatSession {
         self.id = id
         self.turns = turns
         self.provider = provider
+        self.efforts = turns.last?.chatEfforts ?? [:]
         for turn in turns { bind(turn) }
     }
 
@@ -61,6 +62,7 @@ struct ChatSession {
         var fileReferences: [String]?
         var imageNames: [String]?
         var readRanges: [String]?
+        var chatEfforts: [String:String]?
 
         // Bounded excerpts exist only in live chats. Never encode original documents.
         var liveExcerpt: String?
@@ -89,6 +91,23 @@ struct ChatSession {
         let data: Data
         let ocrOnly: Bool
         var localPath: String?
+    }
+
+    // Only explicit choices travel with a chat. Missing entries follow the current Agent settings.
+    private var efforts: [String:String] = [:]
+
+    private func effortKey(_ config: ProviderConfig) -> String {
+        config.id.uuidString + "/" + config.defaultModel
+    }
+
+    func effortOverride(for config: ProviderConfig) -> ReasoningEffort? {
+        guard !efforts.isEmpty, let value = efforts[effortKey(config)],
+              let level = ReasoningEffort(rawValue: value), config.effortOptions.contains(level) else { return nil }
+        return level
+    }
+
+    mutating func setEffort(_ level: ReasoningEffort?, for config: ProviderConfig) {
+        efforts[effortKey(config)] = level?.rawValue
     }
 
     private(set) var turns: [Turn] = []
@@ -178,6 +197,7 @@ struct ChatSession {
     mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil, thread: String? = nil, lane: String? = nil, tools: [ToolRecord] = [], files: [Material] = [], elapsed: Int? = nil) {
         guard var turn = pending, turn.id == plan.id else { return }
         turn.elapsedSeconds = elapsed
+        turn.chatEfforts = efforts.isEmpty ? nil : efforts
         let ranges = files.filter { !$0.pageInfo.isEmpty }.map { $0.name + " · " + $0.pageInfo }
         if !ranges.isEmpty { turn.readRanges = ranges }
         if !tools.isEmpty { turn.tools = tools }

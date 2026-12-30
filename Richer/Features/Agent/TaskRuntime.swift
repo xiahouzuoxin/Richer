@@ -165,6 +165,12 @@ struct TaskRuntime {
         if attachments.isEmpty && servers.isEmpty && (!client.supportsTools || candidates.isEmpty) { return work }
         let loop = AgentLoop(runtime: self, session: session, destination: plan.provider.destination, reviewer: client)
         if client.supportsTools {
+            // Explicit selection can expose bounded, local schemas without probing other services.
+            if session.routing.pluginID != nil, servers.count == 1,
+               let catalog = servers[0].localCatalog, !catalog.isEmpty, catalog.count <= 8,
+               catalog.reduce(0, { $0 + $1.schema.utf8.count + $1.hint.utf8.count }) <= 4096 {
+                _ = try await loop.discover(0)
+            }
             work.loop = loop
             try loop.configure(&work.requests[0])
             return work

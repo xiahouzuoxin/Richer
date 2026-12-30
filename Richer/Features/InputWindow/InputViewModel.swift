@@ -171,7 +171,20 @@ final class InputViewModel {
     func removeFollowUp(_ id: UUID, edit: Bool = false) {
         guard let i = followUps.firstIndex(where:{ $0.id == id }), !edit || inputText.isEmpty else { return }
         let item = followUps.remove(at:i)
-        if edit { inputText = item.text }
+        if edit {
+            // Restore the actual queued input as a removable attachment. Do not
+            // silently replace it with audio captured since the message was queued.
+            if let snapshot = item.snapshot {
+                guard session.materials.items.count < 8 else {
+                    followUps.insert(item, at:i)
+                    session.error = String(localized:"Only 8 items fit. Review the list before continuing.")
+                    return
+                }
+                caption()?.sendWithMessage = false
+                session.materials.add([snapshot])
+            }
+            inputText = item.text
+        }
         if followUps.isEmpty {
             session.finished = nil
             queuePaused = false

@@ -94,7 +94,8 @@ struct PopupView: View {
             if viewModel.intent != .dictionary {
                 ConnectionMenu(
                     store: viewModel.providerStore,
-                    selected: viewModel.selected ?? viewModel.providerStore.activeProvider
+                    selected: viewModel.selected ?? viewModel.providerStore.activeProvider,
+                    session: viewModel.session
                 ) {
                     viewModel.selected = $0
                 }.disabled(viewModel.isStreaming)

@@ -3,6 +3,7 @@ import Foundation
 struct ChatGPTProvider: LLMClient {
     var supportsTools: Bool { true }
     let account: String
+    var effort: ReasoningEffort = .automatic
 
     func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
         AsyncThrowingStream { continuation in
@@ -16,6 +17,7 @@ struct ChatGPTProvider: LLMClient {
                     http.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     let instructions = request.messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
                     var body: [String: Any] = ["model": request.model, "store": false, "stream": true]
+                    effort.apply(to:&body,kind:.chatgpt)
                     if !request.tools.isEmpty {
                         body["tools"] = try request.wireTools(.responses)
                         body["parallel_tool_calls"] = false

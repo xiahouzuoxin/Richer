@@ -4,9 +4,11 @@
 
 ## Models and accounts
 
-Open the model menu in either window. Choose a connection and model for this task, or use **Settings → Providers** to change a saved default.
+Manage accounts and refresh model lists in **Settings → Providers**. Set the default connection, model and response style in **Settings → Agents → Richer**. Reasoning controls are saved separately for each supported model and connection.
 
-- **ChatGPT** — choose **Sign in with ChatGPT**, finish browser authorization, select a model and save. Plan eligibility and available models depend on the account. **Refresh models** requests the list without sending the draft. A ChatGPT login and an OpenAI API key are separate connections.
+In either chat window, choose a model and use the adjacent menu to override reasoning effort for ChatGPT or thinking mode and effort for DeepSeek. Overrides follow that conversation and model. Choose **Default settings** to resume following the agent. Switching models does not change the defaults.
+
+- **ChatGPT** — choose **Sign in with ChatGPT**, finish browser authorization and save. Plan eligibility and available models depend on the account. **Refresh models** requests the list without sending the draft. A ChatGPT login and an OpenAI API key are separate connections.
 - **API providers** — enter the API key and check the endpoint before saving. Use **Test connection** to request model information. You can enter a model ID manually if the endpoint does not list it.
 - **Ollama** — start Ollama with a model installed and connect to `http://localhost:11434`. A remote Ollama URL sends data to that host.
 

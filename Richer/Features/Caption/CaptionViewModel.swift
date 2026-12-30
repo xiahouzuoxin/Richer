@@ -164,6 +164,8 @@ final class CaptionViewModel {
             flush()
             if userPaused || recognizer.lastError != nil { worker?.finish() }
         }
+        worker?.sealPhrase()
+        confirmedTranslation = translationText
         committed = ""
         segmentCount = 0
         stableText = Self.appending(phrase, to: stableText)
@@ -217,6 +219,7 @@ final class CaptionViewModel {
     private func resetTranslation() {
         worker?.finish()
         worker = nil
+        confirmedTranslation = ""
         translationText = ""
         translationError = nil
     }
@@ -267,7 +270,10 @@ final class CaptionViewModel {
             if segmentCount > 0 { recent.removeLast(min(segmentCount,recent.count)) }
             segmentCount = 0
             committed = ""
-            if translationTarget != nil && translationError == nil { resetTranslation() }
+            if translationTarget != nil && translationError == nil {
+                worker?.discardPartial()
+                translationText = confirmedTranslation
+            }
         }
         let value = String(text.dropFirst(committed.count)).trimmingCharacters(in:.whitespacesAndNewlines)
         committed = text
@@ -294,9 +300,11 @@ final class CaptionViewModel {
         return String(result.suffix(limit))
     }
 
+    @ObservationIgnored private var confirmedTranslation = ""
     func accept(_ translated:String,from job:CaptionTranslation) {
         guard worker === job, !isStopping else { return }
         translationText = Self.appending(translated,to:translationText)
+        if job.publishingFinal { confirmedTranslation = translationText }
     }
 
     func complete(_ job:CaptionTranslation,error:String? = nil) {
@@ -345,6 +353,21 @@ final class CaptionViewModel {
     private var inFlight = ""
     private(set) var finished = false
     private var pending = ""
+    private var sealed = ""
+    private var revision = 0
+    private var flightRevision = 0
+    private var flightFinal = false
+    var publishingFinal: Bool { flightFinal }
+
+    func sealPhrase() {
+        if !pending.isEmpty { sealed = CaptionViewModel.appending(pending,to:sealed); pending = "" }
+        if flightRevision == revision { flightFinal = true }
+    }
+
+    func discardPartial() {
+        revision += 1
+        pending = ""
+    }
     init(source:String,target:String) { self.source = source; self.target = target }
     func enqueue(_ text:String) {
         guard !finished else { return }
@@ -363,17 +386,22 @@ final class CaptionViewModel {
         let signals = AsyncStream<Void>.makeStream(bufferingPolicy:.bufferingNewest(1))
         signal = signals.continuation
         defer { if ticket == generation { signal = nil } }
-        if !pending.isEmpty || !inFlight.isEmpty { signal?.yield() }
+        if !sealed.isEmpty || !pending.isEmpty || !inFlight.isEmpty { signal?.yield() }
         if finished { signal?.finish() }
         for await _ in signals.stream {
-            while !pending.isEmpty || !inFlight.isEmpty {
+            while !sealed.isEmpty || !pending.isEmpty || !inFlight.isEmpty {
                 try Task.checkCancellation()
                 guard generation == ticket else { throw CancellationError() }
-                if inFlight.isEmpty { inFlight = pending; pending = "" }
+                if inFlight.isEmpty {
+                    flightFinal = !sealed.isEmpty
+                    flightRevision = revision
+                    if flightFinal { inFlight = sealed; sealed = "" }
+                    else { inFlight = pending; pending = "" }
+                }
                 let output = try await translate(inFlight)
                 try Task.checkCancellation()
                 guard generation == ticket else { throw CancellationError() }
-                publish(output)
+                if flightFinal || flightRevision == revision { publish(output) }
                 inFlight = ""
             }
         }

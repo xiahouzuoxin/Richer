@@ -324,7 +324,30 @@ private struct RicherModelSettings: View {
                         Text(verbatim:config.label).tag(config.id)
                     }
                 }
-                RicherModelField(config:current,store:store).id(current.id)
+                if current.directDeepSeek {
+                    Picker("Default model",selection:Binding(get:{ current.defaultModel },
+                        set:{ store.setRicherModel($0,connection:current.id) })) {
+                        ForEach(current.modelChoices,id:\.self) { Text(verbatim:$0).tag($0) }
+                    }
+                } else {
+                    RicherModelField(config:current,store:store).id(current.id)
+                }
+                if !current.effortOptions.isEmpty {
+                    if current.directDeepSeek {
+                        Toggle("Thinking mode", isOn: Binding(get: { current.effort != .off }, set: { enabled in
+                            let previous = current.modelEfforts?[current.defaultModel].flatMap(ReasoningEffort.init(rawValue:))
+                            store.setEffort(enabled ? (previous ?? .automatic) : .off, for: current)
+                        }))
+                    }
+                    if current.effort != .off {
+                        Picker("Reasoning effort", selection: Binding(get: { current.effort },
+                            set: { store.setEffort($0, for: current) })) {
+                            ForEach(current.effortOptions.filter { $0 != .off }, id: \.self) { level in
+                                Text(level.title).tag(level)
+                            }
+                        }.help("Saved separately for each model. Higher effort may use more time and tokens.")
+                    }
+                }
             } else {
                 Button("Add provider…") {
                     SettingsNavigator.shared.show(.init(pane:.providers),using:openSettings)

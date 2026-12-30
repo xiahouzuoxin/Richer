@@ -209,12 +209,11 @@ struct ProviderDraft {
             config.keychainKeyId = account
         }
         if let old = store.providers.first(where: { $0.id == id }) {
-            if old.baseURL == baseURL, kind.isLLMKind, old.defaultModel != config.defaultModel,
-                replacement.isEmpty, pendingRegistration == nil, !old.defaultModel.isEmpty,
-                !(config.availableModels ?? []).contains(old.defaultModel)
-            {
-                config.availableModels = (config.availableModels ?? []) + [old.defaultModel]
+            if old.baseURL == baseURL && old.kind == kind {
+                config.modelEfforts = old.modelEfforts
+                config.thinkingDisabled = old.thinkingDisabled
             }
+            config.normalizeCatalog()
             store.update(config)
         } else {
             store.add(config)
@@ -434,6 +433,7 @@ struct ProviderForm: View {
                 }
                 let models = Array(Set(rows.compactMap { $0[kind == .ollama ? "name" : "id"] as? String }))
                     .sorted()
+                guard !models.isEmpty else { throw TaskIssue("No models returned.") }
                 draft.availableModels = models
                 if isEditing && draft.replacement.isEmpty { store?.cacheModels(models, for: draft.toConfig()) }
                 if let first = models.first, draft.defaultModel.isEmpty || (!isEditing && !models.contains(draft.defaultModel)) {

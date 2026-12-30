@@ -121,7 +121,7 @@ struct SessionSidebar: View {
     @State private var pendingID: UUID?
     @State private var rows = [SessionSummary]()
     @State private var query = ""
-    @AppStorage("richer.compact") private var compact = true
+    @AppStorage(AppAppearance.compactKey) private var compact = AppAppearance.compactByDefault
     @State private var loadedRevision = -1
     @State private var loadedQuery: String?
     @State private var submittedQuery: String?

@@ -7,6 +7,12 @@ import KeyboardShortcuts
     static func main() async throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
+        precondition(KeyboardShortcuts.Name.selectionReply.defaultShortcut == nil)
+        let menu = MenuBarContent.visibleSkills(Skill.defaults + [Skill(name:"Reply"), Skill(name:"Hidden", enabled:false)])
+        precondition(Skill.defaults.contains { $0.id == "reply" } && !menu.contains { $0.id == "reply" })
+        precondition(menu.contains { $0.name == "Reply" } && !menu.contains { !$0.enabled })
+        precondition(["translate","refine","dictionary"].allSatisfy(Set(menu.map(\.id)).contains))
+        print("PASS: compact status menu, Reply remains available without a default shortcut")
         let frame = NSRect(x:0, y:0, width:850, height:480)
         let chat = ChatWindow(contentRect:frame)
         let floating = InputPanel(contentRect:frame)
@@ -24,6 +30,12 @@ import KeyboardShortcuts
         let suite = "hotkeys." + UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
         defer { prefs.removePersistentDomain(forName:suite) }
+        let layout = AppStorage(wrappedValue: AppAppearance.compactByDefault, AppAppearance.compactKey, store: prefs)
+        precondition(layout.wrappedValue && EnvironmentValues().compactTranscript)
+        layout.wrappedValue = false
+        precondition(!AppStorage(wrappedValue: AppAppearance.compactByDefault, AppAppearance.compactKey, store: prefs).wrappedValue)
+        prefs.removeObject(forKey: AppAppearance.compactKey)
+        print("PASS: compact chat default and persisted opt-out")
         try await checkAgentEditors(prefs)
         let coordinator = Coordinator(providerStore:ProviderStore(defaults:prefs),defaults:prefs)
         coordinator.skills.onChange = nil

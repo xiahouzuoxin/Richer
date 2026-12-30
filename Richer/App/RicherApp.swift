@@ -42,11 +42,8 @@ struct MenuBarContent: View {
                     action: { coordinator.openFloatingWindow() })
             menuRow(title: "Open Standard Window", shortcut: KeyboardShortcuts.getShortcut(for: .standardWindow),
                     action: { coordinator.openStandardWindow() })
-            menuRow(title: "Resume last task", shortcut:nil, action:{ coordinator.resumeLastTask() })
-            menuRow(title: "Search chats", shortcut: nil,
-                    action: { coordinator.openHistoryWindow() })
             Divider()
-            ForEach(coordinator.skills.list.filter { $0.enabled }) { skill in
+            ForEach(Self.visibleSkills(coordinator.skills.list)) { skill in
                 menuRow(
                     title: LocalizedStringKey(skill.displayName),
                     shortcut: KeyboardShortcuts.getShortcut(for: skill.shortcut),
@@ -70,6 +67,10 @@ struct MenuBarContent: View {
         }
         .buttonStyle(ActionRowStyle()).padding(6)
         .frame(width: 268)
+    }
+
+    static func visibleSkills(_ skills: [Skill]) -> [Skill] {
+        skills.filter { $0.enabled && $0.id != "reply" }
     }
 
     private func menuRow(title: LocalizedStringKey, shortcut: KeyboardShortcuts.Shortcut?,

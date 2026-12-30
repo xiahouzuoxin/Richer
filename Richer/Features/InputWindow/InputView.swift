@@ -14,7 +14,7 @@ struct InputView: View {
 
     @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     @AppStorage("richer.markdown") private var markdown = true
-    @AppStorage("richer.compact") private var compact = true
+    @AppStorage(AppAppearance.compactKey) private var compact = AppAppearance.compactByDefault
     @AppStorage("richer.dismissSetup") private var dismissSetup = false
     @State private var confirmDiscard = false
     @State private var showCodex = false
@@ -553,7 +553,7 @@ struct InputView: View {
     private var connection: some View {
         ConnectionMenu(
             store: viewModel.providerStore, selected: session.provider(viewModel.providerStore),
-            dictionary: session.skill.id == "dictionary", codexSession: session,
+            dictionary: session.skill.id == "dictionary", session: session, showsAgents: true,
             select: viewModel.chooseModel
         )
         .disabled(session.running)

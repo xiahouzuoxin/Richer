@@ -76,7 +76,7 @@ import Foundation
         loop = AgentLoop(runtime:runtime,session:vm.session,destination:"Fixture",reviewer:LiveReviewer())
         var request = plan.requests[0]
         try loop.configure(&request)
-        precondition(request.tools.map(\.name) == ["inspect_service_0"])
+        precondition(request.tools.map(\.name) == ["discover"])
         _ = try await loop.discover(0)
         try loop.configure(&request)
         names = request.tools.map { String($0.name.drop(while:{ $0 != "_" }).dropFirst()) }

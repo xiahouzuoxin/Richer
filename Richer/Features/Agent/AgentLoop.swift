@@ -93,20 +93,29 @@ struct ToolRecovery {
 
     func discover(_ index: Int) async throws -> String {
         executor.invalidateObservation()
-        guard runtime.servers.indices.contains(index), discovered.insert(index).inserted else { throw ToolFailure("Unknown or already inspected service.") }
+        guard runtime.servers.indices.contains(index), !discovered.contains(index) else { throw ToolFailure("Unknown or already inspected service.") }
         let server = runtime.servers[index]
         session.status = String(localized:"Connecting…") + " " + server.displayName
         let client = runtime.client(server)
         PluginActivity.track(client, session:session)
-        let specs = try await client.connect()
+        let specs: [MCPTool]
+        do { specs = try await client.connect() }
+        catch {
+            try runtime.verify()
+            if error is CancellationError || error is TaskIssue { throw error }
+            throw ToolFailure("Discovery failed. Check connection or choose another service.")
+        }
         try runtime.verify()
         let start = tools.count
-        for spec in specs where spec.schema.utf8.count < 24000 && tools.count < 128 {
+        var pending: [(MCPClient,MCPTool,FunctionSpec)] = []
+        for spec in specs where spec.schema.utf8.count < 24000 && start + pending.count < 128 {
             let suffix = spec.name.replacingOccurrences(of: "[^a-zA-Z0-9_-]", with:"_",options:.regularExpression)
-            let name = "t\(tools.count)_" + suffix.prefix(55)
+            let name = "t\(start + pending.count)_" + suffix.prefix(55)
             let fn = try FunctionSpec(discovered:String(name),hint:String(spec.hint.prefix(450)),json:spec.schema)
-            tools.append((client,spec,fn))
+            pending.append((client,spec,fn))
         }
+        tools += pending
+        discovered.insert(index)
         // The actual functions are already supplied in the next tools array.
         if tools.count > start { recovery.progress() }
         return tools.count == start ? "No tools." : "Tools t\(start)_ to t\(tools.count-1)_."
@@ -170,7 +179,14 @@ struct ToolRecovery {
         reconsidered = true
         try runtime.verify()
         let initial = tools.count
-        for index in remaining where runtime.servers[index].localCatalog != nil {
+        // Only static, local schemas are eligible for a second look. Bound the
+        // extra input even when dozens of plugins are enabled.
+        var budget = 6000
+        for index in remaining {
+            guard let catalog = runtime.servers[index].localCatalog else { continue }
+            let cost = catalog.reduce(0) { $0 + $1.schema.utf8.count + $1.hint.utf8.count + 96 }
+            guard cost <= budget else { continue }
+            budget -= cost
             do { _ = try await discover(index) }
             catch is CancellationError { throw CancellationError() }
             catch { try runtime.verify() }
@@ -190,20 +206,28 @@ struct ToolRecovery {
     // Keep the same index throughout a turn. Avoid repeating a full JSON
     // schema per service, while bounding each description for small models.
     static func discoverySpecs(_ servers:[MCPServer],remaining:[Int]) -> [FunctionSpec] {
-        guard servers.count >= 3 else {
-            return remaining.map { i in
-                FunctionSpec(name:"inspect_service_\(i)",hint:"List tools: \(servers[i].capability.prefix(128))",
-                             schema:#"{"type":"object","properties":{},"additionalProperties":false}"#)
-            }
+        guard !remaining.isEmpty else { return [] }
+        let menu = remaining.map { i in
+            "\(i) " + servers[i].capability.prefix(128).split(whereSeparator:\.isNewline).joined(separator:" ")
         }
-        return stride(from:0,to:servers.count,by:6).compactMap { base in
-            let indices = remaining.filter { $0 >= base && $0 < base + 6 }
-            guard !indices.isEmpty else { return nil }
-            let menu = indices.map { "\($0) " + servers[$0].capability.prefix(128).split(whereSeparator:\.isNewline).joined(separator:" ") }
-            let choices = indices.map(String.init).joined(separator:",")
-            return FunctionSpec(name:"list_tools_\(base)",hint:"Services by index:\n" + menu.joined(separator:"\n"),
-                schema:#"{"type":"object","properties":{"index":{"type":"integer","enum":[\#(choices)]}},"required":["index"],"additionalProperties":false}"#)
+        let choices = remaining.map(String.init).joined(separator:",")
+        return [FunctionSpec(name:"discover", hint:"List tools by ID:\n" + menu.joined(separator:"\n"),
+            schema:#"{"type":"object","properties":{"service":{"type":"integer","enum":[\#(choices)]}},"required":["service"],"additionalProperties":false}"#)]
+    }
+
+    // Protocol text is never executable. Allow one correction only before dispatch.
+    private var repaired = false
+    private(set) var hasEvidence = false
+    private var attemptedExecution = false
+    func repair(_ request: inout LLMRequest) throws {
+        try runtime.verify()
+        guard !repaired, !attemptedExecution, !recovery.exhausted, !request.tools.isEmpty, !request.messages.isEmpty else {
+            throw TaskIssue("Invalid tool response. Check tool activity before trying again.")
         }
+        repaired = true
+        request.messages[0] = .init(role:.system,content:request.messages[0].content +
+            "\nInvalid response. Use native tool calls with the exact advertised names and JSON arguments. Never print protocol markup.")
+        try configure(&request)
     }
 
     // Only immutable wire descriptions are reusable. Verify permissions and
@@ -251,17 +275,21 @@ struct ToolRecovery {
 
     func advance(_ calls: [FunctionCall], request: inout LLMRequest) async throws {
         guard !request.tools.isEmpty, calls.count <= 16 else { throw TaskIssue("Unexpected tool calls.") }
+        // Reject ambiguous batches before the first side effect.
         for call in calls {
+            guard !call.id.isEmpty, ids.insert(call.id).inserted else { throw TaskIssue("Duplicate call identifier.") }
+        }
+        for (position,call) in calls.enumerated() {
             try runtime.verify()
-            guard ids.insert(call.id).inserted else { throw TaskIssue("Duplicate call identifier.") }
             actions += 1
             do {
                 guard !recovery.exhausted, actions <= Self.limit, ContinuousClock.now < deadline,
-                      request.tools.contains(where: { $0.name == call.name }) else { throw ToolFailure("Action unavailable.") }
+                      request.tools.contains(where: { $0.name == call.name }) else { throw ToolFailure("Unknown or unavailable action. Use an exact function name from the current tools.") }
                 let result: String
                 if call.name == "load_plugin" {
                     guard !loadedPlugin, let args = try? MCPClient.arguments(call.arguments),
-                          let index = args["index"] as? Int, index > 0, index <= runtime.candidates.count else {
+                          args.count == 1, let number = args["index"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                          let index = number as? Int, index > 0, index <= runtime.candidates.count else {
                         throw ToolFailure("Unknown plugin.")
                     }
                     let plan = try loadPlugin(index)
@@ -269,18 +297,21 @@ struct ToolRecovery {
                     result = "Plugin loaded."
                 } else if let attachment = runtime.attachments.first(where:{ $0.spec.name == call.name }) {
                     guard call.arguments.utf8.count < 64000 else { throw ToolFailure("Invalid JSON arguments.") }
+                    attemptedExecution = true
                     result = try await read(attachment,data:Data(call.arguments.utf8))
+                    hasEvidence = true
                 } else if let i = tools.firstIndex(where: { $0.2.name == call.name }) {
                     guard let arguments = try? MCPClient.arguments(call.arguments) else { throw ToolFailure("Invalid JSON arguments.") }
+                    attemptedExecution = true
                     result = try await invoke(i, arguments, request:&request)
-                } else if call.name.hasPrefix("list_tools_"), let base = Int(call.name.dropFirst("list_tools_".count)),
-                          let args = try? MCPClient.arguments(call.arguments), args.count == 1,
-                          let number = args["index"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                          let index = number as? Int, index >= base, index < base + 6 {
+                    hasEvidence = true
+                } else if call.name == "discover" {
+                    guard let args = try? MCPClient.arguments(call.arguments), args.count == 1,
+                          let number = args["service"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                          let index = number as? Int, remaining.contains(index) else {
+                        throw ToolFailure("Use discover with one available integer service from its enum.")
+                    }
                     result = try await discover(index)
-                } else if call.name.hasPrefix("inspect_service_"), let i = Int(call.name.dropFirst("inspect_service_".count)),
-                          (try? MCPClient.arguments(call.arguments))?.isEmpty == true {
-                    result = try await discover(i)
                 } else { throw ToolFailure("Unknown tool.") }
                 try runtime.verify()
                 AgentContext.append(result,for:call,to:&request)
@@ -290,6 +321,7 @@ struct ToolRecovery {
                 let detail = "Failed: " + error.localizedDescription
                 request.exchanges.append(.init(call:call,output:detail,failed:true))
             }
+            if position > 0 { request.exchanges[request.exchanges.count-1].sameResponse = true }
         }
         try configure(&request)
     }

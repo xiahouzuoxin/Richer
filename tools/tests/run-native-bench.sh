@@ -14,6 +14,18 @@ cp "$products/Richer.app/Contents/MacOS/RicherOCR" "$temp/"
 if [[ "$(plutil -extract LSEnvironment.MallocSpaceEfficient raw "$products/Richer.app/Contents/Info.plist" 2>/dev/null || true)" == 1 ]]; then
     export MallocSpaceEfficient=1
 fi
+if [[ "${2:-}" == --background-suite ]]; then
+    # Build once. Do not carry framework caches across workloads or read any
+    # personal store unless the caller explicitly supplies its location.
+    "$temp/NativeBench" --workloads --energy --hidden
+    "$temp/NativeBench" --pipeline --hidden
+    if [[ -n "${3:-}" ]]; then
+        [[ -f "$3" ]] || { echo "Missing history database" >&2; exit 1; }
+        "$temp/NativeBench" --hidden --local-history "$3"
+    fi
+    "$temp/NativeBench" --hidden --distinct --transcript
+    set -- "$products" --prepare-only
+fi
 if [[ "${2:-}" == --prepare-only ]]; then
     set -o pipefail
     "$temp/NativeBench" "${@:2}" | tee "$temp/wake.log"

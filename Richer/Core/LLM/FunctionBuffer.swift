@@ -61,3 +61,26 @@ struct FunctionBuffer {
         }
     }
 }
+
+// A wire sentinel at the start of a response is ambiguous until complete.
+// Do not interpret arguments from prose, quotes, or Markdown code examples.
+enum ToolEnvelope {
+    private static let starts = ["<|", "<｜", "<tool_call>", "<function_calls>"]
+    static func pending(_ text:String) -> Bool {
+        guard let byte = text.utf8.first, byte == 60 || byte <= 32 else { return false }
+        let prefix = text.utf8.prefix(96).drop(while: { $0 <= 32 })
+        guard let first = prefix.first else { return text.utf8.count < 96 }
+        guard first == 60 else { return false }
+        let head = String(decoding:prefix.prefix(24),as:UTF8.self)
+        return starts.contains { head.hasPrefix($0) || $0.hasPrefix(head) }
+    }
+    static func leaked(_ text:String) -> Bool {
+        guard pending(text) else { return false }
+        let body = text.trimmingCharacters(in:.whitespacesAndNewlines)
+        if body.hasPrefix("<tool_call>") { return body.hasSuffix("</tool_call>") }
+        if body.hasPrefix("<function_calls>") { return body.hasSuffix("</function_calls>") }
+        guard let end = body.prefix(64).firstIndex(of:">") else { return false }
+        let tag = body[body.index(after:body.startIndex)..<end]
+        return tag.hasSuffix("calls") && body.hasSuffix("</" + tag + ">")
+    }
+}

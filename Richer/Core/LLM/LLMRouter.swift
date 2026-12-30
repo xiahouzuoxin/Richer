@@ -64,7 +64,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .claude: ["claude-opus-4-7", "claude-sonnet-4-6", "claude-haiku-4-5-20251001"]
         case .openai: ["gpt-4o-mini", "gpt-4o"]
         case .chatgpt, .codex, .claudeCode, .openCode: []
-        case .deepseek: ["deepseek-chat", "deepseek-reasoner"]
+        case .deepseek: ["deepseek-flash", "deepseek-v4-pro"]
         case .qwen: ["qwen-turbo", "qwen-plus", "qwen-max"]
         case .zhipu: ["glm-4-flash", "glm-4-plus", "glm-4-air"]   // glm-4-flash is free
         case .openaiCompatible: []
@@ -94,10 +94,72 @@ struct ProviderConfig: Codable, Identifiable, Equatable, Sendable {
     // Only model identifiers. Never copy credentials or account details to defaults.
     var availableModels: [String]? = nil
 
+    var modelEfforts: [String:String]? = nil
+    var thinkingDisabled: Set<String>? = nil
+
+    var directDeepSeek: Bool {
+        kind == .deepseek && (baseURL.isEmpty || URL(string:baseURL)?.host?.lowercased() == "api.deepseek.com")
+    }
+
+    var effortOptions: [ReasoningEffort] {
+        let id = defaultModel.lowercased()
+        if directDeepSeek {
+            return kind.defaultModels.contains(id) ? [.automatic,.off,.low,.high,.max] : []
+        }
+        guard kind == .chatgpt else { return [] }
+        if id.hasPrefix("gpt-6") || id.hasPrefix("gpt-5.") {
+            return [.automatic,.low,.medium,.high,.xhigh]
+        }
+        if id == "gpt-5" || ["gpt-5-mini","gpt-5-nano","o3","o4-mini"].contains(id) {
+            return [.automatic,.low,.medium,.high]
+        }
+        return []
+    }
+
+    var effort: ReasoningEffort {
+        if directDeepSeek && thinkingDisabled?.contains(defaultModel) == true { return .off }
+        guard let value = modelEfforts?[defaultModel], let level = ReasoningEffort(rawValue:value),
+              effortOptions.contains(level) else { return .automatic }
+        return level
+    }
+
+    mutating func applyEffort(_ level: ReasoningEffort) {
+        if level == .off {
+            thinkingDisabled = (thinkingDisabled ?? []).union([defaultModel])
+            return
+        }
+        thinkingDisabled?.remove(defaultModel)
+        var values = modelEfforts ?? [:]
+        values[defaultModel] = level == .automatic ? nil : level.rawValue
+        modelEfforts = values.isEmpty ? nil : values
+    }
+
+    private static let aliases = ["deepseek-chat","deepseek-reasoner"]
+    mutating func normalizeCatalog() {
+        guard directDeepSeek else { return }
+        if let models = availableModels {
+            let clean = models.filter { !Self.aliases.contains($0) }
+            availableModels = clean.isEmpty ? nil : clean
+        }
+        for old in Self.aliases { modelEfforts?.removeValue(forKey:old) }
+        if Self.aliases.contains(defaultModel) {
+            let old = defaultModel
+            defaultModel = "deepseek-flash"
+            if old == "deepseek-chat" {
+                thinkingDisabled = (thinkingDisabled ?? []).union([defaultModel])
+            } else {
+                thinkingDisabled?.remove(defaultModel)
+                if modelEfforts == nil { modelEfforts = [:] }
+                modelEfforts?[defaultModel] = "high"
+            }
+        }
+    }
+
     var modelChoices: [String] {
         var seen = Set<String>()
-        return ([defaultModel] + (availableModels ?? []) + kind.defaultModels)
-            .filter { !$0.isEmpty && seen.insert($0).inserted }
+        let catalog = availableModels.flatMap { $0.isEmpty ? nil : $0 }
+        let ids = catalog ?? (directDeepSeek ? kind.defaultModels : [defaultModel] + kind.defaultModels)
+        return ids.filter { !$0.isEmpty && (!directDeepSeek || !Self.aliases.contains($0)) && seen.insert($0).inserted }
     }
 
     static func defaultBaseURL(for kind: ProviderKind) -> String {
@@ -171,6 +233,8 @@ final class ProviderStore {
     }
 
     func add(_ provider: ProviderConfig) {
+        var provider = provider
+        provider.normalizeCatalog()
         providers.append(provider)
         if provider.kind == .eudic && defaultEudicID == nil { defaultEudicID = provider.id }
         if activeProviderID == nil && provider.kind.isRicherConnection { activeProviderID = provider.id }
@@ -186,6 +250,8 @@ final class ProviderStore {
 
     func update(_ provider: ProviderConfig) {
         guard let idx = providers.firstIndex(where: { $0.id == provider.id }) else { return }
+        var provider = provider
+        provider.normalizeCatalog()
         providers[idx] = provider
         save()
     }
@@ -219,13 +285,18 @@ final class ProviderStore {
         save()
     }
 
+    func setEffort(_ level:ReasoningEffort, for selection:ProviderConfig) {
+        guard var config = providers.first(where:{ $0.id == selection.id }),
+              config.defaultModel == selection.defaultModel, config.effortOptions.contains(level) else { return }
+        config.applyEffort(level)
+        update(config)
+    }
+
     func setRicherModel(_ model:String, connection id:UUID) {
         let value = model.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !value.isEmpty, var config = providers.first(where:{ $0.id == id && $0.kind.isRicherConnection }),
               value != config.defaultModel else { return }
-        if !config.defaultModel.isEmpty && !(config.availableModels ?? []).contains(config.defaultModel) {
-            config.availableModels = (config.availableModels ?? []) + [config.defaultModel]
-        }
+        if config.directDeepSeek && !config.modelChoices.contains(value) { return }
         config.defaultModel = value
         update(config)
     }
@@ -241,7 +312,7 @@ final class ProviderStore {
         case .codex, .claudeCode, .openCode: throw LLMError.noActiveProvider
         case .chatgpt:
             guard let account = provider.keychainKeyId else { throw ChatGPTAuthError.message("Sign in with ChatGPT in Settings → Providers first.") }
-            return ChatGPTProvider(account: account)
+            return ChatGPTProvider(account: account,effort:provider.effort)
         case .claude:
             let key = try requireKey(for: provider)
             let url = URL(string: provider.baseURL) ?? URL(string: "https://api.anthropic.com/v1")!
@@ -252,7 +323,7 @@ final class ProviderStore {
                                 ? ProviderConfig.defaultBaseURL(for: provider.kind)
                                 : provider.baseURL)
             else { throw LLMError.invalidEndpoint }
-            return OpenAICompatibleProvider(baseURL: url, apiKey: key)
+            return OpenAICompatibleProvider(baseURL: url, apiKey: key,deepSeekEffort:provider.directDeepSeek && !provider.effortOptions.isEmpty ? provider.effort : nil)
         case .ollama:
             let url = URL(string: provider.baseURL) ?? URL(string: "http://127.0.0.1:11434")!
             return OllamaProvider(baseURL: url)
@@ -287,6 +358,21 @@ final class ProviderStore {
         if let data = defaults.data(forKey: storageKey),
            let decoded = try? JSONDecoder().decode([ProviderConfig].self, from: data) {
             providers = decoded
+            for i in providers.indices where providers[i].directDeepSeek {
+                providers[i].normalizeCatalog()
+                let id = providers[i].id.uuidString
+                let choices = providers[i].modelChoices
+                let favorite = "richer.favorite." + id
+                if let pin = defaults.string(forKey:favorite), !choices.contains(pin) { defaults.removeObject(forKey:favorite) }
+                let recent = "richer.recent." + id
+                if let previous = defaults.stringArray(forKey:recent) {
+                    let current = previous.filter(choices.contains)
+                    if current != previous { defaults.set(current,forKey:recent) }
+                }
+            }
+            if providers != decoded, let migrated = try? JSONEncoder().encode(providers) {
+                defaults.set(migrated,forKey:storageKey)
+            }
             let id = defaults.string(forKey:dictionaryKey).flatMap(UUID.init(uuidString:))
             defaultEudicID = (decoded.first { $0.kind == .eudic && $0.id == id } ??
                               decoded.first { $0.kind == .eudic })?.id

@@ -23,9 +23,11 @@ struct MathText {
     @MainActor private static let cache: NSCache<NSString,Layout> = {
         let cache = NSCache<NSString,Layout>()
         cache.countLimit = 64
-        cache.totalCostLimit = 8192 // source bytes, proxy for display list complexity
+        cache.totalCostLimit = 2 * 1024 * 1024 // bound both display lists and backing surface estimates
         return cache
     }()
+
+    @MainActor static func purge() { cache.removeAllObjects() }
 
     @MainActor static func layout(_ input:String, size:Int, display:Bool) -> Layout? {
         guard !input.isEmpty, input.utf8.count <= 2048, (1...96).contains(size) else { return nil }
@@ -52,7 +54,10 @@ struct MathText {
         image.isTemplate = true
         image.accessibilityDescription = input
         let result = Layout(image,descent:metrics.descent)
-        cache.setObject(result,forKey:key,cost:input.utf8.count)
+        // Keep resolution-independent drawing, without retaining secondary AppKit caches.
+        image.cacheMode = .never
+        let cost = input.utf8.count * 128 + Int(ceil(image.size.width) * ceil(image.size.height)) * 16
+        if cost <= cache.totalCostLimit { cache.setObject(result,forKey:key,cost:cost) }
         return result
     }
 

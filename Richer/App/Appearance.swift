@@ -1,6 +1,13 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var compactTranscript = AppAppearance.compactByDefault
+}
+
 enum AppAppearance {
+    static let compactKey = "richer.compact"
+    static let compactByDefault = true
+
     static let paper = NSColor(name:nil) { appearance in
         let dark = appearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         if [NSAppearance.Name.accessibilityHighContrastDarkAqua,.accessibilityHighContrastAqua].contains(appearance.name) {

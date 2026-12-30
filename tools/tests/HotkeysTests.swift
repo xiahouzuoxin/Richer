@@ -24,6 +24,7 @@ import KeyboardShortcuts
         let suite = "hotkeys." + UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
         defer { prefs.removePersistentDomain(forName:suite) }
+        try await checkAgentEditors(prefs)
         let coordinator = Coordinator(providerStore:ProviderStore(defaults:prefs),defaults:prefs)
         coordinator.skills.onChange = nil
         for i in 1...24 {
@@ -33,6 +34,44 @@ import KeyboardShortcuts
         for pane in [SettingsScene.Pane.hotkeys, .general, .privacy, nil] {
             try await check(pane, coordinator:coordinator, db:db)
         }
+    }
+
+    static func checkAgentEditors(_ prefs:UserDefaults) async throws {
+        let store = ProviderStore(defaults:prefs)
+        store.defaultAgent = .claudeCode
+        for engine in [AgentEngine.codex,.claudeCode,.openCode] {
+            store.setDefaultModel("test-"+engine.rawValue,for:engine)
+            precondition(ProviderStore(defaults:prefs).configuration(engine)?.defaultModel == "test-"+engine.rawValue)
+            store.setDefaultModel("",for:engine)
+            precondition(store.configuration(engine)?.defaultModel == "")
+        }
+        let window = NSWindow(contentRect:NSRect(x:0,y:0,width:620,height:500),
+                              styleMask:[.titled,.resizable],backing:.buffered,defer:false)
+        func editor(_ v:NSView) -> NSTextView? {
+            if let t = v as? NSTextView, t.isEditable && !t.isFieldEditor { return t }
+            for child in v.subviews { if let t = editor(child) { return t } }
+            return nil
+        }
+        let style = "简洁回答\nPrefer diagrams"
+        for initial in ["",style] {
+            let root = NSHostingView(rootView:AgentSettingsDetail(engine:.richer,store:store,url:nil,back:{})
+                .defaultAppStorage(prefs))
+            window.contentView = root
+            root.layoutSubtreeIfNeeded()
+            try await Task.sleep(for:.milliseconds(250))
+            guard let text = editor(root), text.string == initial, window.makeFirstResponder(text) else {
+                throw TaskIssue("Missing editable response style")
+            }
+            let hit = root.hitTest(text.convert(NSPoint(x:20,y:7),to:root.superview))
+            precondition(hit === text || hit?.isDescendant(of:text) == true)
+            let next = initial.isEmpty ? style : ""
+            text.insertText(next,replacementRange:NSRange(location:0,length:text.string.utf16.count))
+            try await Task.sleep(for:.milliseconds(120))
+            precondition(prefs.string(forKey:InputViewModel.responseStyleKey) == next)
+            precondition(store.defaultAgent == .claudeCode && !window.isVisible)
+            window.contentView = nil
+        }
+        print("PASS: editable agent prompt, hit test, multiline input, reopen, clear and independent CLI defaults")
     }
 
     static func check(_ pane:SettingsScene.Pane?, coordinator:Coordinator, db:ModelContainer) async throws {

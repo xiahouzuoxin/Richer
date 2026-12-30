@@ -7,6 +7,9 @@ options:
   groupSortPosition: top
 
 packages:
+  SwiftMath:
+    url: https://github.com/mgriebling/SwiftMath.git
+    exactVersion: 1.8.1
   ZIPFoundation:
     url: https://github.com/weichsel/ZIPFoundation.git
     exactVersion: 0.9.21
@@ -24,8 +27,8 @@ settings:
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     PRODUCT_BUNDLE_IDENTIFIER: com.zuoxin.Richer
-    MARKETING_VERSION: "0.4.1"
-    CURRENT_PROJECT_VERSION: "16"
+    MARKETING_VERSION: "0.4.2"
+    CURRENT_PROJECT_VERSION: "19"
     GENERATE_INFOPLIST_FILE: NO
     INFOPLIST_FILE: Richer/Resources/Info.plist
     ENABLE_HARDENED_RUNTIME: YES
@@ -56,6 +59,19 @@ targets:
       - package: KeyboardShortcuts
       - package: Yams
       - package: ZIPFoundation
+      - package: SwiftMath
+    postBuildScripts:
+      - name: Keep the math font used by Richer
+        # Order pruning after Xcode copies the SwiftPM bundle, even on incremental builds.
+        inputFiles:
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/SwiftMath_SwiftMath.bundle"
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          fonts="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/SwiftMath_SwiftMath.bundle/Contents/Resources/mathFonts.bundle"
+          if [ -f "$fonts/latinmodern-math.otf" ] && [ -f "$fonts/latinmodern-math.plist" ]; then
+            find "$fonts" -maxdepth 1 -type f \( -name '*.otf' -o -name '*.plist' -o -name '*.py' \) ! -name 'latinmodern-math.*' -delete
+          fi
     info:
       path: Richer/Resources/Info.plist
       properties:

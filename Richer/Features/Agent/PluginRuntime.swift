@@ -38,8 +38,8 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     }
     var summary: String {
         switch self {
-        case .capture: String(localized:"Read text from a display, window, selected region or attached image.")
-        case .captions: String(localized:"Control live captions and share recent text with permission.")
+        case .capture: String(localized:"Capture an image or read text from a display, window or region. Recognize text in attachments.")
+        case .captions: String(localized:"Control live captions, translate speech in segments and share recent text with permission.")
         case .dictionary: String(localized:"Look up words in the configured dictionary.")
         case .shell: String(localized:"Run offline commands. New files are temporary by default. Changes to your files require confirmation.")
         case .web: String(localized:"Parallel · Search public information and read pages. Queries and URLs go to Parallel.")
@@ -113,8 +113,8 @@ extension MCPServer {
     var deferredDriver:Bool { plugin == .cua && endpoint == Self.managedDriver }
     var capability: String {
         switch plugin {
-        case .capture: "Capture screen, app window or region text. OCR attached images."
-        case .captions: "Control microphone captions, language and recent transcript."
+        case .capture: "Automatically screenshot or OCR a screen area, current or named window. OCR attached images."
+        case .captions: "Start, pause or stop microphone captions, translate live, read recent transcript."
         case .dictionary: "Look up a word, pronunciation and definitions."
         case .shell: shellAccess.hint
         case .web: "Parallel: search current public information or read public URLs. Cite source links."

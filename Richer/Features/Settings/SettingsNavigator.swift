@@ -6,6 +6,7 @@ import SwiftUI
     struct Request: Identifiable {
         let id = UUID()
         let pane: SettingsScene.Pane
+        var agent: AgentEngine?
         var skill: Skill?
         var provider: ProviderDraft?
         var addServer = false

@@ -229,6 +229,18 @@ final class Materials {
         revision = UUID()
     }
 
+    // Freeze a transient text input alongside the submitted files without
+    // changing the editor's revision or starting an asynchronous file read.
+    func including(_ snapshot: Material?) throws -> Materials {
+        guard let snapshot else { return self }
+        guard items.count < 8 else { throw TaskIssue("Only 8 items fit. Review the list before continuing.") }
+        let copy = Materials()
+        copy.items = items + [snapshot]
+        copy.revision = revision
+        copy.notice = notice
+        return copy
+    }
+
     func add(_ incoming: [Material]) {
         for item in incoming {
             if case .file(let url) = item.source,

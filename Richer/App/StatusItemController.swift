@@ -17,9 +17,11 @@ final class StatusItemController: NSObject {
         coordinator.attentionChanged = { [weak self] in
             guard let self, let button = self.item.button else { return }
             let waiting = self.coordinator.liveSessions.contains(where: \.awaitingApproval)
-            button.image = waiting ? NSImage(systemSymbolName:"hand.raised.fill", accessibilityDescription:String(localized:"Needs approval")) : NSImage(named:"MenuBarIcon")
+            let done = self.coordinator.completedInBackground != nil
+            let normal = done ? NSImage(systemSymbolName:"checkmark.circle",accessibilityDescription:"Task completed") : NSImage(named:"MenuBarIcon")
+            button.image = waiting ? NSImage(systemSymbolName:"hand.raised.fill", accessibilityDescription:String(localized:"Needs approval")) : normal
             button.image?.isTemplate = true
-            button.toolTip = waiting ? String(localized:"Richer needs approval") : "Richer"
+            button.toolTip = waiting ? String(localized:"Richer needs approval") : (done ? String(localized:"Task completed · Resume last task") : "Richer")
         }
         button.target = self
         button.action = #selector(toggle)

@@ -76,11 +76,16 @@ struct RicherTextEditor: NSViewRepresentable {
             if !textView.hasMarkedText() { parent.onCaret?(textView) }
         }
 
+        private var scheduled = false
         func textViewDidChangeSelection(_ notification: Notification) {
             guard parent.onCaret != nil, let view = notification.object as? NSTextView,
                   view.window?.firstResponder === view, !view.hasMarkedText() else { return }
+            guard !scheduled else { return }
+            scheduled = true
             DispatchQueue.main.async { [weak self, weak view] in
-                guard let self, let view, view.window?.firstResponder === view, !view.hasMarkedText(), self.parent.text == view.string else { return }
+                guard let self else { return }
+                self.scheduled = false
+                guard let view, view.window?.firstResponder === view, !view.hasMarkedText(), self.parent.text == view.string else { return }
                 self.parent.onCaret?(view)
             }
         }

@@ -49,7 +49,7 @@ enum AgentContext {
     // Keep the latest complete evidence. Bound the search even for long tool loops.
     // Preserve both call IDs, all arguments, error records and the latest value.
     static func append(_ value:String, for call:FunctionCall, to request:inout LLMRequest) {
-        if (512...32000).contains(value.utf8.count) {
+        if (256...32000).contains(value.utf8.count) {
             for i in request.exchanges.indices.suffix(8).reversed() {
                 let old = request.exchanges[i]
                 guard !old.failed, old.call.name == call.name, old.output.utf8.count == value.utf8.count,
@@ -71,6 +71,7 @@ enum AgentContext {
         guard used > limit else { return }
         for i in request.exchanges.indices.dropLast() where used > limit {
             let old = request.exchanges[i].output
+            guard old.utf8.count > 640 else { continue }
             let shorter = excerpt(old, bytes: 600)
             request.exchanges[i].output = shorter
             used -= estimate(old) - estimate(shorter)

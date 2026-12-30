@@ -2,10 +2,6 @@ import SwiftUI
 
 /// Parse completed answers only. Keep the original string for copy, history and replay.
 enum MarkdownAnswer {
-    nonisolated static func render(_ source: String, size: Int = ChatText.defaultSize) async -> AttributedString? {
-        parse(source,size:size)
-    }
-
     nonisolated static func parse(_ source: String, size: Int) -> AttributedString? {
         // Keep plain prose (including line breaks) byte-for-byte when no formatting is present.
         guard source.rangeOfCharacter(from: CharacterSet(charactersIn: "*_~#[]>`|-+.")) != nil,
@@ -27,6 +23,8 @@ enum MarkdownAnswer {
                 case .header(let level):
                     block.font = .system(size: CGFloat(size + max(0, 8 - level * 2)), weight: .semibold)
                 case .listItem(let number):
+                    // Foundation lists presentation intents from the leaf up.
+                    if !prefix.isEmpty { prefix = "    " + prefix; continue }
                     let ordered = intent?.components.first(where: {
                         $0.kind == .orderedList || $0.kind == .unorderedList
                     })?.kind == .orderedList

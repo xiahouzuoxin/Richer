@@ -57,6 +57,7 @@ final class SpeechRecognizer {
         locale: String,
         deviceUID: String? = nil,
         localOnly: Bool = false,
+        onTiming: ((TimeInterval, TimeInterval) -> Void)? = nil,
         onPartial: @escaping (String) -> Void,
         onFinal: @escaping (String) -> Void
     ) {
@@ -137,6 +138,10 @@ final class SpeechRecognizer {
                 guard let self, self.isRecording, self.request === request else { return }  // ignore late callbacks after manual stop()
                 if let result {
                     let text = result.bestTranscription.formattedString
+                    if let onTiming, let first = result.bestTranscription.segments.first,
+                       let last = result.bestTranscription.segments.last {
+                        onTiming(first.timestamp, last.timestamp + last.duration)
+                    }
                     self.partial = text
                     self.partialHandler?(text)
                     if result.isFinal {

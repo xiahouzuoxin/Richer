@@ -58,8 +58,7 @@ final class Coordinator {
 
     init(providerStore: ProviderStore? = nil, defaults:UserDefaults = .standard) {
         nativeDefaults = defaults
-        disabledNativeTools = Set(defaults.stringArray(forKey:"richer.disabledNativeTools")
-            ?? [PluginKind.capture.rawValue, PluginKind.captions.rawValue])
+        disabledNativeTools = Set(defaults.stringArray(forKey:"richer.disabledNativeTools") ?? [])
         skills = SkillLibrary(defaults:defaults)
         self.providerStore = providerStore ?? ProviderStore()
         inputController.coordinator = self
@@ -124,6 +123,35 @@ final class Coordinator {
         retentionObserver = nil
     }
 
+    private(set) var completedInBackground: UUID?
+    func resumeLastTask() {
+        if let id = completedInBackground, let context = modelContainer?.mainContext {
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    if let current = self.inputController.viewModel, current.session.chat.id == id {
+                        self.openInputWindow(transferred:current,returning:true)
+                    } else if let vm = self.liveSessions.first(where:{ $0.session.chat.id == id }) {
+                        self.select(vm)
+                    } else if let entry = try context.fetch(FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == id })).first {
+                        try await self.resume(entry)
+                    } else {
+                        self.completedInBackground = nil
+                        self.attentionChanged?()
+                        self.openHistoryWindow()
+                    }
+                }
+                catch { self.openHistoryWindow() }
+            }
+        } else if let vm = inputController.viewModel {
+            if case .blank = slot(vm) { navigate(older:true) }
+            else { openInputWindow(transferred:vm,returning:true) }
+        } else {
+            openInputWindow()
+            navigate(older:true)
+        }
+    }
+
     func openFloatingWindow() {
         inputController.prepareFloating { [weak self] in self?.openAsk() }
     }
@@ -160,22 +188,31 @@ final class Coordinator {
         }
         // Prepare the editor in the shortcut callback. Accessibility lookup
         // must never block the first keystroke or overwrite a newer task.
-        let quick = skill.id == "free"
-        if quick { openInputWindow() }
-        let revision = inputController.viewModel?.session.materials.revision
+        let passive = skill.id == "free"
+        openInputWindow(skill: passive ? nil : skill)
+        guard let target = inputController.viewModel else { return }
+        let edit = target.editRevision
+        let routing = target.session.routing
+        let provider = target.session.override
+        let revision = target.session.materials.revision
         let destination = presentation
         captureTask = Task {
             @MainActor func current() -> Bool {
                 guard !Task.isCancelled, presentation == destination else { return false }
-                if !quick { return true }
-                guard let vm = inputController.viewModel, vm.acceptsSelection(revision) else { return false }
-                return inputController.panel?.isVisible == true || inputController.window?.isVisible == true
+                guard inputController.viewModel === target,
+                      target.session.routing == routing, target.session.override == provider,
+                      target.acceptsSelection(revision, edit:edit, skillID:skill.id),
+                      let panel = inputController.panel, panel.isVisible, panel.attachedSheet == nil else { return false }
+                if let editor = panel.firstResponder as? NSTextView {
+                    return editor is RicherInputTextView && !editor.hasMarkedText() && editor.string.isEmpty
+                }
+                return true
             }
             guard current() else { return }
             let result: SelectionCapture.Result?
             let denied: Bool
             do {
-                result = try await selection.capture(from:source, intent:quick ? .include : .plugin(direct:skill.direct), current:current)
+                result = try await selection.capture(from:source, intent:passive ? .include : .plugin(direct:skill.direct), current:current)
                 denied = false
             } catch {
                 result = nil
@@ -185,26 +222,28 @@ final class Coordinator {
             let directText = result?.directText(for:skill)
             guard current() else { return }
             if denied && !IsSecureEventInputEnabled() {
-                if quick { fillIfEnabled() } else { openInputWindow(skill:skill) }
+                if passive { fillIfEnabled() }
                 inputController.viewModel?.session.error = String(
                     localized: "Allow Accessibility to capture selections, or paste manually.")
                 return
             }
-            if quick {
+            if passive {
                 if captured.isEmpty { fillIfEnabled() } else { inputController.viewModel?.session.materials.add(captured) }
                 return
             }
             if let text = directText, skill.id == "dictionary" {
+                inputController.minimize()
                 openPopup(with: text, intent: .dictionary, providerID: skill.providerID)
                 return
             }
-            openInputWindow(skill: skill)
-            guard let vm = inputController.viewModel else { return }
-            if captured.isEmpty {
-                vm.session.error = String(localized:"No selection received. Copy the text and paste it here.")
-            }
+            // No selection is a normal invocation. Keep the ready editor and its focus.
+            guard !captured.isEmpty else { return }
+            let vm = target
             if captured.count == 1, case .selection(let text) = captured[0].source {
                 vm.inputText = text
+                if let source, directText != nil, skill.id == "refine" || skill.id == "translate" || skill.id == "reply" {
+                    vm.selectionTarget = SelectionTarget(source,text:text)
+                }
                 if directText != nil, let modelContainer { vm.session.prepare(vm, context: modelContainer.mainContext, clearDraft: true) }
             } else {
                 vm.session.materials.add(captured)
@@ -377,6 +416,11 @@ final class Coordinator {
         vm.pluginHost = self
         vm.session.didFinish = { [weak self, weak vm] in
             guard let self, let vm else { return }
+            if !vm.session.chat.turns.isEmpty && vm.session.error == nil &&
+                (self.inputController.viewModel !== vm ||
+                 (self.inputController.panel?.isVisible != true && self.inputController.window?.isVisible != true)) {
+                self.completedInBackground = vm.session.chat.id
+            }
             self.compact(vm)
             if self.inputController.viewModel === vm {
                 self.inputController.retireIfHidden()
@@ -559,6 +603,10 @@ final class Coordinator {
             vm.session.override = agent
         }
         if let text = prefilledText { vm.inputText += (vm.inputText.isEmpty ? "" : "\n") + text }
+        if completedInBackground == vm.session.chat.id {
+            completedInBackground = nil
+            attentionChanged?()
+        }
         configureNavigation(vm)
         if HistoryWriter.offline { vm.session.temporary = true }
         inputController.show(

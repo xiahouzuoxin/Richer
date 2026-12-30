@@ -105,7 +105,7 @@ struct CodexSuggestion: Identifiable {
                 skills: @autoclosure () -> [Skill] = [], servers: @autoclosure () -> [MCPServer] = [], browse:Bool = false) {
         let parsed = browse ? CodexToken(marker:"/",query:"",range:NSRange(location:selection.location,length:0))
                             : CodexToken.parse(text,selection:selection)
-        guard let next = parsed, !(engine == .richer && next.marker == "@") else { dismiss(); return }
+        guard let next = parsed, !(engine == .richer && next.marker == "@" && folder == nil) else { dismiss(); return }
         guard next != token || snapshot != text || rootID != folder?.id else { return }
         dismiss()
         rootID = folder?.id

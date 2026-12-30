@@ -3,6 +3,7 @@ import Observation
 
 enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case codex, claudeCode, openCode
+    case kimiCode, qwenPlan, miniMaxPlan, openRouter
     case claude
     case openai
     case chatgpt
@@ -19,8 +20,12 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .codex: "Codex"
         case .claudeCode: "Claude Code"
         case .openCode: "OpenCode"
-        case .claude: "Claude (Anthropic)"
-        case .openai: "OpenAI"
+        case .kimiCode: "Kimi Code"
+        case .miniMaxPlan: "MiniMax · Token Plan"
+        case .openRouter: "OpenRouter"
+        case .qwenPlan: "Qwen · Token Plan"
+        case .claude: "Anthropic API"
+        case .openai: "OpenAI API"
         case .chatgpt: String(localized: "ChatGPT (subscription)")
         case .deepseek: "DeepSeek"
         case .qwen: "Qwen (DashScope)"
@@ -47,9 +52,15 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var isDictionaryKind: Bool { !isLLMKind }
 
-    /// First entry is treated as the recommended free-tier default.
+    var isRicherConnection: Bool { isLLMKind && engine == nil }
+
+    /// Suggested models until the connection returns its catalog.
     var defaultModels: [String] {
         switch self {
+        case .kimiCode: ["k3.2-flash","k3.1-pro"]
+        case .miniMaxPlan: ["MiniMax-M4","MiniMax-M3.1-Flash"]
+        case .openRouter: ["openrouter/auto"]
+        case .qwenPlan: ["auto","qwen3.8-max","qwen3.8-flash"]
         case .claude: ["claude-opus-4-7", "claude-sonnet-4-6", "claude-haiku-4-5-20251001"]
         case .openai: ["gpt-4o-mini", "gpt-4o"]
         case .chatgpt, .codex, .claudeCode, .openCode: []
@@ -91,6 +102,10 @@ struct ProviderConfig: Codable, Identifiable, Equatable, Sendable {
 
     static func defaultBaseURL(for kind: ProviderKind) -> String {
         switch kind {
+        case .kimiCode: "https://api.kimi.com/coding/v1"
+        case .miniMaxPlan: "https://api.minimax.io/v1"
+        case .openRouter: "https://openrouter.ai/api/v1"
+        case .qwenPlan: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
         case .claude: "https://api.anthropic.com/v1"
         case .openai, .chatgpt: "https://api.openai.com/v1"
         case .deepseek: "https://api.deepseek.com/v1"
@@ -107,7 +122,7 @@ struct ProviderConfig: Codable, Identifiable, Equatable, Sendable {
 @MainActor
 final class ProviderStore {
     private(set) var providers: [ProviderConfig] = []
-    var activeProviderID: UUID?
+    private(set) var activeProviderID: UUID?
 
     private let storageKey = "richer.providers.v1"
     private let dictionaryKey = "richer.defaultEudicID"
@@ -136,10 +151,10 @@ final class ProviderStore {
         return engine.configuration(model:defaults.string(forKey:"richer.model." + engine.rawValue) ?? "")
     }
 
-    func useAgent(_ engine:AgentEngine, model:String) {
+    func setDefaultModel(_ model:String, for engine:AgentEngine) {
+        guard engine != .richer else { return }
         if engine == .codex { codexDefaultModel = model }
         else { defaults.set(model,forKey:"richer.model." + engine.rawValue) }
-        defaultAgent = engine
     }
 
     var inputCodexModel: String? {
@@ -151,14 +166,14 @@ final class ProviderStore {
     }
 
     var activeProvider: ProviderConfig? {
-        guard let id = activeProviderID else { return providers.first }
-        return providers.first { $0.id == id } ?? providers.first
+        providers.first { $0.id == activeProviderID && $0.kind.isRicherConnection }
+            ?? providers.first { $0.kind.isRicherConnection }
     }
 
     func add(_ provider: ProviderConfig) {
         providers.append(provider)
         if provider.kind == .eudic && defaultEudicID == nil { defaultEudicID = provider.id }
-        if activeProviderID == nil { activeProviderID = provider.id }
+        if activeProviderID == nil && provider.kind.isRicherConnection { activeProviderID = provider.id }
         save()
     }
 
@@ -179,6 +194,7 @@ final class ProviderStore {
         guard !models.isEmpty, var saved = providers.first(where: { $0.id == config.id }),
               saved.kind == config.kind, saved.baseURL == config.baseURL,
               saved.keychainKeyId == config.keychainKeyId else { return }
+        if saved.defaultModel.isEmpty { saved.defaultModel = models[0] }
         saved.availableModels = models
         update(saved)
     }
@@ -199,11 +215,23 @@ final class ProviderStore {
         if let account, !providers.contains(where: { $0.keychainKeyId == account }) {
             KeychainStore.shared.delete(account: account)
         }
-        if activeProviderID == id { activeProviderID = providers.first?.id }
+        if activeProviderID == id { activeProviderID = activeProvider?.id }
         save()
     }
 
+    func setRicherModel(_ model:String, connection id:UUID) {
+        let value = model.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !value.isEmpty, var config = providers.first(where:{ $0.id == id && $0.kind.isRicherConnection }),
+              value != config.defaultModel else { return }
+        if !config.defaultModel.isEmpty && !(config.availableModels ?? []).contains(config.defaultModel) {
+            config.availableModels = (config.availableModels ?? []) + [config.defaultModel]
+        }
+        config.defaultModel = value
+        update(config)
+    }
+
     func setActive(_ id: UUID) {
+        guard providers.contains(where:{ $0.id == id && $0.kind.isRicherConnection }) else { return }
         activeProviderID = id
         save()
     }
@@ -218,7 +246,7 @@ final class ProviderStore {
             let key = try requireKey(for: provider)
             let url = URL(string: provider.baseURL) ?? URL(string: "https://api.anthropic.com/v1")!
             return ClaudeProvider(apiKey: key, baseURL: url)
-        case .openai, .deepseek, .qwen, .zhipu, .openaiCompatible:
+        case .openai, .kimiCode, .qwenPlan, .miniMaxPlan, .openRouter, .deepseek, .qwen, .zhipu, .openaiCompatible:
             let key = try requireKey(for: provider)
             guard let url = URL(string: provider.baseURL.isEmpty
                                 ? ProviderConfig.defaultBaseURL(for: provider.kind)
@@ -266,6 +294,7 @@ final class ProviderStore {
         if let activeRaw = defaults.string(forKey: activeKey), let uuid = UUID(uuidString: activeRaw) {
             activeProviderID = uuid
         }
+        activeProviderID = activeProvider?.id
     }
 
     private func save() {

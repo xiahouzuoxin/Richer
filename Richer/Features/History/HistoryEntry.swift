@@ -60,11 +60,16 @@ final class HistoryEntry {
     var agentKey: String?
     var searchText: String = ""
 
+    static func initialTitle(_ first: ChatSession.Turn?, original: String, fallback: String) -> String {
+        let text = (first?.question ?? original).prefix(100)
+        if let line = text.split(whereSeparator: \.isNewline).first(where: { !$0.allSatisfy(\.isWhitespace) }) {
+            return line.trimmingCharacters(in: .whitespaces)
+        }
+        return String((first?.attachments.first ?? first?.imageNames?.first ?? fallback).prefix(100))
+    }
+
     func updateSummary(_ turns: [ChatSession.Turn], index prepared: String? = nil) {
-        let first = turns.first
-        let question = first?.question ?? originalText
-        let fallback = first?.attachments.first ?? modeOrTargetLang
-        displayTitle = String((question.isEmpty ? fallback : question).prefix(100)).components(separatedBy: .newlines).first
+        displayTitle = Self.initialTitle(turns.first, original:originalText, fallback:modeOrTargetLang)
         agentKey = turns.last?.engine?.rawValue ?? AgentEngine.allCases.first(where: { $0.title == providerLabel })?.rawValue ?? "richer"
         searchText = prepared ?? Self.index(turns, title:customTitle, provider:providerLabel, original:originalText, result:resultText)
     }
@@ -82,6 +87,7 @@ final class HistoryEntry {
             field(turn.question)
             field(turn.answer)
             field(turn.attachments.joined(separator:" "))
+            if let names = turn.imageNames { field(names.joined(separator:" ")) }
             field(turn.skillLabel)
             field(turn.model)
             field(turn.engine?.title ?? "")

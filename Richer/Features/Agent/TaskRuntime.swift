@@ -1,8 +1,11 @@
 import SwiftUI
 
+extension ProviderKind {
+    var supportsImages: Bool { [ProviderKind.openai, .kimiCode, .miniMaxPlan, .openRouter, .codex, .claudeCode, .openCode, .chatgpt, .claude, .openaiCompatible, .ollama].contains(self) }
+}
+
 struct TaskRouting: Equatable {
-    var extraSkills: [Skill] = []
-    var pluginIDs: Set<UUID> = []
+    var pluginID: UUID?
 }
 
 struct ToolGrant: Identifiable {
@@ -20,7 +23,9 @@ struct ToolGrantView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Label(grant.title, systemImage: "hand.raised").font(.headline).lineLimit(2)
-            Text(verbatim: grant.destination).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            Label { Text(verbatim:grant.destination).textSelection(.enabled) } icon: {
+                Image(systemName:"arrow.up.right.circle")
+            }.font(.caption).foregroundStyle(.secondary)
             ScrollView {
                 Text(verbatim: grant.detail).font(.system(.callout, design: .monospaced))
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
@@ -34,7 +39,7 @@ struct ToolGrantView: View {
             }
             HStack {
                 Spacer()
-                Button("Stop") { session.stop() }
+                Button("Stop",role:.destructive) { session.stop() }.help("Stop this task without allowing the action")
                 if grant.canSkip { Button("Skip plugin") { session.skipPlugin(grant.id) } }
                 Button("Allow once") { session.allow(grant.id) }.buttonStyle(.borderedProminent)
             }
@@ -45,6 +50,7 @@ struct ToolGrantView: View {
 @MainActor
 struct TaskRuntime {
     static let approvalsKey = "richer.plugins.autoReview"
+    let supportsImages: Bool
     let bridgeProvider: ProviderConfig?
     let automaticApprovals: Bool
     let attachments: [AttachmentTool]
@@ -68,18 +74,23 @@ struct TaskRuntime {
     }
 
     init?(vm: InputViewModel, session: TaskSession, provider: ProviderConfig, input: String) throws {
+        supportsImages = provider.kind.supportsImages
         let routing = session.routing
         let items = session.requestMaterials.items
-        let choices = session.skill.id == "free" && routing.pluginIDs.isEmpty && session.codexOptions.skill == nil ? vm.library.list.filter { skill in
+        let choices = session.skill.id == "free" && routing.pluginID == nil && session.codexOptions.skill == nil ? vm.library.list.filter { skill in
             skill.enabled && skill.id != "dictionary"
                 && max(1, items.count) >= skill.minItems && items.allSatisfy { skill.types.contains($0.type) }
         } : []
         attachments = AttachmentTool.available(for:items)
         let available = vm.mcpServers
         let selected: [MCPServer]
-        selected = routing.pluginIDs.isEmpty ? available : available.filter { routing.pluginIDs.contains($0.id) }
-        guard routing.pluginIDs.isEmpty || selected.count == routing.pluginIDs.count else {
-            throw TaskIssue(String(localized:"Plugin unavailable. Choose another plugin or Ask."))
+        if let id = routing.pluginID {
+            guard let tool = available.first(where: { $0.id == id }) else {
+                throw TaskIssue(String(localized:"Plugin unavailable. Choose another plugin or Ask."))
+            }
+            selected = [tool]
+        } else {
+            selected = available
         }
         let bridge = provider.kind.engine == nil ? nil : vm.pluginReviewer
         bridgeProvider = bridge
@@ -198,7 +209,7 @@ struct TaskRuntime {
                 let value: String
                 guard let object = try JSONSerialization.jsonObject(with:data) as? AgentObject else { throw ToolFailure("Invalid action.") }
                 if let index = decision.tool, let args = object["arguments"] as? AgentObject {
-                    value = try await loop.invoke(index, args)
+                    value = try await loop.invoke(index, args, request:&request)
                 } else if decision.tool == nil, let tool = attachments.first(where:{ object[$0.compatibilityKey] != nil }) {
                     value = try await loop.read(tool,data:data)
                 } else { throw ToolFailure("Unknown action.") }
@@ -216,6 +227,7 @@ struct TaskRuntime {
             request.messages[0] = .init(role:.system,content:request.messages[0].content + "\n" + loop.recovery.guidance)
         }
         if work.requests.count == 2 {
+            work.requests[1].images = request.images
             work.requests[1].messages += request.messages.dropFirst(work.requests[0].messages.count)
         }
         work.requests[0] = request

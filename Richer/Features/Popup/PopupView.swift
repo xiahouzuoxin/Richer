@@ -244,6 +244,10 @@ struct PopupView: View {
             }
             .disabled(viewModel.result.isEmpty)
             .help(isPlaying ? "Stop reading" : "Read aloud")
+            Button("Copy & Close") {
+                NSPasteboard.general.clearContents()
+                if NSPasteboard.general.setString(viewModel.result.asText,forType:.string) { onClose() }
+            }.disabled(viewModel.result.isEmpty || viewModel.isStreaming)
             Button("Copy") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(viewModel.result.asText, forType: .string)

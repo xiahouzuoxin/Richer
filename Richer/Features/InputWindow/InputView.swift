@@ -14,7 +14,8 @@ struct InputView: View {
 
     @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     @AppStorage("richer.markdown") private var markdown = true
-    @AppStorage("richer.compact") private var compact = false
+    @AppStorage("richer.compact") private var compact = true
+    @AppStorage("richer.dismissSetup") private var dismissSetup = false
     @State private var confirmDiscard = false
     @State private var showCodex = false
     @State private var composer = CodexComposer()
@@ -34,17 +35,62 @@ struct InputView: View {
     @State private var pausedCaption = false
     private var session: TaskSession { viewModel.session }
     private var hasFiles: Bool { !session.materials.items.isEmpty }
-    private var hasResult: Bool { session.running || !session.output.isEmpty || !session.status.isEmpty }
+    private var hasResult: Bool { session.running || !session.status.isEmpty || !session.output.isEmpty }
+    @State private var expandedDraft = false
     private var editorHeight: CGFloat {
-        return viewModel.inputText.prefix(43).count > 42 || viewModel.inputText.contains("\n") ? 92 : 46
+        if !expandedDraft && viewModel.inputText.utf8.count >= 4096 { return 76 }
+        let draft = viewModel.inputText
+        if draft.utf8.count <= 42 && !draft.utf8.contains(10) { return 46 }
+        if draft.utf8.count > 900 { return 130 }
+        let lines = draft.prefix(180).lazy.filter(\.isNewline).prefix(4).count
+        if lines >= 3 || draft.utf8.count > 400 { return 130 }
+        return lines > 0 || draft.prefix(43).count > 42 ? 92 : 46
     }
+    private var dockedCaptions:CaptionWindowController? {
+        guard let bar = viewModel.pluginHost?.captionController, bar.embedded else { return nil }
+        return bar
+    }
+
+    private var floatingCaptions: CaptionViewModel? {
+        guard dockedCaptions == nil else { return nil }
+        return viewModel.caption()
+    }
+
+    private func floatingCaptionRow(_ model: CaptionViewModel, _ host: Coordinator) -> some View {
+        HStack(spacing: 10) {
+            WindowMenu {
+                Button("Dock in chat") { host.captionController.dock() }
+                Button("Show captions") { host.captionController.reveal() }
+                Button(model.isRecording ? "Pause captions" : "Resume captions") {
+                    if !model.isRecording { viewModel.stopDictation() }
+                    model.toggleMic()
+                }
+                Button("Insert captions") { viewModel.insertCaptions() }.disabled(!model.hasText)
+                Divider()
+                Button("End captions") { host.captionController.close() }
+            } label: {
+                Label("Live captions",systemImage:model.isRecording ? "waveform" : "pause.circle")
+                    .foregroundStyle(model.isRecording ? Color.red : Color.secondary)
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Captions")
+            if (viewModel.nextSkill ?? session.skill).id != "dictionary" {
+                CaptionSharing(model:model)
+            }
+            Spacer()
+        }
+        .font(.caption)
+        .frame(height:20)
+        .padding(.horizontal,viewModel.standard ? 12 : 0)
+    }
+
     private var desiredHeight: CGFloat {
+        let extra:CGFloat = dockedCaptions == nil ? (floatingCaptions == nil ? 0 : 26) : CaptionWindowController.height + (compact ? 4 : 7)
         if completing {
             let count = composer.loading ? 7 : max(1,min(8,composer.rows.count))
-            return min(520, 182 + editorHeight + (hasFiles ? 44 : 0) + CGFloat(count * 38))
+            return min(520 + extra, 182 + extra + editorHeight + (hasFiles ? 44 : 0) + CGFloat(count * 38))
         }
-        if hasResult || session.retry != nil { return 520 }
-        var height = (compact ? 110 : 124) + editorHeight
+        if hasResult || session.retry != nil { return 520 + extra }
+        var height = (compact ? 110 : 124) + editorHeight + extra
+        if !dismissSetup && session.provider(viewModel.providerStore) == nil { height += 30 }
         if hasFiles { height += 44 }
         if session.materials.notice != nil { height += 38 }
         if session.materials.items.contains(where: { $0.error != nil || ($0.ready && !$0.usable) }) { height += 28 }
@@ -58,19 +104,40 @@ struct InputView: View {
             topToolbar
             if (viewModel.standard || !completing) && (hasResult || session.retry != nil) {
                 TaskResultView(session: session, store: viewModel.providerStore)
+                    .environment(viewModel)
                     .environment(\.chatTextSize,size)
                     .environment(\.compactTranscript,compact)
                     .environment(\.automaticAnswer,markdown)
-                if !viewModel.standard { Divider() }
+                if !viewModel.standard && floatingCaptions == nil { Divider() }
             } else if viewModel.standard {
                 Spacer(minLength: 0)
+            }
+            if let model = floatingCaptions, let host = viewModel.pluginHost {
+                floatingCaptionRow(model,host)
+                if !viewModel.standard { Divider() }
+            }
+            if let bar = dockedCaptions, let captions = bar.viewModel {
+                bar.surface(captions).frame(maxWidth:viewModel.standard ? 960 : .infinity)
+                    .frame(maxWidth:.infinity).frame(height:CaptionWindowController.height).layoutPriority(1)
             }
             if viewModel.standard {
                 completions.frame(maxHeight: 215)
             }
             VStack(alignment:.leading, spacing: compact ? 6 : 10) {
+                if let destination = session.sharingDestination(viewModel.providerStore) {
+                    Label("Sending will share chat context with \(destination).",systemImage:"arrow.up.forward")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle).help(destination)
+                }
                 if !session.agentInput.unconfirmed.isEmpty || !session.agentInput.pending.isEmpty { agentMessages }
                 if !viewModel.followUps.isEmpty { followUpQueue }
+                if !dismissSetup && !hasResult && session.provider(viewModel.providerStore) == nil {
+                    HStack {
+                        Label("Choose a model below or connect a local agent.",systemImage:"sparkles")
+                        Spacer()
+                        Button { dismissSetup = true } label: { Image(systemName:"xmark") }.help("Dismiss")
+                    }.font(.callout).foregroundStyle(.secondary)
+                }
                 inputBlock
                 attachments
                 if !viewModel.standard { completions.layoutPriority(-1) }
@@ -145,7 +212,10 @@ struct InputView: View {
             guard let height else { return }
             DispatchQueue.main.async { viewModel.resize(height) }
         }
-        .onChange(of: viewModel.inputText) { _, _ in refreshCompletion() }
+        .onChange(of: viewModel.inputText) { _, draft in
+            if draft.utf8.count < 4096 { expandedDraft = false }
+            refreshCompletion()
+        }
         .onChange(of: session.materials.revision) { _, _ in
             guard session.activeRevision != session.materials.revision else { return }
             if !session.running, let id = session.codexOptions.writableFolder, !session.materials.items.contains(where: { $0.id == id }) {
@@ -157,11 +227,7 @@ struct InputView: View {
         }
         .onChange(of: viewModel.library.list) { _, items in
             if completing { composer.dismiss(); refreshCompletion() }
-            let active = viewModel.selectedSkills.compactMap { chosen in
-                items.first { $0.enabled && $0.id == chosen.id }
-            }
-            session.skill = active.first ?? .free
-            session.routing.extraSkills = Array(active.dropFirst())
+            session.skill = items.first { $0.enabled && $0.id == session.skill.id } ?? .free
         }
         .onChange(of: viewModel.providerStore.providers) { old, new in
             guard let choice = session.override, let before = old.first(where: { $0.id == choice.id }),
@@ -175,7 +241,7 @@ struct InputView: View {
             if session.error == nil && !session.output.isEmpty && session.status != "Stopped"
             {
                 if let nextSkill {
-                    applySkill(nextSkill)
+                    viewModel.select(nextSkill)
                 } else if session.skill.id != "dictionary" {
                     if !session.skill.writing && session.skill.id != "free" && session.routing == TaskRouting() {
                         session.override = session.lastProvider
@@ -217,14 +283,7 @@ struct InputView: View {
             nextSkill = skill
             return
         }
-        applySkill(skill)
-    }
-
-    private func applySkill(_ skill: Skill) {
-        session.retry = nil
-        viewModel.toggleSkill(skill)
-        session.codexOptions.skill = nil
-        session.error = nil
+        viewModel.select(skill)
     }
 
     private var placeholder:String {
@@ -239,11 +298,11 @@ struct InputView: View {
         guard !session.running || !nativeAgent else { composer.dismiss(); return }
         let text = viewModel.inputText
         guard browse || !text.isEmpty else { composer.dismiss(); return }
+        // Avoid bridging the editor string and consulting the input method for ordinary typing.
+        if !browse && !nativeAgent && !text.hasPrefix("/") && !text.utf8.contains(36) && (workspace == nil || !text.utf8.contains(64)) { composer.dismiss(); return }
         let editor = composer.editor
         guard editor?.hasMarkedText() != true else { return }
         let range = editor?.string == text ? editor?.selectedRange() : nil
-        // Most typing needs no catalog or JSON decoding.
-        if !browse && !nativeAgent && !text.hasPrefix("/") && !text.utf8.contains(36) { composer.dismiss(); return }
         composer.update(text,selection:range ?? NSRange(location:text.utf16.count,length:0),
                         folder:workspace,engine:engine ?? .richer,
                         skills:(nativeAgent ? [] : [.free]) + viewModel.pickerSkills,
@@ -273,7 +332,7 @@ struct InputView: View {
     private func command(_ name: String, draft: String) {
         composer.dismiss()
         if engine != .codex && draft != "/" + name && !["cli","help","resume","model","skills","permissions","status"].contains(name) {
-            session.prepare(viewModel,context:modelContext,clearDraft:true)
+            session.prepare(viewModel,context:modelContext,clearDraft:true,snapshot:viewModel.liveAttachment())
             return
         }
         if draft != "/" + name && name != "review" {
@@ -304,7 +363,7 @@ struct InputView: View {
         case "review":
             viewModel.inputText = draft
             if workspace == nil { chooseWorkspace() }
-            else { session.prepare(viewModel,context:modelContext,clearDraft:true) }
+            else { session.prepare(viewModel,context:modelContext,clearDraft:true,snapshot:viewModel.liveAttachment()) }
         case "cli":
             viewModel.inputText = ""
             openCLI("")
@@ -387,6 +446,8 @@ struct InputView: View {
         if viewModel.isRecording || completing { return true }
         if viewModel.inputText.contains(where: { !$0.isWhitespace }) { return true }
         guard !session.running else { return false }
+        if session.skill.id != "dictionary", let captions = viewModel.caption(),
+           captions.sendWithMessage && captions.hasText { return true }
         return session.usesLatestAnswer || hasFiles
     }
 
@@ -410,14 +471,15 @@ struct InputView: View {
             }
             composer.dismiss()
         }
-        session.prepare(viewModel, context: modelContext, clearDraft: true)
+        session.prepare(viewModel, context: modelContext, clearDraft: true, snapshot:viewModel.liveAttachment())
     }
 
+    @State private var showingContext = false
     @State private var choosingSkill = false
     private func skillChoice(_ skill: Skill) -> some View {
-        let checked = (skill.id != "free" || session.routing.pluginIDs.isEmpty) && viewModel.selectedSkills.contains { $0.id == skill.id }
+        let checked = session.routing.pluginID == nil && session.codexOptions.skill == nil && session.skill.id == skill.id
         return Button {
-            if !viewModel.multiplePlugins { choosingSkill = false }
+            choosingSkill = false
             pick(skill)
         } label: {
             HStack {
@@ -431,10 +493,7 @@ struct InputView: View {
 
     private var skillTitle: String {
         if let nextSkill { return "→ " + nextSkill.displayName }
-        let ids = session.routing.pluginIDs
-        let count = ids.count + (session.skill.id == "free" ? 0 : viewModel.selectedSkills.count)
-        if count > 1 { return String(localized: "\(count) Plugins") }
-        if let id = ids.first {
+        if let id = session.routing.pluginID {
             return viewModel.mcpServers.first { $0.id == id }?.displayName ?? String(localized:"Plugin unavailable")
         }
         return session.codexOptions.skill?.name ?? session.skill.displayName
@@ -452,17 +511,8 @@ struct InputView: View {
     var skillPicker: some View {
         let skills = viewModel.pickerSkills
         return VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Toggle("Select multiple plugins", isOn: Binding(
-                    get: { viewModel.multiplePlugins },
-                    set: viewModel.setMultiSelection
-                )).toggleStyle(.checkbox).disabled(session.running)
-                Spacer()
-                if viewModel.multiplePlugins { Button("Done") { choosingSkill = false } }
-            }
-            Divider()
             skillChoice(.free)
-            if engine == .codex && !session.running && !viewModel.multiplePlugins {
+            if engine == .codex && !session.running {
                 Button { choosingSkill = false; showCodex = true } label: {
                     Label("Codex plugins…", systemImage:"terminal")
                 }.buttonStyle(.link)
@@ -474,9 +524,9 @@ struct InputView: View {
                         ForEach(skills) { skillChoice($0) }
                         if !tools.isEmpty { Divider() }
                         ForEach(tools) { tool in
-                            let checked = session.routing.pluginIDs.contains(tool.id)
+                            let checked = session.routing.pluginID == tool.id
                             Button {
-                                if !viewModel.multiplePlugins { choosingSkill = false }
+                                choosingSkill = false
                                 composer.dismiss()
                                 viewModel.selectPlugin(tool.id)
                             } label: {
@@ -503,7 +553,7 @@ struct InputView: View {
     private var connection: some View {
         ConnectionMenu(
             store: viewModel.providerStore, selected: session.provider(viewModel.providerStore),
-            dictionary: session.skill.id == "dictionary", codexSession: session, canSetCodexDefault: true,
+            dictionary: session.skill.id == "dictionary", codexSession: session,
             select: viewModel.chooseModel
         )
         .disabled(session.running)
@@ -553,24 +603,23 @@ struct InputView: View {
                 iconButton(systemName: markdown ? "chevron.left.forwardslash.chevron.right" : "text.alignleft",
                            help: markdown ? "Show source" : "Automatic", active: !markdown) { markdown.toggle() }
             }
-            if viewModel.selectedSkills.contains(where: \.writing) {
+            if session.skill.writing {
                 iconButton(systemName: "slider.horizontal.3", help: "Writing options") { writingOptions = true }
                     .windowPopover(isPresented: $writingOptions) {
                         VStack(alignment: .leading, spacing: 12) {
-                            ForEach(viewModel.selectedSkills.filter(\.writing)) { skill in
-                                HStack {
-                                    Text(skill.displayName).font(.headline)
-                                    Spacer()
-                                    Button("Edit prompt…") {
-                                        writingOptions = false
-                                        SettingsNavigator.shared.show(.init(pane:.plugins,skill:skill),using:openSettings)
-                                    }.buttonStyle(.link)
-                                }
-                                switch skill.id {
-                                case "translate": languageRow
-                                case "refine": RefineOptionsView(options: $session.options, compact: true)
-                                default: ReplyContextView(context: $session.notes) { writingOptions = false; submit() }
-                                }
+                            let skill = session.skill
+                            HStack {
+                                Text(skill.displayName).font(.headline)
+                                Spacer()
+                                Button("Edit prompt…") {
+                                    writingOptions = false
+                                    SettingsNavigator.shared.show(.init(pane:.plugins,skill:skill),using:openSettings)
+                                }.buttonStyle(.link)
+                            }
+                            switch skill.id {
+                            case "translate": languageRow
+                            case "refine": RefineOptionsView(options: $session.options, compact: true)
+                            default: ReplyContextView(context: $session.notes) { writingOptions = false; submit() }
                             }
                         }.padding().frame(width: 390)
                     }.disabled(session.running)
@@ -616,6 +665,46 @@ struct InputView: View {
             items.append(.init(String(localized:"Manage plugins…"),"puzzlepiece.extension") {
                 SettingsNavigator.shared.show(.init(pane:.plugins),using:openSettings)
             })
+            if !session.chat.turns.isEmpty {
+                items.append(.init(String(localized:"Find in chat") + "     ⌘F","text.magnifyingglass") { session.requestFindFocus = true; session.finding = true })
+                items.append(.init(String(localized:"Chat context"),"paperclip") { showingContext = true })
+            }
+            if let host = viewModel.pluginHost {
+                items.append(.init(String(localized:"Resume last task"),"arrow.uturn.backward") { host.resumeLastTask() })
+                for vm in host.liveSessions where vm.executing && vm !== viewModel {
+                    items.append(.init("In progress · " + String(vm.session.lastInput.prefix(60)),"clock") { host.select(vm) })
+                }
+            }
+            for pane in SettingsScene.Pane.allCases {
+                items.append(.init(pane.searchLabel,pane.symbol) {
+                    SettingsNavigator.shared.show(.init(pane:pane),using:openSettings)
+                })
+            }
+            if !session.running {
+                for skill in [Skill.free] + viewModel.pickerSkills {
+                    items.append(.init("Plugin · " + skill.displayName,skill.symbol) { pick(skill) })
+                }
+                for tool in viewModel.pickerTools {
+                    items.append(.init("Plugin · " + tool.displayName,"puzzlepiece.extension") { viewModel.selectPlugin(tool.id) })
+                }
+                if session.skill.id != "dictionary" {
+                    for agent in AgentEngine.allCases where agent != .richer {
+                        if let choice = viewModel.providerStore.configuration(agent) {
+                            items.append(.init("Agent · " + agent.title,"cpu",agent:agent) { viewModel.chooseModel(choice) })
+                        }
+                    }
+                }
+                for config in viewModel.providerStore.providers where config.kind.isDictionaryKind == (session.skill.id == "dictionary") {
+                    items.append(.init(config.label + " · " + config.defaultModel,"cpu") { viewModel.chooseModel(config) })
+                    if !config.kind.isDictionaryKind {
+                        for id in config.modelChoices.prefix(50) where id != config.defaultModel {
+                            var model = config
+                            model.defaultModel = id
+                            items.append(.init(config.label + " · " + id,"cpu") { viewModel.chooseModel(model) })
+                        }
+                    }
+                }
+            }
             if hasResult && !session.running && !session.chat.turns.isEmpty {
                 items.append(.init(markdown ? String(localized:"Show source") : String(localized:"Automatic"),"text.alignleft") { markdown.toggle() })
             }
@@ -627,7 +716,15 @@ struct InputView: View {
         } else {
             items.append(.init(String(localized:"New temporary chat"),"eye.slash",perform:viewModel.newTemporary))
         }
-        items.append(.init(String(localized:"Captions"),"captions.bubble",perform:viewModel.onCaptions))
+        if search {
+            if viewModel.caption() == nil {
+                items.append(.init(String(localized:"Start live captions"),"captions.bubble",perform:viewModel.onCaptions))
+            } else if let bar = dockedCaptions {
+                items.append(.init(String(localized:"Float captions"),"captions.bubble") { bar.detach() })
+            } else {
+                items.append(.init(String(localized:"Dock in chat"),"captions.bubble") { viewModel.pluginHost?.captionController.dock() })
+            }
+        }
         items.append(.init(String(localized:"Save as plugin…"),"sparkles",perform:saveSkill))
         if !viewModel.inputText.isEmpty {
             items.append(.init(String(localized:"Read aloud"),"speaker.wave.2") { SpeechSynthesizer.shared.toggle(viewModel.inputText) })
@@ -675,7 +772,7 @@ struct InputView: View {
                 }
             }
             .confirmationDialog("Captions are listening", isPresented: $pausedCaption) {
-                Button("Insert captions") { viewModel.inputText += viewModel.caption()?.displayText ?? "" }
+                Button("Insert captions") { viewModel.insertCaptions() }
                 Button("Pause captions and dictate") {
                     if let caption = viewModel.caption(), caption.isRecording { caption.toggleMic() }
                     viewModel.toggleDictation()
@@ -761,7 +858,7 @@ struct InputView: View {
                 },
                 onEscape: {
                     if completing { composer.dismiss() }
-                    else if !viewModel.standard && !session.running {
+                    else if !viewModel.standard {
                         viewModel.hide()
                     }
                 },
@@ -782,6 +879,13 @@ struct InputView: View {
                 }
             )
             .frame(minHeight: editorHeight, maxHeight: expandable ? .infinity : editorHeight)
+            .padding(.trailing, viewModel.inputText.utf8.count >= 4096 ? 26 : 0)
+            if viewModel.inputText.utf8.count >= 4096 {
+                Button { expandedDraft.toggle() } label: {
+                    Image(systemName:expandedDraft ? "chevron.up" : "chevron.down")
+                }.buttonStyle(.borderless).help(expandedDraft ? "Collapse draft" : "Expand draft")
+                    .frame(maxWidth:.infinity,alignment:.trailing)
+            }
         }.layoutPriority(1)
     }
 
@@ -831,8 +935,12 @@ struct InputView: View {
     private var actionRow: some View {
         HStack(spacing: compact ? 7 : 10) {
             attachButton
-            iconButton(systemName: "camera.viewfinder", help: "Attach screenshot", action: viewModel.onScreenshot)
-                .disabled(session.running)
+            if !session.chat.turns.isEmpty {
+                iconButton(systemName:"doc.on.doc",help:"Chat context") { showingContext = true }
+                    .windowPopover(isPresented:$showingContext,arrowEdge:.bottom) {
+                        ContextInspector(session:session,attach:attachFiles)
+                    }
+            }
             skillMenu
             connection
             dictationControl
@@ -872,7 +980,23 @@ struct InputView: View {
     }
 
     private var attachButton: some View {
-        iconButton(systemName:"plus",help:"Attach files or folders",action:attachFiles)
+        WindowMenu {
+            Button("Attach files or folders…",action:attachFiles)
+            Button("Attach screenshot",action:viewModel.onScreenshot).disabled(session.running)
+            Divider()
+            if let model = viewModel.caption() {
+                if let bar = dockedCaptions {
+                    Button("Float captions") { bar.detach() }
+                } else {
+                    Button("Dock in chat") { viewModel.pluginHost?.captionController.dock() }
+                }
+                Button("Insert captions") { viewModel.insertCaptions() }.disabled(!model.hasText)
+            } else {
+                Button("Start live captions",action:viewModel.onCaptions)
+            }
+        } label: {
+            Image(systemName:"plus").frame(width:30,height:30)
+        }.help("Add files, a screenshot or live captions").accessibilityLabel("Add attachment")
             .frame(width:30,height:30).background(Color.primary.opacity(0.055),in:Circle())
     }
 
@@ -959,4 +1083,40 @@ enum LanguageOptions {
     static let codes: [String] = [
         "en", "zh", "ja", "ko", "es", "fr", "de", "pt", "ru", "it",
     ]
+}
+
+private struct ContextInspector: View {
+    let session: TaskSession
+    let attach: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(alignment:.leading,spacing:10) {
+            Text("Chat context").font(.headline)
+            Text("Earlier messages may be shortened. Removing images or excerpts here only affects future Richer requests in this window. External agents keep their own sessions.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:8) {
+                    ForEach(session.materials.items) { file in
+                        Text(verbatim:file.name + " · " + file.pageInfo)
+                    }
+                    ForEach(session.chat.turns.reversed()) { turn in
+                        let names = turn.attachments + (turn.imageNames ?? [])
+                        if !names.isEmpty || turn.inputs?.isEmpty == false {
+                            Divider()
+                            Text(verbatim:names.isEmpty ? String(localized:"Image") : names.joined(separator:", ")).lineLimit(3)
+                            Text(verbatim:turn.attribution).font(.caption).foregroundStyle(.secondary)
+                            if let ranges = turn.readRanges {
+                                Text(verbatim:ranges.joined(separator:" · ")).font(.caption)
+                            }
+                            if turn.liveExcerpt != nil || turn.inputs?.isEmpty == false {
+                                Button("Remove retained images and excerpts") { session.removeAttachmentContext(turn.id) }
+                                    .buttonStyle(.link).disabled(session.running)
+                            } else { Text("Reference only").foregroundStyle(.secondary) }
+                        }
+                    }
+                }
+            }.frame(maxHeight:230)
+            Button("Attach files…") { dismiss(); DispatchQueue.main.async { attach() } }
+        }.padding().frame(width:330)
+    }
 }

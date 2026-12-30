@@ -144,36 +144,65 @@ struct AgentIcon: View {
 
 struct AgentsSettingsView: View {
     @Bindable var store: ProviderStore
+    @State private var selected: AgentEngine?
     @State private var detected: [LocalAgent:URL] = [:]
     @State private var revision = 0
 
+    init(store:ProviderStore, initial:AgentEngine? = nil) {
+        self.store = store
+        _selected = State(initialValue:initial)
+    }
+
     var body: some View {
+        Group {
+            if let selected {
+                AgentSettingsDetail(engine:selected, store:store, url:selected.local.flatMap { detected[$0] }) {
+                    self.selected = nil
+                }
+            } else {
+                agents
+            }
+        }
+            .task(id:revision) {
+                let found = await LocalAgent.scan()
+                if !Task.isCancelled { detected = found }
+            }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in revision += 1 }
+    }
+
+    private var agents: some View {
         Form {
             Section {
                 ForEach(AgentEngine.allCases) { engine in
                     let url = engine.local.flatMap { detected[$0] }
                     let available = engine == .richer || (url != nil && url?.pathExtension != "app")
-                    Button { store.defaultAgent = engine } label: {
-                        HStack(spacing:12) {
-                            AgentIcon(engine:engine)
-                            VStack(alignment:.leading,spacing:3) {
-                                Text(verbatim:engine.title).font(.headline).foregroundStyle(.primary)
-                                if engine == .richer { Text("Built in") }
-                                else if let url {
-                                    Text("Automatically detected").help(url.path)
-                                    if !available { Text("CLI unavailable") }
-                                } else { Text("Not installed") }
-                            }.font(.callout).foregroundStyle(.secondary)
-                            Spacer()
-                            if engine == store.defaultAgent {
-                                Image(systemName:"checkmark.circle.fill").foregroundStyle(.tint).font(.title3)
-                            } else { Image(systemName:"circle").foregroundStyle(.tertiary).font(.title3) }
-                        }.padding(.vertical,3).contentShape(Rectangle())
-                    }.buttonStyle(.plain).disabled(!available)
-                        .accessibilityAddTraits(engine == store.defaultAgent ? .isSelected : [])
+                    HStack(spacing:12) {
+                        Button { store.defaultAgent = engine } label: {
+                            Image(systemName:engine == store.defaultAgent ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(engine == store.defaultAgent ? Color.accentColor : Color.secondary)
+                                .font(.title3).frame(width:26,height:32).contentShape(Rectangle())
+                        }.buttonStyle(.plain).help("Use as default")
+                            .accessibilityLabel(Text("Use as default") + Text(verbatim:" · " + engine.title))
+                            .accessibilityAddTraits(engine == store.defaultAgent ? .isSelected : [])
+                        Button { selected = engine } label: {
+                            HStack(spacing:12) {
+                                AgentIcon(engine:engine)
+                                VStack(alignment:.leading,spacing:3) {
+                                    Text(verbatim:engine.title).font(.headline).foregroundStyle(.primary)
+                                    if engine == .richer { Text("Default model and response style") }
+                                    else if let url {
+                                        Text("Automatically detected").help(url.path)
+                                        if !available { Text("CLI unavailable") }
+                                    } else { Text("Not installed") }
+                                }.font(.callout).foregroundStyle(.secondary)
+                                Spacer()
+                                if available { Image(systemName:"chevron.right").foregroundStyle(.secondary) }
+                            }.padding(.vertical,3).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }.disabled(!available)
                 }
             } header: { Text("Default agent") } footer: {
-                Text("New chats start with this agent. You can switch agents or models beside the message box.")
+                Text("Select a circle to set the default for new chats. Click an agent to view its settings.")
             }
             let others = LocalAgent.allCases.filter { !AgentEngine.allCases.compactMap(\.local).contains($0) && detected[$0] != nil }
             if !others.isEmpty {
@@ -191,10 +220,165 @@ struct AgentsSettingsView: View {
                 }
             }
         }.formStyle(.grouped)
-            .task(id:revision) {
-                let found = await LocalAgent.scan()
-                if !Task.isCancelled { detected = found }
+    }
+}
+
+struct AgentSettingsDetail: View {
+    let engine: AgentEngine
+    @Bindable var store: ProviderStore
+    let url: URL?
+    let back: () -> Void
+    @State private var model = ""
+    @AppStorage(InputViewModel.responseStyleKey) private var responseStyle = ""
+
+    var body: some View {
+        VStack(spacing:0) {
+            HStack {
+                Button(action:back) { Label("Agents",systemImage:"chevron.left") }
+                Spacer()
+            }.buttonStyle(.borderless).padding(.horizontal,18).frame(height:42)
+            Divider()
+            Form {
+                Section {
+                    HStack(spacing:12) {
+                        AgentIcon(engine:engine)
+                        VStack(alignment:.leading,spacing:3) {
+                            Text(verbatim:engine.title).font(.headline)
+                            if engine == .richer { Text("Built in").foregroundStyle(.secondary) }
+                            else if let url { Text(verbatim:url.path).font(.caption).textSelection(.enabled) }
+                            else { Text("CLI unavailable").foregroundStyle(.secondary) }
+                        }
+                        Spacer()
+                        if engine == store.defaultAgent {
+                            Label("Default agent",systemImage:"checkmark.circle.fill").foregroundStyle(.secondary)
+                        } else {
+                            Button("Use as default") { store.defaultAgent = engine }
+                                .disabled(engine != .richer && (url == nil || url?.pathExtension == "app"))
+                        }
+                    }.padding(.vertical,4)
+                }
+                if engine == .richer {
+                    RicherModelSettings(store:store)
+                    Section {
+                        TextEditor(text:$responseStyle)
+                            .font(.body).frame(height:138)
+                            .scrollContentBackground(.hidden)
+                            .padding(6)
+                            .background(Color(nsColor:.textBackgroundColor),in:.rect(cornerRadius:7))
+                            .overlay {
+                                RoundedRectangle(cornerRadius:7).strokeBorder(.quaternary).allowsHitTesting(false)
+                            }
+                            .accessibilityLabel("Response style")
+                            .onChange(of:responseStyle) { _, value in
+                                if value.count > InputViewModel.responseStyleLimit {
+                                    responseStyle = String(value.prefix(InputViewModel.responseStyleLimit))
+                                }
+                            }
+                    } header: {
+                        HStack {
+                            Text("Response style")
+                            Spacer()
+                            Text(verbatim:"\(responseStyle.count)/\(InputViewModel.responseStyleLimit)")
+                                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    } footer: {
+                        VStack(alignment:.leading,spacing:4) {
+                            Text("For example, keep it short and use diagrams for workflows.")
+                            Text("Leave blank to let Richer choose. Specific requests and plugin formats take priority.")
+                        }
+                    }
+                } else {
+                    Section {
+                        LabeledContent("Default model") {
+                            TextField("CLI default",text:$model)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(maxWidth:260)
+                                .accessibilityLabel("Model ID")
+                                .onAppear { model = store.configuration(engine)?.defaultModel ?? "" }
+                                .onChange(of:model) { _, value in
+                                    let id = value.trimmingCharacters(in:.whitespacesAndNewlines)
+                                    if id != store.configuration(engine)?.defaultModel {
+                                        store.setDefaultModel(id,for:engine)
+                                    }
+                                }
+                            Button("CLI default") { model = "" }.disabled(model.isEmpty)
+                        }
+                    } footer: {
+                        Text("Enter a model ID for new chats or leave it blank to use the CLI default.")
+                    }
+                }
+            }.formStyle(.grouped)
+        }
+    }
+}
+
+private struct RicherModelSettings: View {
+    let store: ProviderStore
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Section {
+            if let current = store.activeProvider {
+                Picker("Provider",selection:Binding(get:{ current.id },set:store.setActive)) {
+                    ForEach(store.providers.filter { $0.kind.isRicherConnection }) { config in
+                        Text(verbatim:config.label).tag(config.id)
+                    }
+                }
+                RicherModelField(config:current,store:store).id(current.id)
+            } else {
+                Button("Add provider…") {
+                    SettingsNavigator.shared.show(.init(pane:.providers),using:openSettings)
+                }
             }
-            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in revision += 1 }
+        } footer: {
+            Text("Used for Richer tasks and plugin reviews unless a task specifies another model.")
+        }
+    }
+}
+
+private struct RicherModelField: View {
+    let config: ProviderConfig
+    let store: ProviderStore
+    @State private var value:String
+    @FocusState private var editing:Bool
+
+    init(config:ProviderConfig,store:ProviderStore) {
+        self.config = config
+        self.store = store
+        _value = State(initialValue:config.defaultModel)
+    }
+
+    private func save() {
+        let id = value.trimmingCharacters(in:.whitespacesAndNewlines)
+        if id.isEmpty { value = config.defaultModel; return }
+        value = id
+        store.setRicherModel(id,connection:config.id)
+    }
+
+    var body: some View {
+        LabeledContent("Default model") {
+            HStack(spacing:6) {
+                TextField("Model ID",text:$value).labelsHidden().textFieldStyle(.plain)
+                    .lineLimit(1).multilineTextAlignment(.trailing).focused($editing)
+                    .accessibilityLabel("Default model")
+                    .onSubmit(save)
+                    .onChange(of:editing) { _, focused in if !focused { save() } }
+                    .onDisappear { if editing { save() } }
+                    .onChange(of:config.defaultModel) { _, new in if !editing { value = new } }
+                Menu {
+                    ForEach(config.modelChoices,id:\.self) { model in
+                        Button { value = model; save() } label: {
+                            if model == config.defaultModel { Label(model,systemImage:"checkmark") }
+                            else { Text(verbatim:model) }
+                        }
+                    }
+                    Divider()
+                    Button("Enter model ID…") { editing = true }
+                } label: {
+                    Image(systemName:"chevron.down").font(.caption.bold()).frame(width:20,height:20)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("Choose model").help("Choose model")
+            }.frame(maxWidth:.infinity,alignment:.trailing)
+        }
     }
 }

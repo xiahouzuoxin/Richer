@@ -4,11 +4,13 @@ import SwiftUI
 struct StreamingText: NSViewRepresentable {
     let text: String
     let size: Int
+    var code = false
 
     final class Coordinator {
         var attributes: [NSAttributedString.Key:Any] = [:]
         var previous = ""
         var size = 0
+        var code = false
         var width: CGFloat = 0
         var height: CGFloat = 0
     }
@@ -34,16 +36,18 @@ struct StreamingText: NSViewRepresentable {
         let cache = context.coordinator
         guard let storage = view.textStorage else { return }
         let offset = cache.previous.utf8.count
-        let append = cache.size == size && text.hasBytePrefix(cache.previous)
+        let append = cache.code == code && cache.size == size && text.hasBytePrefix(cache.previous)
         if append && offset == text.utf8.count { return }
         let start = append ? storage.length : 0
         // Decode only the new UTF-8 suffix. Bridging the full transcript to
         // NSString for each update transcodes the entire prefix to UTF-16.
         let suffix = append ? String(decoding:text.utf8.dropFirst(offset),as:UTF8.self) : text
-        if cache.size != size || cache.attributes.isEmpty {
+        if cache.code != code || cache.size != size || cache.attributes.isEmpty {
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineSpacing = 4
-            cache.attributes = [.font:NSFont.systemFont(ofSize:CGFloat(size)),.foregroundColor:NSColor.labelColor,
+            cache.code = code
+            let font = code ? NSFont.monospacedSystemFont(ofSize:CGFloat(size),weight:.regular) : NSFont.systemFont(ofSize:CGFloat(size))
+            cache.attributes = [.font:font,.foregroundColor:NSColor.labelColor,
                                 .paragraphStyle:paragraph]
         }
         storage.replaceCharacters(in:NSRange(location:start,length:storage.length-start),

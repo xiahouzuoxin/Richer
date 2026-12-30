@@ -35,3 +35,6 @@ fi
 swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
     tools/tests/SidebarTests.swift -o "$temp/sidebar-tests"
 "$temp/sidebar-tests"
+swiftc -parse-as-library -I "$products" -I "$yaml" "$lib/Richer.debug.dylib" -Xlinker -rpath -Xlinker "$lib" \
+    tools/tests/ExperienceTests.swift -o "$temp/experience-tests"
+"$temp/experience-tests"

@@ -91,16 +91,37 @@ struct ConversationPicture: View {
             PictureActions(data: data)
         }
         .sheet(isPresented: $expanded) {
+            ImageInspector(data:data)
+        }
+    }
+
+    private struct ImageInspector: View {
+        let data: Data
+        @Environment(\.dismiss) private var dismiss
+        @State private var image: NSImage?
+        @State private var zoom = 1.0
+        var body: some View {
             VStack {
-                if let image = NSImage(data: data) {
-                    Image(nsImage: image).resizable().scaledToFit()
+                GeometryReader { bounds in
+                    ScrollView([.horizontal,.vertical]) {
+                        if let image {
+                            Image(nsImage:image).resizable().scaledToFit()
+                                .frame(width:bounds.size.width * zoom,height:bounds.size.height * zoom)
+                                .onTapGesture(count:2) { zoom = zoom > 1 ? 1 : 2 }
+                        }
+                    }
                 }
                 HStack {
                     PictureActions(data: data)
+                    Button { zoom = max(1,zoom - 0.5) } label: { Label("Zoom out",systemImage:"minus.magnifyingglass") }
+                        .disabled(zoom <= 1)
+                    Button { zoom = min(4,zoom + 0.5) } label: { Label("Zoom in",systemImage:"plus.magnifyingglass") }
+                        .disabled(zoom >= 4)
                     Spacer()
-                    Button("Done") { expanded = false }.keyboardShortcut(.defaultAction)
+                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
                 }
-            }.padding().frame(width: 660, height: 460).richerSurface()
+            }.padding().frame(width: 660, height: 460).richerSurface().labelStyle(.iconOnly)
+             .onAppear { image = NSImage(data:data) }
         }
     }
 
@@ -143,7 +164,9 @@ struct AnswerContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let parts, parts.count == images.count + 1 {
+            if images.isEmpty && parts == nil {
+                if !answer.isEmpty { LinkedAnswer(text:answer,streaming:streaming) }
+            } else if let parts, parts.count == images.count + 1 {
                 ForEach(parts.indices, id: \.self) { index in
                     let text = parts[index].trimmingCharacters(in: .whitespacesAndNewlines)
                     if !text.isEmpty { LinkedAnswer(text: text) }

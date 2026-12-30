@@ -5,7 +5,6 @@ struct ConnectionMenu: View {
     let selected: ProviderConfig?
     var dictionary = false
     var codexSession: TaskSession? = nil
-    var canSetCodexDefault = false
     var select: (ProviderConfig) -> Void
 
     private func checked(_ config: ProviderConfig, _ model: String) -> Bool {
@@ -32,7 +31,7 @@ struct ConnectionMenu: View {
             customID = nil
             choosing = true
         } label: {
-            PickerCaption(title: title, limit: 210)
+            PickerCaption(title: selected?.label ?? title, limit: 154).accessibilityLabel(title)
         }.buttonStyle(.plain)
             .windowPopover(isPresented: $choosing, arrowEdge: .bottom) {
                 pickerContent
@@ -40,7 +39,7 @@ struct ConnectionMenu: View {
             .windowPopover(isPresented: $codexDetails) {
                 if let codexSession { CodexSettings(session: codexSession) }
             }
-            .help(selected?.destination ?? String(localized: "Choose model"))
+            .help(title + (selected.map { " · " + $0.destination } ?? ""))
             .confirmationDialog(
                 "Remove connection from this Mac?",
                 isPresented: Binding(
@@ -69,7 +68,7 @@ struct ConnectionMenu: View {
     }
 
     private func matches(_ config: ProviderConfig) -> Bool {
-        query.isEmpty || config.label.localizedCaseInsensitiveContains(query)
+        query.isEmpty || (!dictionary && "Richer".localizedCaseInsensitiveContains(query)) || config.label.localizedCaseInsensitiveContains(query)
             || config.kind.displayName.localizedCaseInsensitiveContains(query)
     }
 
@@ -130,14 +129,24 @@ struct ConnectionMenu: View {
 
     private func modelMenu(_ config: ProviderConfig, options: [String], current: String) -> some View {
         WindowMenu {
-            ForEach(options, id: \.self) { model in
+            let pinned = UserDefaults.standard.string(forKey:"richer.favorite." + config.id.uuidString)
+            let recent = UserDefaults.standard.stringArray(forKey:"richer.recent." + config.id.uuidString) ?? []
+            let top = ([pinned].compactMap { $0 } + recent.filter { $0 != pinned }).filter { options.contains($0) }
+            ForEach(top + options.filter { !top.contains($0) }, id: \.self) { model in
                 Button {
                     var choice = config
                     choice.defaultModel = model
                     choose(choice)
                 } label: {
-                    if checked(config, model) { Label(model, systemImage: "checkmark") }
+                    if model == pinned && !checked(config,model) { Label(model,systemImage:"pin") }
+                    else if checked(config, model) { Label(model, systemImage: "checkmark") }
                     else { Text(verbatim: model) }
+                }
+            }
+            if !current.isEmpty && options.contains(current) {
+                Divider()
+                Button(pinned == current ? "Unpin model" : "Pin current model") {
+                    UserDefaults.standard.set(pinned == current ? nil : current,forKey:"richer.favorite." + config.id.uuidString)
                 }
             }
             if options.isEmpty {
@@ -168,14 +177,13 @@ struct ConnectionMenu: View {
                 }
             } label: {
                 HStack(spacing:8) {
-                    if active { Image(systemName:"checkmark").foregroundStyle(.tint).frame(width:18) }
-                    else if let engine = config.kind.engine { AgentIcon(engine:engine,size:18) }
+                    if let engine = config.kind.engine { AgentIcon(engine:engine,size:18) }
                     Text(verbatim:config.label).fontWeight(.medium)
                     Spacer()
                     if active {
                         Text(verbatim:current.defaultModel.isEmpty ? String(localized:"CLI default") : current.defaultModel)
                             .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+                        Image(systemName:"checkmark").foregroundStyle(.tint)
                     }
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -199,34 +207,23 @@ struct ConnectionMenu: View {
             if needsSearch || !query.isEmpty {
                 TextField("Search models or accounts", text: $query).textFieldStyle(.roundedBorder)
             }
-            if codexSession != nil, !dictionary {
-                VStack(spacing:2) {
-                    ForEach(matchingAgents) { engine in
-                        if let configuration = store.configuration(engine) {
-                            agentRow(configuration)
-                        }
-                    }
-                }
-                Divider()
-                    .task {
-                        // One inventory per presentation, independent of the query.
-                        let found = await Task.detached(priority:.userInitiated) {
-                            let paths = LocalAgent.searchPaths()
-                            return AgentEngine.allCases.filter { $0.local?.find(in:paths,apps:[]) != nil }
-                        }.value
-                        if !Task.isCancelled && installedAgents != found { installedAgents = found }
-                    }
-            }
-            if codexSession != nil && !dictionary && query.isEmpty {
-                if visible.isEmpty, let codexSession, selected?.kind.engine != nil {
-                    Button("Richer") {
+            if let codexSession, !dictionary, query.isEmpty || !visible.isEmpty {
+                Button {
+                    guard selected?.kind.engine != nil else { return }
+                    if let provider = store.activeProvider {
+                        choose(provider)
+                    } else {
                         codexSession.override = nil
                         codexSession.codexOptions = CodexOptions()
                         choosing = false
                     }
-                } else {
-                    Text(verbatim:"Richer").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                }
+                } label: {
+                    HStack(spacing:8) {
+                        AgentIcon(engine:.richer,size:18)
+                        Text(verbatim:"Richer").fontWeight(.medium)
+                        Spacer()
+                    }.padding(.horizontal,8).padding(.vertical,6).contentShape(Rectangle())
+                }.buttonStyle(.plain)
             }
             if visible.isEmpty {
                 if !query.isEmpty && matchingAgents.isEmpty { Text("No matching connections").foregroundStyle(.secondary) }
@@ -239,67 +236,54 @@ struct ConnectionMenu: View {
                         LazyVStack(spacing: 4) { ForEach(visible) { config in row(config) } }
                     }.frame(height: 236)
                 }
-                Divider()
+            }
+            if codexSession != nil, !dictionary {
+                if !visible.isEmpty && !matchingAgents.isEmpty { Divider() }
+                VStack(spacing:2) {
+                    ForEach(matchingAgents) { engine in
+                        if let configuration = store.configuration(engine) {
+                            agentRow(configuration)
+                        }
+                    }
+                }
+                    .task {
+                        // One inventory per presentation, independent of the query.
+                        let found = await Task.detached(priority:.userInitiated) {
+                            let paths = LocalAgent.searchPaths()
+                            return AgentEngine.allCases.filter { $0.local?.find(in:paths,apps:[]) != nil }
+                        }.value
+                        if !Task.isCancelled && installedAgents != found { installedAgents = found }
+                    }
             }
             if refreshing { ProgressView().controlSize(.small) }
             if !refreshMessage.isEmpty { Text(refreshMessage).font(.caption).foregroundStyle(.secondary) }
 
-            if dictionary {
-                Button("Connect Eudic…") { create(.eudic) }
-            } else {
-                Button {
-                    create(.chatgpt)
-                } label: {
-                    Label("Sign in with ChatGPT…", systemImage: "person.crop.circle")
-                }
-                Button {
-                    create(.openai)
-                } label: {
-                    Label("Add API token…", systemImage: "key")
-                }
-                Button {
-                    create(.ollama)
-                } label: {
-                    Label("Connect Ollama…", systemImage: "desktopcomputer")
-                }
-            }
-            if let selected, !dictionary, selected.kind.engine == nil || canSetCodexDefault {
-                Divider()
-                Button("Use as default") {
-                    if let engine = selected.kind.engine {
-                        store.useAgent(engine,model:selected.defaultModel)
+            if accounts.isEmpty && query.isEmpty {
+                if dictionary {
+                    Button("Connect Eudic…") { create(.eudic) }
+                } else {
+                    Button("Providers") {
                         choosing = false
-                        return
+                        SettingsNavigator.shared.show(.init(pane:.providers),using:openSettings)
                     }
-                    guard var current = store.providers.first(where: { $0.id == selected.id }) else { return }
-                    if current.defaultModel != selected.defaultModel, !current.defaultModel.isEmpty,
-                        !(current.availableModels ?? []).contains(current.defaultModel)
-                    {
-                        current.availableModels = (current.availableModels ?? []) + [current.defaultModel]
-                    }
-                    current.defaultModel = selected.defaultModel
-                    store.update(current)
-                    store.setActive(current.id)
-                    if canSetCodexDefault { store.defaultAgent = .richer }
-                    choosing = false
                 }
             }
         }.buttonStyle(.link).padding(16).frame(width: 310).fixedSize(horizontal: false, vertical: true)
     }
 
     private func choose(_ config: ProviderConfig) {
+        if !config.defaultModel.isEmpty {
+            let key = "richer.recent." + config.id.uuidString
+            let previous = UserDefaults.standard.stringArray(forKey:key) ?? []
+            UserDefaults.standard.set([config.defaultModel] + previous.filter { $0 != config.defaultModel }.prefix(3),forKey:key)
+        }
         choosing = false
         select(config)
     }
 
     private func create(_ kind: ProviderKind) {
         choosing = false
-        var draft = ProviderDraft.new()
-        draft.kind = kind
-        draft.label = kind.displayName
-        draft.baseURL = ProviderConfig.defaultBaseURL(for: kind)
-        draft.defaultModel = kind.defaultModels.first ?? ""
-        configure(draft)
+        configure(ProviderDraft.new(kind))
     }
 
     private func refresh(_ config: ProviderConfig) {

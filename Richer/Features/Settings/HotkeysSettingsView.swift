@@ -4,6 +4,9 @@ import SwiftUI
 struct HotkeysSettingsView: View {
     @Environment(Coordinator.self) private var coordinator
 
+    @State private var confirmReset = false
+    @State private var revision = 0
+
     var body: some View {
         // One scroll container with stable AppKit field editors across the viewport.
         ScrollView {
@@ -22,12 +25,14 @@ struct HotkeysSettingsView: View {
                 }
                 group("Chat shortcuts") {
                     shortcut("Search actions or chats", "⌘K")
+                    shortcut("Find in chat", "⌘F")
                     shortcut("Send message", "↩")
                     shortcut("Insert a new line", "⇧↩")
                     shortcut("Choose a plugin", "/  ·  $")
+                    shortcut("Reference a file in an attached folder", "@")
                     shortcut("Navigate suggestions", "↑  ↓")
                     shortcut("Accept suggestion", "Tab")
-                    shortcut("Dismiss suggestions or hide the idle floating window", "Esc")
+                    shortcut("Dismiss suggestions or hide the floating window", "Esc")
                 }
                 group("Standard window") {
                     shortcut("New task", "⌘N")
@@ -39,7 +44,15 @@ struct HotkeysSettingsView: View {
                 group("Settings") {
                     shortcut("Save plugin or provider", "⌘S")
                 }
-            }.padding(20).frame(maxWidth:.infinity,alignment:.leading)
+                Button("Restore shortcut defaults…") { confirmReset = true }
+                    .confirmationDialog("Restore all Richer shortcuts? Custom plugin shortcuts will be cleared.",isPresented:$confirmReset) {
+                        Button("Restore defaults",role:.destructive) {
+                            let keys: [KeyboardShortcuts.Name] = [.floatingWindow,.standardWindow,.screenshotOCR,.captionBar]
+                            KeyboardShortcuts.reset(keys + coordinator.skills.list.map(\.shortcut))
+                            revision += 1
+                        }
+                    }
+            }.id(revision).padding(20).frame(maxWidth:.infinity,alignment:.leading)
         }
         .labeledContentStyle(ShortcutRow())
     }

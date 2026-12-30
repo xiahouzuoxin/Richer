@@ -111,12 +111,12 @@ struct AnswerTable: Equatable {
         while i + 1 < lines.count {
             let trimmed = lines[i].utf8.first == 124 ? lines[i] : lines[i].trimmingCharacters(in:.whitespaces)
             if let marker = fence {
-                if trimmed.hasPrefix(marker) { fence = nil }
+                if trimmed.hasPrefix(marker), trimmed.allSatisfy({ $0 == marker.first }) { fence = nil }
                 i += 1
                 continue
             }
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                fence = String(trimmed.prefix(3))
+                fence = String(trimmed.prefix { $0 == trimmed.first })
                 i += 1
                 continue
             }
@@ -255,11 +255,34 @@ struct TableCard: View, Equatable {
         } else {
             VStack(spacing: 0) {
                 TablePage(table:page,size:size,standalone:false).equatable()
-                Divider()
-                Button("Show more rows") { limit += 40 }.buttonStyle(.link).padding(8)
+                HStack(spacing:16) {
+                    Button("Show more rows") { limit += 40 }
+                    Button("Copy table") { table.copyAllRows() }
+                }.buttonStyle(.link).padding(8)
+                .frame(maxWidth:.infinity)
+                .overlay {
+                    UnevenRoundedRectangle(bottomLeadingRadius:10,bottomTrailingRadius:10)
+                        .strokeBorder(.primary.opacity(0.12)).allowsHitTesting(false)
+                }
             }
-            .tableBorder()
         }
+    }
+
+}
+
+extension AnswerTable {
+    var tabSeparated: String {
+        var text = headers.joined(separator:"\t")
+        for row in rows {
+            text.append("\n")
+            text.append(row.joined(separator:"\t"))
+        }
+        return text
+    }
+
+    @MainActor fileprivate func copyAllRows() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(tabSeparated,forType:.string)
     }
 }
 
@@ -282,6 +305,7 @@ private struct TablePage: View, Equatable {
     @Environment(\.transcriptLayout) private var layout
 
     private func cell(_ value: String) -> Text {
+        if let math = MathText.inline(value,size:size) { return math.text }
         guard !value.contains("!["), value.contains("*") || value.contains("`") || value.contains("]("),
               let styled = try? AttributedString(markdown: value, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
         else { return Text(verbatim: value) }
@@ -290,17 +314,18 @@ private struct TablePage: View, Equatable {
 
     var body: some View {
         let visible = table.rows
-        let alignments = table.headers.indices.map(table.alignment)
-        let native = if let layout { layout.sheet(table,size:size,alignments:alignments) }
-                     else { TabularText(table:table,rows:visible,size:size,alignments:alignments) }
+        let alignments = { table.headers.indices.map(table.alignment) }
+        let native = if let layout { layout.sheet(table,size:size,alignments:alignments()) }
+                     else { TabularText(table:table,rows:visible,size:size,alignments:alignments()) }
         if let sheet = native {
             SelectableSheet(sheet:sheet,standalone:standalone)
                 .fixedSize(horizontal:false,vertical:true)
                 .frame(maxWidth:sheet.width)
         } else if standalone {
-            wrappingGrid(visible, alignments:alignments).tableBorder()
+            wrappingGrid(visible, alignments:alignments()).tableBorder()
+                .contextMenu { Button("Copy table") { table.copyAllRows() } }
         } else {
-            wrappingGrid(visible, alignments:alignments)
+            wrappingGrid(visible, alignments:alignments()).tableBorder()
         }
     }
 
@@ -356,7 +381,7 @@ struct TabularText {
     init?(table:AnswerTable, rows:[[String]], size:Int, alignments:[Alignment]) {
         // A single answer can contain several modest tables. Bound the number
         // of SwiftUI cells per table even when no individual table is large.
-        guard rows.count * table.headers.count >= 16 else { return nil }
+        guard rows.count * table.headers.count >= 8 else { return nil }
         let lines = [table.headers] + rows
         let bodyFont = NSFont.monospacedDigitSystemFont(ofSize:CGFloat(size), weight:.regular)
         let headerFont = NSFont.monospacedDigitSystemFont(ofSize:CGFloat(size), weight:.semibold)
@@ -370,7 +395,7 @@ struct TabularText {
         for (i, row) in lines.enumerated() {
             if i > 0 { text.append("\n"); utf16Offset += 1 }
             for (c, raw) in row.enumerated() {
-                guard raw.utf8.count <= 120, !raw.contains("`"),
+                guard raw.utf8.count <= 120, !MathText.possible(raw), !raw.contains("`"),
                       !raw.contains("]("), !raw.contains("\t") else { return nil }
                 // TextKit offsets use UTF-16, including emoji and combining marks.
                 let value: String
@@ -446,12 +471,54 @@ struct SelectableSheet: NSViewRepresentable {
     let sheet: TabularText
     let standalone: Bool
     final class View: NSTextView {
+        override func menu(for event:NSEvent) -> NSMenu? {
+            let menu = super.menu(for:event) ?? NSMenu()
+            let position = characterIndexForInsertion(at:convert(event.locationInWindow,from:nil))
+            let value = string as NSString
+            guard position <= value.length else { return menu }
+            let breaks = CharacterSet(charactersIn:"\t\n")
+            let left = value.rangeOfCharacter(from:breaks,options:.backwards,range:NSRange(location:0,length:position))
+            let right = value.rangeOfCharacter(from:breaks,options:[],range:NSRange(location:position,length:value.length-position))
+            let start = left.location == NSNotFound ? 0 : NSMaxRange(left)
+            let end = right.location == NSNotFound ? value.length : right.location
+            let title = (enclosingScrollView as? HorizontalScroll)?.bordered == true
+                ? String(localized:"Copy table") : String(localized:"Copy visible rows")
+            for (label,range) in [(title,NSRange(location:0,length:value.length)),(String(localized:"Copy cell"),NSRange(location:start,length:end-start))] {
+                let option = menu.insertItem(withTitle:label,action:#selector(copyRange(_:)),keyEquivalent:"",at:0)
+                option.target = self
+                option.representedObject = NSValue(range:range)
+            }
+            return menu
+        }
+
+        @objc private func copyRange(_ sender:NSMenuItem) {
+            guard let range = (sender.representedObject as? NSValue)?.rangeValue,
+                  NSMaxRange(range) <= (string as NSString).length else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString((string as NSString).substring(with:range),forType:.string)
+        }
+
+        // Sheet bodies are immutable after construction. Do not retain the layout cache.
+        weak var laidOutBody: NSAttributedString?
         var stripes = [CGRect]()
         var contentHeight: CGFloat = 0
         override func drawBackground(in rect:NSRect) {
-            for stripe in stripes where rect.intersects(stripe) {
+            // TextKit paints the glyphs *after* this pass. The document owns
+            // a transparent backing layer, so each non-overlapping band can
+            // replace its pixels directly. Printing still composites normally.
+            let replace = wantsLayer && NSGraphicsContext.current?.isDrawingToScreen == true
+            // Expanded tables can have thousands of lines. Seek to the first
+            // dirty stripe without walking the rows above the viewport.
+            var lo = 0, hi = stripes.count
+            while lo < hi {
+                let mid = (lo+hi)/2
+                if stripes[mid].maxY <= rect.minY { lo = mid+1 } else { hi = mid }
+            }
+            for stripe in stripes[lo...] {
+                if stripe.minY >= rect.maxY { break }
+                guard rect.intersects(stripe) else { continue }
                 NSColor.labelColor.withAlphaComponent(stripe.minY == 0 ? 0.085 : 0.033).setFill()
-                stripe.intersection(rect).fill()
+                stripe.intersection(rect).fill(using:replace ? .copy : .sourceOver)
             }
         }
     }
@@ -475,12 +542,14 @@ struct SelectableSheet: NSViewRepresentable {
             super.viewDidChangeEffectiveAppearance()
             updateBorder()
         }
-        private func updateBorder() {
+        func updateBorder() {
             guard let layer else { return }
-            layer.cornerRadius = bordered ? 10 : 0
+            layer.cornerRadius = 10
+            layer.maskedCorners = bordered ? [.layerMinXMinYCorner,.layerMaxXMinYCorner,.layerMinXMaxYCorner,.layerMaxXMaxYCorner]
+                : (isFlipped ? [.layerMinXMinYCorner,.layerMaxXMinYCorner] : [.layerMinXMaxYCorner,.layerMaxXMaxYCorner])
             layer.cornerCurve = .continuous
             layer.masksToBounds = true
-            layer.borderWidth = bordered ? 1 : 0
+            layer.borderWidth = 1
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 layer.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
             }
@@ -497,6 +566,7 @@ struct SelectableSheet: NSViewRepresentable {
     func makeNSView(context:Context) -> HorizontalScroll {
         let scroll = HorizontalScroll(text:layout?.takeDocument() ?? View(frame:.zero))
         scroll.wantsLayer = true
+        if standalone { scroll.bordered = true } else { scroll.updateBorder() }
         scroll.drawsBackground = false
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
@@ -505,6 +575,7 @@ struct SelectableSheet: NSViewRepresentable {
         scroll.borderType = .noBorder
         scroll.reuse = layout
         let view = scroll.text
+        view.wantsLayer = true
         scroll.documentView = view
         view.isEditable = false
         view.isSelectable = true
@@ -520,14 +591,18 @@ struct SelectableSheet: NSViewRepresentable {
         guard let layout = scroll.reuse, let view = scroll.documentView as? View,
               view.window?.firstResponder !== view else { return }
         scroll.documentView = nil
+        // Keep the TextKit layout, never a detached high-DPI backing store.
+        view.wantsLayer = false
         layout.recycle(view)
     }
 
     func updateNSView(_ scroll:HorizontalScroll, context:Context) {
         scroll.bordered = standalone
         let view = scroll.text
-        guard let manager = view.layoutManager, let container = view.textContainer,
-              container.size.width != sheet.width || view.textStorage?.isEqual(to:sheet.body) != true else { return }
+        if view.laidOutBody === sheet.body { return }
+        guard let manager = view.layoutManager, let container = view.textContainer else { return }
+        view.laidOutBody = sheet.body
+        if container.size.width == sheet.width, view.textStorage?.isEqual(to:sheet.body) == true { return }
         container.size = NSSize(width:sheet.width,height:CGFloat.greatestFiniteMagnitude)
         view.textStorage?.setAttributedString(sheet.body)
         manager.ensureLayout(for:container)

@@ -92,7 +92,7 @@ import Network
         return value
     }
 
-    private func invoke(_ params:Object) async throws -> String {
+    private func invoke(_ params:Object, receiveImage: @escaping (Data) -> Void) async throws -> String {
         try check()
         guard !busy else { throw TaskIssue("Tool busy. Retry after the current call.") }
         busy = true
@@ -110,7 +110,7 @@ import Network
         guard name == "richer_call", let key = args["name"] as? String, let arguments = args["arguments"] as? Object,
               let (client,tool) = tools[key] else { throw TaskIssue("Unknown tool.") }
         return try await executor.invoke(tool, client:client, arguments:arguments, session:session,
-                                         destination:destination, runtime:runtime)
+                                         destination:destination, runtime:runtime, receiveImage:receiveImage)
     }
 
     private func reply(_ request:Object) async throws -> Data? {
@@ -125,8 +125,11 @@ import Network
         case "tools/list": response["result"] = ["tools":catalog]
         case "tools/call":
             do {
-                let value = try await invoke(params)
-                response["result"] = ["content":[["type":"text","text":value]]]
+                var image:Data?
+                let value = try await invoke(params) { image = $0 }
+                var content = [["type":"text","text":value]]
+                if let image { content.append(["type":"image","mimeType":"image/jpeg","data":image.base64EncodedString()]) }
+                response["result"] = ["content":content]
             } catch {
                 response["result"] = ["isError":true,"content":[["type":"text","text":error.localizedDescription]]]
             }

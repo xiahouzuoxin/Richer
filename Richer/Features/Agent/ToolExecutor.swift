@@ -43,7 +43,7 @@ struct ToolFailure: LocalizedError {
     }
 
     func invoke(_ tool: MCPTool, client: MCPClient, arguments: Object, session: TaskSession,
-                destination: String, runtime: TaskRuntime) async throws -> String {
+                destination: String, runtime: TaskRuntime, receiveImage: ((Data) -> Void)? = nil) async throws -> String {
         var cached = cache
         var previous = grant
         let prior = observation
@@ -67,6 +67,9 @@ struct ToolFailure: LocalizedError {
         defer { client.discardPreparedAction() }
         let target = try client.prepareAction(tool.name,arguments,materials:session.requestMaterials.items)
         try runtime.verify()
+        if client.preparedNative?.returnsImage == true && (!runtime.supportsImages || receiveImage == nil) {
+            throw ToolFailure("Image input unavailable. Use text output if appropriate.")
+        }
         let reviewScope = target.map { label in completion.reviewNote.map { label + " · " + $0 } ?? label }
         var trusted = false
         var next: ObservationGrant?
@@ -170,7 +173,7 @@ struct ToolFailure: LocalizedError {
         session.toolRecords.append(.init(name: label, status: "failed"))
         session.status = label
         session.steps.append(label)
-        let reply = try await client.executeApproved(tool.name, arguments: args)
+        let (reply, image) = try await client.executeApproved(tool.name, arguments: args)
         try runtime.verify()
         let result = try await completion.resolve(reply,client:client,session:session,runtime:runtime,
                                                   record:record,pause:pause,approve:approve)
@@ -201,6 +204,7 @@ struct ToolFailure: LocalizedError {
             session.toolRecords[record].outputFolder = client.outputFolder(tool,arguments)
         }
         if reused { NSLog("[Richer] Approval reused for scoped observation") }
+        if let image { receiveImage?(image) }
         return result
     }
 }

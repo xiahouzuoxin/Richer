@@ -1,10 +1,15 @@
 import SwiftUI
 
+extension ProviderKind {
+    static let subscriptionChoices:[ProviderKind] = [.chatgpt,.kimiCode,.qwenPlan,.miniMaxPlan]
+    static let apiChoices:[ProviderKind] = [.claude,.openai,.openRouter,.openaiCompatible,.zhipu,.qwen,.deepseek]
+}
+
 struct ProvidersSettingsView: View {
     @Environment(Coordinator.self) private var coordinator
     @State private var selectedID: UUID?
     @State private var failure = ""
-    @State private var draft: ProviderDraft = .new()
+    @State private var draft: ProviderDraft = .new(.chatgpt)
     var initial: ProviderDraft? = nil
     var saved: ((ProviderConfig) -> Void)? = nil
 
@@ -16,14 +21,9 @@ struct ProvidersSettingsView: View {
                 List(selection: $selectedID) {
                     ForEach(providerStore.providers) { p in
                         HStack {
-                            Image(
-                                systemName: providerStore.activeProviderID == p.id
-                                    ? "checkmark.circle.fill" : "circle"
-                            )
-                            .foregroundStyle(selectedID == p.id ? Color.white : providerStore.activeProviderID == p.id ? .green : .secondary)
                             VStack(alignment: .leading) {
                                 Text(p.label).lineLimit(1).truncationMode(.tail).help(p.label)
-                                Text(p.defaultModel.isEmpty ? p.kind.displayName : p.defaultModel)
+                                Text(p.kind.displayName)
                                     .font(.caption).lineLimit(1).truncationMode(.middle).foregroundStyle(selectedID == p.id ? Color.white.opacity(0.86) : .secondary)
                             }
                         }
@@ -41,7 +41,7 @@ struct ProvidersSettingsView: View {
                 Divider()
                 HStack {
                     Button {
-                        let new = ProviderDraft.new()
+                        let new = ProviderDraft.new(.chatgpt)
                         draft = new
                         selectedID = nil
                     } label: {
@@ -51,7 +51,7 @@ struct ProvidersSettingsView: View {
                         if let id = selectedID {
                             providerStore.remove(id)
                             selectedID = nil
-                            draft = .new()
+                            draft = .new(.chatgpt)
                         }
                     } label: {
                         Image(systemName: "minus")
@@ -73,9 +73,7 @@ struct ProvidersSettingsView: View {
                 onSave: { savedDraft in
                     saveDraft(savedDraft, providerStore: providerStore)
                 },
-                onSetActive: {
-                    if let id = selectedID, providerStore.providers.contains(where:{ $0.id == id }) { providerStore.setActive(id) }
-                }, store: providerStore
+                store: providerStore
             )
             .id(draft.id).frame(maxWidth: .infinity)
         }
@@ -125,13 +123,13 @@ struct ProviderDraft {
     var canReuseKey: Bool { savedURL == baseURL && keychainKeyId != nil }
     var replacement: String { (apiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    static func new() -> ProviderDraft {
+    static func new(_ kind:ProviderKind = .openai) -> ProviderDraft {
         ProviderDraft(
             id: UUID(),
-            kind: .openai,
-            label: "OpenAI",
-            baseURL: ProviderConfig.defaultBaseURL(for: .openai),
-            defaultModel: ProviderKind.openai.defaultModels.first ?? "gpt-4o",
+            kind: kind,
+            label: kind.displayName,
+            baseURL: ProviderConfig.defaultBaseURL(for: kind),
+            defaultModel: kind.defaultModels.first ?? "",
             apiKey: nil,
             keychainKeyId: UUID().uuidString
         )
@@ -182,8 +180,8 @@ struct ProviderDraft {
         }
     ) throws -> ProviderConfig {
         var config = toConfig()
-        if kind.isLLMKind && config.defaultModel.isEmpty {
-            throw TaskIssue(String(localized: "Choose a model."))
+        if kind == .openRouter && baseURL != ProviderConfig.defaultBaseURL(for:.openRouter) {
+            throw LLMError.invalidEndpoint
         }
         if kind.requiresAPIKey || kind == .ollama { _ = try endpoint() }
         if kind.requiresAPIKey && replacement.isEmpty && !canReuseKey {
@@ -243,53 +241,40 @@ struct ProviderForm: View {
     @Binding var draft: ProviderDraft
     let isEditing: Bool
     let onSave: (ProviderDraft) -> Void
-    let onSetActive: () -> Void
+    @Environment(\.openSettings) private var openSettings
     var store: ProviderStore?
-    @FocusState private var editingModel: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             Form {
                 Section("Provider") {
-                    Picker("Provider type", selection: newKind) {
-                        ForEach(ProviderKind.allCases.filter { $0.engine == nil }) { kind in
-                            Text(kind.displayName).tag(kind)
-                        }
+                    LabeledContent("Provider type") {
+                        Menu {
+                            Section("Subscriptions") {
+                                ForEach(ProviderKind.subscriptionChoices) { kind in providerItem(kind) }
+                            }
+                            Section("API") {
+                                ForEach(ProviderKind.apiChoices) { kind in providerItem(kind) }
+                            }
+                            Section("Local") { providerItem(.ollama) }
+                            Section("Dictionary") { providerItem(.eudic) }
+                        } label: {
+                            Text(verbatim:draft.kind.displayName).lineLimit(1)
+                        }.fixedSize().disabled(authBusy || checking || isEditing)
                     }
-                    .disabled(chatGPTBusy || isEditing)
                     TextField("Display name", text: $draft.label)
-                    if draft.kind != .chatgpt {
+                    if draft.kind != .chatgpt && draft.kind != .openRouter {
                         TextField("Base URL", text: endpoint).lineLimit(1)
                     }
                     if draft.kind.isLLMKind {
-                        LabeledContent("Default model") {
-                            Menu {
-                                ForEach(draft.toConfig().modelChoices, id: \.self) { model in
-                                    Button {
-                                        draft.defaultModel = model
-                                    } label: {
-                                        if draft.defaultModel == model { Label(model, systemImage: "checkmark") }
-                                        else { Text(model) }
-                                    }
-                                }
-                                Divider()
-                                if draft.kind == .chatgpt {
-                                    Button("Refresh models") { runChatGPTAction(signIn: false) }
-                                        .disabled(chatGPTBusy || !(isEditing || chatGPTConnected))
-                                } else {
-                                    Button("Refresh models") { verify() }.disabled(checking)
-                                }
-                                Button("Enter model ID…") { editingModel = true }
-                            } label: {
-                                Text(draft.defaultModel.isEmpty ? String(localized: "Choose model") : draft.defaultModel)
-                                    .lineLimit(1).truncationMode(.middle)
-                            }.frame(maxWidth: 240)
+                        if draft.kind == .kimiCode || draft.kind == .qwenPlan || draft.kind == .miniMaxPlan {
+                            Text("Use your plan API key for interactive tasks. A regular API key uses separate billing.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
-                        TextField("Model ID", text: $draft.defaultModel).lineLimit(1).focused($editingModel)
                         if draft.kind == .chatgpt, isEditing || chatGPTConnected {
                             HStack {
-                                Button("Refresh models") { runChatGPTAction(signIn: false) }.disabled(chatGPTBusy)
-                                if chatGPTBusy { ProgressView().controlSize(.small) }
+                                Button("Refresh models") { runChatGPTAction(signIn: false) }.disabled(authBusy)
+                                if authBusy { ProgressView().controlSize(.small) }
                                 else if let models = draft.availableModels {
                                     Text("\(models.count) models").font(.caption).foregroundStyle(.secondary)
                                 }
@@ -298,6 +283,16 @@ struct ProviderForm: View {
                         if !chatGPTStatus.isEmpty, draft.kind == .chatgpt {
                             Text(chatGPTStatus).font(.caption).textSelection(.enabled)
                         }
+                    }
+                    if isEditing && draft.kind.isLLMKind && draft.replacement.isEmpty && draft.pendingRegistration == nil,
+                       store?.providers.first(where:{ $0.id == draft.id }) == draft.toConfig() {
+                        Button("Choose default model in Agents → Richer…") {
+                            SettingsNavigator.shared.show(.init(pane:.agents,agent:.richer),using:openSettings)
+                        }.buttonStyle(.link).font(.caption)
+                    }
+                    if draft.kind.isLLMKind && !isEditing {
+                        Text("After saving, choose your default model in Agents → Richer.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     if let note = draft.kind.freeTierNote {
                         Label(note, systemImage: "gift")
@@ -311,7 +306,19 @@ struct ProviderForm: View {
                     eudicAuthSection
                 } else if draft.kind.requiresAPIKey {
                     Section("Authentication") {
-                        SecureField("API key", text: apiKey)
+                        if draft.kind == .openRouter {
+                            if authBusy {
+                                HStack {
+                                    ProgressView().controlSize(.small)
+                                    Button("Cancel") { authTask?.cancel() }
+                                }
+                            } else {
+                                Button("Connect OpenRouter…") { connectOpenRouter() }.disabled(checking)
+                            }
+                            Text("Use your OpenRouter credits. Connect in your browser or enter an API key.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        SecureField("API key", text: apiKey).disabled(authBusy)
                         if isEditing && draft.canReuseKey {
                             Text("Leave blank to keep the saved key.").font(.caption).foregroundStyle(.secondary)
                         } else {
@@ -326,25 +333,27 @@ struct ProviderForm: View {
             }
             Divider()
             HStack {
-                if isEditing && draft.kind.isLLMKind {
-                    Button("Set Active") { onSetActive() }
-                }
                 if draft.kind.requiresAPIKey || draft.kind == .ollama {
-                    Button("Test connection") { verify() }.disabled(checking)
+                    Button("Test connection") { verify() }.disabled(checking || authBusy)
                 }
                 Spacer(minLength: 4)
                 Button("Save") { onSave(draft) }
                     .keyboardShortcut("s", modifiers: .command)
                     .buttonStyle(.borderedProminent)
                     .disabled(
-                        checking || chatGPTBusy
-                            || (draft.kind == .chatgpt
-                                && (draft.defaultModel.isEmpty
-                                    || (!chatGPTConnected && !isEditing)))
+                        checking || authBusy
+                            || (draft.kind == .chatgpt && !chatGPTConnected && !isEditing)
                     )
             }.padding(.horizontal, 12).frame(height: 52)
         }
-        .onDisappear { chatGPTTask?.cancel() }
+        .onDisappear { authTask?.cancel() }
+    }
+
+    private func providerItem(_ kind:ProviderKind) -> some View {
+        Button { newKind.wrappedValue = kind } label: {
+            if draft.kind == kind { Label(kind.displayName,systemImage:"checkmark") }
+            else { Text(verbatim:kind.displayName) }
+        }
     }
 
     // Only explicit edits from controls may change credentials or invalidate the model list.
@@ -353,11 +362,12 @@ struct ProviderForm: View {
         Binding(get: { draft.kind }, set: { kind in
             guard !isEditing, draft.kind != kind else { return }
             let label = draft.label
-            var next = ProviderDraft.new()
-            next.kind = kind
-            next.baseURL = ProviderConfig.defaultBaseURL(for: kind)
-            next.defaultModel = kind.defaultModels.first ?? ""
+            var next = ProviderDraft.new(kind)
             next.label = label.isEmpty || ProviderKind.allCases.map(\.displayName).contains(label) ? kind.displayName : label
+            checkStatus = ""
+            chatGPTStatus = ""
+            chatGPTConnected = false
+            chatGPTEmail = ""
             draft = next
         })
     }
@@ -426,17 +436,19 @@ struct ProviderForm: View {
                     .sorted()
                 draft.availableModels = models
                 if isEditing && draft.replacement.isEmpty { store?.cacheModels(models, for: draft.toConfig()) }
-                if let first = models.first, draft.defaultModel.isEmpty { draft.defaultModel = first }
+                if let first = models.first, draft.defaultModel.isEmpty || (!isEditing && !models.contains(draft.defaultModel)) {
+                    draft.defaultModel = first
+                }
                 checkStatus = "Connected · " + host
             } catch { checkStatus = error.localizedDescription }
         }
     }
 
-    @State private var chatGPTTask: Task<Void, Never>?
-    @State private var chatGPTBusy = false
+    @State private var authTask: Task<Void, Never>?
+    @State private var authBusy = false
     @State private var chatGPTStatus = ""
     @State private var chatGPTConnected = false
-    @State private var chatGPTOperationID = UUID()
+    @State private var authOperationID = UUID()
     @State private var chatGPTEmail = ""
 
     private var chatGPTAuthSection: some View {
@@ -452,14 +464,14 @@ struct ProviderForm: View {
                 } label: {
                     if isEditing { Text("Reconnect ChatGPT…") }
                     else { Text("Continue with ChatGPT") }
-                }.disabled(chatGPTBusy)
+                }.disabled(authBusy)
                 if isEditing {
                     Text("Sign in through your browser. Save to use the new login without opening the old Keychain entry.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if chatGPTBusy {
+                if authBusy {
                     ProgressView().controlSize(.small)
-                    Button("Cancel") { chatGPTTask?.cancel() }
+                    Button("Cancel") { authTask?.cancel() }
                 } else if isEditing && draft.pendingRegistration == nil {
                     Button("Sign out") { signOutChatGPT() }
                 }
@@ -470,21 +482,45 @@ struct ProviderForm: View {
         }
     }
 
+    private func connectOpenRouter() {
+        guard !authBusy, draft.kind == .openRouter,
+              draft.baseURL == ProviderConfig.defaultBaseURL(for:.openRouter) else { return }
+        let id = draft.id
+        let operation = UUID()
+        authOperationID = operation
+        authBusy = true
+        checkStatus = ""
+        authTask = Task { @MainActor in
+            defer { if authOperationID == operation { authBusy = false } }
+            do {
+                let key = try await OpenRouterAuth.login()
+                guard !Task.isCancelled, authOperationID == operation, draft.id == id,
+                      draft.kind == .openRouter, draft.baseURL == ProviderConfig.defaultBaseURL(for:.openRouter) else { return }
+                apiKey.wrappedValue = key
+                checkStatus = String(localized:"Connected. Save to use this account.")
+            } catch {
+                if !Task.isCancelled && authOperationID == operation {
+                    checkStatus = String(localized:"Could not connect OpenRouter. Try again or enter an API key.")
+                }
+            }
+        }
+    }
+
     private func runChatGPTAction(signIn: Bool) {
         let account = draft.keychainKeyId
         let providerID = draft.id
         let operationID = UUID()
-        chatGPTOperationID = operationID
-        chatGPTBusy = true
+        authOperationID = operationID
+        authBusy = true
         chatGPTStatus = ""
-        chatGPTTask = Task { @MainActor in
-            defer { if chatGPTOperationID == operationID { chatGPTBusy = false } }
+        authTask = Task { @MainActor in
+            defer { if authOperationID == operationID { authBusy = false } }
             do {
                 let registration: ChatGPTCredentials?
                 if signIn { registration = try await ChatGPTAuth.shared.register() }
                 else { registration = draft.pendingRegistration }
                 try Task.checkCancellation()
-                guard draft.id == providerID, draft.kind == .chatgpt, chatGPTOperationID == operationID else { return }
+                guard draft.id == providerID, draft.kind == .chatgpt, authOperationID == operationID else { return }
                 let models: [ChatGPTModel]
                 if let registration, let token = registration.accessToken {
                     draft.pendingRegistration = registration
@@ -496,7 +532,7 @@ struct ProviderForm: View {
                     models = try await ChatGPTAuth.shared.models(account: account)
                 } else { throw TaskIssue("Reconnect ChatGPT to load models.") }
                 try Task.checkCancellation()
-                guard draft.id == providerID, draft.kind == .chatgpt, chatGPTOperationID == operationID else { return }
+                guard draft.id == providerID, draft.kind == .chatgpt, authOperationID == operationID else { return }
                 guard !models.isEmpty else {
                     throw TaskIssue("No models returned. Enter a model ID manually.")
                 }
@@ -505,13 +541,13 @@ struct ProviderForm: View {
                 if draft.defaultModel.isEmpty || (signIn && !models.contains(where: { $0.id == draft.defaultModel })) {
                     draft.defaultModel = models.first?.id ?? ""
                 }
-                chatGPTStatus = registration == nil ? "" : String(localized: "Connected. Select a model and save.")
+                chatGPTStatus = registration == nil ? "" : String(localized: "Connected. Save to use this account.")
             } catch is CancellationError {
-                if chatGPTOperationID == operationID {
+                if authOperationID == operationID {
                     chatGPTStatus = String(localized: "Sign-in cancelled.")
                 }
             } catch {
-                if chatGPTOperationID == operationID { chatGPTStatus = error.localizedDescription }
+                if authOperationID == operationID { chatGPTStatus = error.localizedDescription }
             }
         }
     }
@@ -519,12 +555,12 @@ struct ProviderForm: View {
     private func signOutChatGPT() {
         guard let account = draft.keychainKeyId else { return }
         let operationID = UUID()
-        chatGPTOperationID = operationID
-        chatGPTBusy = true
-        chatGPTTask = Task { @MainActor in
+        authOperationID = operationID
+        authBusy = true
+        authTask = Task { @MainActor in
             defer {
-                if chatGPTOperationID == operationID {
-                    chatGPTBusy = false
+                if authOperationID == operationID {
+                    authBusy = false
                     chatGPTEmail = ""
                     chatGPTConnected = false
                     draft.availableModels = nil
@@ -532,9 +568,9 @@ struct ProviderForm: View {
             }
             do {
                 try await ChatGPTAuth.shared.signOut(account: account)
-                if chatGPTOperationID == operationID { chatGPTStatus = String(localized: "Signed out.") }
+                if authOperationID == operationID { chatGPTStatus = String(localized: "Signed out.") }
             } catch {
-                if chatGPTOperationID == operationID { chatGPTStatus = error.localizedDescription }
+                if authOperationID == operationID { chatGPTStatus = error.localizedDescription }
             }
         }
     }

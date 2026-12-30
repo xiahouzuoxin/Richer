@@ -47,6 +47,11 @@ struct DictionaryEntryView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .textSelection(.enabled)
             speakerButton
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(entry.word,forType:.string)
+            } label: { Label("Copy word",systemImage:"doc.on.doc").labelStyle(.iconOnly) }
+                .buttonStyle(.borderless).help("Copy word")
             Spacer()
         }
     }

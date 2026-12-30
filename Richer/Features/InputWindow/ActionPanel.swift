@@ -137,13 +137,15 @@ import SwiftUI
 struct ChatAction {
     let name: String
     let icon: String
+    let agent: AgentEngine?
     let enabled: Bool
     let destructive: Bool
     let perform: () -> Void
-    init(_ name: String, _ icon: String, enabled: Bool = true, destructive: Bool = false,
+    init(_ name: String, _ icon: String, agent: AgentEngine? = nil, enabled: Bool = true, destructive: Bool = false,
          perform: @escaping () -> Void) {
         self.name = name
         self.icon = icon
+        self.agent = agent
         self.enabled = enabled
         self.destructive = destructive
         self.perform = perform
@@ -162,6 +164,7 @@ final class CommandAnchor: NSView {
         guard window?.isVisible == true, let actions else { return }
         let choices = ActionChoices(actions(search), search:search)
         if search, let controller = window?.delegate as? InputWindowController {
+            choices.controller = controller
             choices.searchChats = { [weak controller] term in
                 controller?.showStandard(search:true, query:term)
             }
@@ -173,9 +176,13 @@ final class CommandAnchor: NSView {
     func handle(_ event:NSEvent) -> Bool {
         guard let window, window.isKeyWindow, window.attachedSheet == nil,
               event.modifierFlags.intersection([.command,.control,.shift,.option]) == .command,
-              event.charactersIgnoringModifiers?.lowercased() == "k",
+              let key = event.charactersIgnoringModifiers?.lowercased(), key == "k" || key == "f",
               (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
-        if !event.isARepeat { present(search:true) }
+        if key == "f" {
+            guard let session = (window.delegate as? InputWindowController)?.viewModel?.session,
+                  !session.chat.turns.isEmpty else { return false }
+            if !event.isARepeat { session.requestFindFocus = true; session.finding = true }
+        } else if !event.isARepeat { present(search:true) }
         return true
     }
 }
@@ -204,15 +211,81 @@ struct ActionButton: View {
 
 @MainActor @Observable private final class ActionChoices {
     let actions: [ChatAction]
+    weak var controller: InputWindowController?
+    var results: [ChatAction] = []
+    private var installed: [AgentEngine] = []
+    func discoverAgents() async {
+        guard actions.contains(where:{ $0.agent != nil }) else { return }
+        let found = await Task.detached(priority:.userInitiated) {
+            let paths = LocalAgent.searchPaths()
+            return AgentEngine.allCases.filter { $0.local?.find(in:paths,apps:[]) != nil }
+        }.value
+        guard !Task.isCancelled else { return }
+        installed = found
+    }
+    func lookup() async {
+        let term = query.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !term.isEmpty, let host = controller?.coordinator, let db = host.modelContainer else { return }
+        do {
+            try await Task.sleep(for:.milliseconds(180))
+            let rows = try await SessionSummary.page(db,query:term,limit:5)
+            try Task.checkCancellation()
+            results = rows.map { row in
+                ChatAction(row.title,"bubble.left") { [weak host] in
+                    guard let host else { return }
+                    Task {
+                        do {
+                            try await host.selectSession(row.id,context:db.mainContext)
+                            if let session = host.inputController.viewModel?.session, session.chat.id == row.id {
+                                session.findQuery = term
+                                session.finding = true
+                            }
+                        } catch { host.openHistoryWindow() }
+                    }
+                }
+            }
+        } catch { /* Keep the full history search action available. */ }
+    }
     var searchChats: ((String) -> Void)?
-    var query = "" { didSet { if oldValue != query { index = 0 } } }
+    var query = "" { didSet { if oldValue != query { index = 0; results = [] } } }
+    private static var recents: [String] = []
+    static func remember(_ item:ChatAction) {
+        guard item.icon != "bubble.left", item.icon != "magnifyingglass", !item.destructive, !item.name.hasPrefix("In progress"), !item.name.hasPrefix("Search chats") else { return }
+        recents.removeAll { $0 == item.name }
+        recents.insert(item.name,at:0)
+        if recents.count > 5 { recents.removeLast() }
+    }
     var index = 0
     init(_ actions:[ChatAction], search:Bool) {
-        self.actions = search ? actions.filter(\.enabled) : actions
+        guard search else { self.actions = actions; return }
+        var available = actions.filter(\.enabled)
+        var recent: [ChatAction] = []
+        for name in Self.recents {
+            if let i = available.firstIndex(where:{ $0.name == name && !$0.destructive }) {
+                recent.append(available.remove(at:i))
+            }
+        }
+        self.actions = recent + available
     }
     var items: [ChatAction] {
         let term = query.trimmingCharacters(in:.whitespacesAndNewlines)
-        var matches = term.isEmpty ? actions : actions.filter { $0.name.localizedStandardContains(term) }
+        let actions = self.actions.filter { item in
+            guard let agent = item.agent else { return true }
+            return installed.contains(agent)
+        }
+        var matches = actions
+        if !term.isEmpty {
+            let direct = actions.filter { $0.name.localizedStandardContains(term) }
+            matches = direct + actions.filter { item in
+                guard !item.destructive, !item.name.localizedStandardContains(term) else { return false }
+                var suffix = item.name.lowercased()[...]
+                for c in term.lowercased() where !c.isWhitespace {
+                    guard let i = suffix.firstIndex(of:c) else { return false }
+                    suffix = suffix[suffix.index(after:i)...]
+                }
+                return true
+            }
+        }
         if let searchChats {
             let title = String(localized:"Search chats")
             let text = title.localizedCaseInsensitiveCompare(term) == .orderedSame ? "" : term
@@ -220,7 +293,7 @@ struct ActionButton: View {
             matches.insert(ChatAction(name,"magnifyingglass") { searchChats(text) },
                            at: term.isEmpty ? min(2,matches.count) : matches.count)
         }
-        return matches
+        return matches + results
     }
     // Field editors normally consume arrow keys before SwiftUI receives them.
     func navigate(_ key:UInt16) -> Bool {
@@ -239,6 +312,7 @@ private struct ActionList: View {
 
     private func run(_ item:ChatAction) {
         guard item.enabled else { return }
+        if search { ActionChoices.remember(item) }
         close()
         item.perform()
     }
@@ -252,6 +326,8 @@ private struct ActionList: View {
                     Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
                     TextField("Search actions or chats",text:$choices.query).textFieldStyle(.plain)
                         .focused($focused).onAppear { focused = true }
+                        .task { await choices.discoverAgents() }
+                        .task(id:choices.query) { await choices.lookup() }
                         .onSubmit {
                             let matches = choices.items
                             if matches.indices.contains(choices.index) { run(matches[choices.index]) }
@@ -260,7 +336,7 @@ private struct ActionList: View {
                 }.padding(9)
                 Divider()
             }
-            let rows = VStack(alignment:.leading,spacing:2) {
+            let rows = Group {
                 if items.isEmpty { Text("No matching actions").foregroundStyle(.secondary).padding(10) }
                 ForEach(items.indices,id:\.self) { i in
                     let item = items[i]
@@ -279,11 +355,11 @@ private struct ActionList: View {
             }
             if search {
                 ScrollViewReader { proxy in
-                    ScrollView { rows }.frame(height:260)
+                    ScrollView { LazyVStack(alignment:.leading,spacing:2) { rows } }.frame(height:260)
                         .onChange(of:index) { proxy.scrollTo(index) }
                         .onChange(of:choices.query) { proxy.scrollTo(0,anchor:.top) }
                 }
-            } else { rows }
+            } else { VStack(alignment:.leading,spacing:2) { rows } }
         }.padding(6).frame(width:search ? 324 : 242)
     }
 }

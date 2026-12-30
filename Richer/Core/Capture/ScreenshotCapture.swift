@@ -11,11 +11,42 @@ enum ScreenshotCapture {
                       width: clipped.width, height: clipped.height)
     }
 
-    @MainActor static func window(_ app:String) async throws -> CGImage {
+    struct WindowTarget: Equatable {
+        let pid:pid_t
+        let id:CGWindowID
+        let owner:String
+
+        // WindowServer order is front to back. Never inspect titles or return a list to the model.
+        static func first(in rows:[[String:Any]],excluding ownPID:pid_t) -> Self? {
+            for row in rows {
+                guard row[kCGWindowLayer as String] as? Int == 0,
+                      let pid = row[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
+                      let id = row[kCGWindowNumber as String] as? CGWindowID,
+                      let owner = row[kCGWindowOwnerName as String] as? String, !owner.isEmpty,
+                      (row[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { continue }
+                return Self(pid:pid,id:id,owner:owner)
+            }
+            return nil
+        }
+
+        static func current() throws -> Self {
+            guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],0) as? [[String:Any]],
+                  let target = first(in:rows,excluding:getpid()) else {
+                throw ToolFailure("No visible app window. Specify an app or select a region.")
+            }
+            return target
+        }
+    }
+
+    @MainActor static func window(_ app:String, bound:WindowTarget? = nil,maxEdge:CGFloat = 4096) async throws -> CGImage {
         let content = try await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:true)
         let windows = content.windows.filter { window in
             guard let owner = window.owningApplication, window.windowLayer == 0, !window.frame.isEmpty else { return false }
+            if let bound { return window.windowID == bound.id && owner.processID == bound.pid }
             return owner.bundleIdentifier == app || owner.applicationName == app
+        }
+        if let bound, try WindowTarget.current() != bound {
+            throw ToolFailure("The front window changed. Confirm the new target.")
         }
         guard windows.count == 1, let window = windows.first else {
             throw ToolFailure("No unique visible window. Ask the user to select a region.")
@@ -24,14 +55,14 @@ enum ScreenshotCapture {
         let filter = SCContentFilter(desktopIndependentWindow:window)
         let config = SCStreamConfiguration()
         let size = window.frame.size
-        let scale = min(CGFloat(filter.pointPixelScale), 4096 / max(size.width,size.height))
+        let scale = min(CGFloat(filter.pointPixelScale), maxEdge / max(size.width,size.height))
         config.width = max(1,Int(size.width * scale))
         config.height = max(1,Int(size.height * scale))
         config.showsCursor = false
         return try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
     }
 
-    @MainActor static func capture(rect: CGRect) async -> CGImage? {
+    @MainActor static func capture(rect: CGRect, excludingRicher:Bool = false,maxEdge:CGFloat? = nil) async -> CGImage? {
         let center = CGPoint(x: rect.midX, y: rect.midY)
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }),
               let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
@@ -39,11 +70,13 @@ enum ScreenshotCapture {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard let display = content.displays.first(where: { $0.displayID == number.uint32Value }) else { return nil }
-            let filter = SCContentFilter(display: display, excludingWindows: [])
+            let hidden = excludingRicher ? content.windows.filter { $0.owningApplication?.processID == getpid() } : []
+            let filter = SCContentFilter(display: display, excludingWindows: hidden)
             let config = SCStreamConfiguration()
             config.sourceRect = crop
-            config.width = max(1, Int((crop.width * screen.backingScaleFactor).rounded()))
-            config.height = max(1, Int((crop.height * screen.backingScaleFactor).rounded()))
+            let scale = min(screen.backingScaleFactor, (maxEdge ?? .greatestFiniteMagnitude) / max(crop.width,crop.height))
+            config.width = max(1, Int((crop.width * scale).rounded()))
+            config.height = max(1, Int((crop.height * scale).rounded()))
             config.showsCursor = false
             return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         } catch {

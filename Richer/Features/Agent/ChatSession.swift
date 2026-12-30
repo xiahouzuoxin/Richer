@@ -56,9 +56,11 @@ struct ChatSession {
             return [agent, name, skillLabel].filter { !$0.isEmpty }.joined(separator:" · ")
         }
         var agentSession: String?
+        var elapsedSeconds: Int?
         var tools: [ToolRecord]?
         var fileReferences: [String]?
         var imageNames: [String]?
+        var readRanges: [String]?
 
         // Bounded excerpts exist only in live chats. Never encode original documents.
         var liveExcerpt: String?
@@ -123,7 +125,30 @@ struct ChatSession {
         return ChatSession(id:id, turns:Array(result.reversed()), provider:provider)
     }
 
+    nonisolated static func find(_ term:String, in turns:[Turn]) async throws -> [UUID] {
+        var ids: [UUID] = []
+        for turn in turns {
+            try Task.checkCancellation()
+            if turn.question.localizedStandardContains(term) || turn.answer.localizedStandardContains(term)
+                || turn.imageNames?.contains(where:{ $0.localizedStandardContains(term) }) == true
+                || turn.attachments.contains(where:{ $0.localizedStandardContains(term) }) {
+                ids.append(turn.id)
+            }
+        }
+        return ids
+    }
+
     var messages: [ChatMessage] { AgentContext.history(self, remaining: .max) }
+
+    mutating func removeAttachmentContext(_ id:UUID) {
+        guard let index = turns.firstIndex(where:{ $0.id == id }) else { return }
+        turns[index].inputs = nil
+        turns[index].liveExcerpt = nil
+        for name in turns[index].imageNames ?? [] where !turns[index].attachments.contains(name) {
+            turns[index].attachments.append(name)
+        }
+        turns[index].imageNames = nil
+    }
 
     mutating func appendInstruction(_ text:String) {
         pending?.question += "\n\n" + text
@@ -138,8 +163,8 @@ struct ChatSession {
 
     mutating func begin(_ plan: TaskPlan, attachments: [String], inputs: [InputPicture] = [], paths: [String] = []) {
         pending = Turn(id: plan.id, question: plan.input, attachments: attachments,
-                       skill: ([plan.skill] + (plan.routing?.extraSkills ?? [])).map(\.displayName).joined(separator:" + "), skillID: plan.skill.id, model: plan.provider.defaultModel,
-                       target: plan.target, notes: plan.skill.id == "reply" || plan.routing?.extraSkills.contains(where: { $0.id == "reply" }) == true ? plan.notes : "",
+                       skill: plan.skill.displayName, skillID: plan.skill.id, model: plan.provider.defaultModel,
+                       target: plan.target, notes: plan.skill.id == "reply" ? plan.notes : "",
                        inputs: inputs.isEmpty ? nil : inputs, agentID: (plan.provider.kind.engine ?? .richer).rawValue,
                        fileReferences: paths.isEmpty ? nil : paths)
     }
@@ -150,8 +175,11 @@ struct ChatSession {
         pending?.target = plan.target
     }
 
-    mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil, thread: String? = nil, lane: String? = nil, tools: [ToolRecord] = [], files: [Material] = []) {
+    mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil, thread: String? = nil, lane: String? = nil, tools: [ToolRecord] = [], files: [Material] = [], elapsed: Int? = nil) {
         guard var turn = pending, turn.id == plan.id else { return }
+        turn.elapsedSeconds = elapsed
+        let ranges = files.filter { !$0.pageInfo.isEmpty }.map { $0.name + " · " + $0.pageInfo }
+        if !ranges.isEmpty { turn.readRanges = ranges }
         if !tools.isEmpty { turn.tools = tools }
         let names = files.filter { $0.jpeg != nil }.map(\.name)
         if !names.isEmpty { turn.imageNames = names }

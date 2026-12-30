@@ -40,6 +40,13 @@ struct NativePlot: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(verbatim: spec.title).font(.headline)
+                .contextMenu {
+                    Button("Copy chart data") {
+                        let rows = zip(spec.labels,spec.values).map { "\($0)\t\($1)" }
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(rows.joined(separator:"\n"),forType:.string)
+                    }
+                }
             if #available(macOS 15, *), deferred && !voiceOver {
                 Color.clear.frame(height: 192)
                     .overlay { if visible { plot } }

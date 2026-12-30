@@ -25,7 +25,7 @@ private struct StreamFixture: LLMClient {
         unsetenv("MallocSpaceEfficient")
         let app = NSApplication.shared
         let delegate = NativeBench()
-        app.setActivationPolicy(CommandLine.arguments.contains("--prepare-only") ? .prohibited : .accessory)
+        app.setActivationPolicy(CommandLine.arguments.contains("--prepare-only") || CommandLine.arguments.contains("--hidden") ? .prohibited : .accessory)
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }
@@ -204,6 +204,11 @@ private struct StreamFixture: LLMClient {
     func prepareOnly(_ store:ProviderStore, _ preferences:UserDefaults, _ db:ModelContainer) async throws {
         let controller = InputWindowController()
         let library = SkillLibrary(defaults:preferences)
+        let args = CommandLine.arguments
+        let id = args.firstIndex(of:"--plugin").flatMap { args.dropFirst($0+1).first } ?? "free"
+        guard let skill = ([Skill.free] + library.list).first(where:{ $0.id == id }) else {
+            throw TaskIssue("Unknown plugin")
+        }
         let start = now()
         let vm = InputViewModel(providerStore:store,library:library)
         var warm = [Double](), retired = [Double](), typing = [Double]()
@@ -212,6 +217,8 @@ private struct StreamFixture: LLMClient {
             if recycle { controller.retireIfHidden() }
             let begin = now()
             if i > 0 { vm.resetForFreshInput() }
+            if id != "free" { vm.select(skill) }
+            guard vm.session.skill.id == id else { throw TaskIssue("Unexpected plugin") }
             controller.prepare(viewModel:vm,modelContainer:db,onOpenHistory:{})
             guard let panel = controller.panel, !panel.isVisible else { throw TaskIssue("Unexpected presentation") }
             panel.contentView?.layoutSubtreeIfNeeded()
@@ -241,6 +248,10 @@ private struct StreamFixture: LLMClient {
     }
 
     func run() async throws {
+        if CommandLine.arguments.contains("--hidden") {
+            let flags = Set(CommandLine.arguments)
+            guard !flags.isDisjoint(with:["--local-history","--pipeline","--workloads","--prepare-only","--transcript"]) else { throw TaskIssue("Unsupported hidden workload") }
+        }
         if CommandLine.arguments.contains("--pipeline") { try await pipeline(); return }
         if CommandLine.arguments.contains("--workloads") { try workloads(); return }
         setbuf(stdout, nil)
@@ -258,7 +269,8 @@ private struct StreamFixture: LLMClient {
             try await prepareOnly(store,preferences,container)
             return
         }
-        if let i = CommandLine.arguments.firstIndex(of:"--local-history"), i+1 < CommandLine.arguments.count {
+        if let i = CommandLine.arguments.firstIndex(of:"--local-history") {
+            guard i+1 < CommandLine.arguments.count else { throw TaskIssue("Missing path") }
             try await localHistory(CommandLine.arguments[i+1],store,preferences,container)
             return
         }
@@ -426,6 +438,15 @@ private struct StreamFixture: LLMClient {
     // latency including the 16 ms yield, not display frame times.
     // Explicit opt-in. Read only the selected rows, keep decoded data in process,
     // use the isolated store for navigation and never print text, paths or IDs.
+    // Use a consistent display for hidden tests even if focus moves between screens.
+    private func placeOffscreenFixture(_ window:NSWindow) {
+        precondition(!window.isVisible)
+        if let display = NSScreen.screens.first {
+            window.setFrameOrigin(NSPoint(x:display.frame.minX+10,y:display.frame.minY+10))
+        }
+        print("backing_scale",window.backingScaleFactor)
+    }
+
     func localHistory(_ path:String,_ store:ProviderStore,_ prefs:UserDefaults,_ db:ModelContainer) async throws {
         var handle:OpaquePointer?
         defer { sqlite3_close(handle) }
@@ -457,12 +478,21 @@ private struct StreamFixture: LLMClient {
         let coordinator = Coordinator(providerStore:store)
         coordinator.modelContainer = db
         defer { coordinator.stop() }
+        let hidden = CommandLine.arguments.contains("--hidden")
         func show(_ turns:[ChatSession.Turn]) {
             let vm = InputViewModel(providerStore:store,library:SkillLibrary(defaults:prefs),toolDefaults:prefs)
             let entry = HistoryEntry(kind:.agent,originalText:"Offline",resultText:"",modeOrTargetLang:"free",providerLabel:"Offline",modelID:"Test")
             vm.session.restore(entry,turns:turns,vm:vm)
-            coordinator.openInputWindow(transferred:vm)
-            if coordinator.inputController.window == nil { vm.switchWindow() }
+            if hidden {
+                let controller = coordinator.inputController
+                controller.prepare(viewModel:vm,modelContainer:db,openingStandard:true,onOpenHistory:{})
+                controller.attachWorkspace()
+                controller.window?.contentView?.layoutSubtreeIfNeeded()
+                precondition(controller.window?.isVisible == false && controller.panel == nil)
+            } else {
+                coordinator.openInputWindow(transferred:vm)
+                if coordinator.inputController.window == nil { vm.switchWindow() }
+            }
             precondition(vm.session.chat.turns.count == turns.count)
         }
         func views(_ v:NSView)->[NSScrollView] {
@@ -474,6 +504,7 @@ private struct StreamFixture: LLMClient {
         print("before_window_KiB",cold)
         show(sessions[0])
         let controller = coordinator.inputController
+        if hidden, let window = controller.window { placeOffscreenFixture(window) }
         controller.window?.setContentSize(NSSize(width:1040,height:720))
         try await Task.sleep(for:.seconds(1))
         for cycle in 0..<3 {
@@ -499,6 +530,30 @@ private struct StreamFixture: LLMClient {
                 try await Task.sleep(for:.milliseconds(380))
             }
             print("switch_ms",(cpu()-switching)/1000000,"KiB",footprint())
+        }
+        if hidden {
+            show(sessions[1])
+            try await Task.sleep(for:.milliseconds(600))
+            guard let root = controller.window?.contentView,
+                  let scroll = views(root).max(by:{ ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
+                  let doc = scroll.documentView else { throw TaskIssue("Missing transcript") }
+            let clip = scroll.contentView
+            let amount = Int32(max(1,min(225,(doc.bounds.height-clip.bounds.height)/64)))
+            for pass in 0..<3 {
+                let start = cpu(), origin = clip.bounds.minY
+                for _ in 0..<60 {
+                    guard let cg = CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,
+                                           wheel1:pass == 1 ? -amount : amount,wheel2:0,wheel3:0),
+                          let event = NSEvent(cgEvent:cg) else { throw TaskIssue("Missing wheel event") }
+                    scroll.scrollWheel(with:event)
+                    root.layoutSubtreeIfNeeded()
+                    try await Task.sleep(for:.milliseconds(16))
+                }
+                let moved = abs(clip.bounds.minY-origin)
+                print("continuous_ms",(cpu()-start)/1000000,"distance",Int(moved),"KiB",footprint())
+                guard moved > 10, controller.window?.isVisible == false else { throw TaskIssue("Missing movement") }
+            }
+            return
         }
         weak var previousRoot = controller.window?.contentView
         controller.window?.performClose(nil)
@@ -600,12 +655,22 @@ private struct StreamFixture: LLMClient {
             db.mainContext.insert(row)
         }
         try db.mainContext.save()
-        coordinator.openInputWindow(transferred:vm)
-        vm.switchWindow()
+        let hidden = CommandLine.arguments.contains("--hidden")
+        if hidden {
+            coordinator.inputController.prepare(viewModel:vm,modelContainer:db,openingStandard:true,onOpenHistory:{})
+            coordinator.inputController.attachWorkspace()
+        } else {
+            coordinator.openInputWindow(transferred:vm)
+            vm.switchWindow()
+        }
         try await Task.sleep(for:.seconds(2))
         guard let window = coordinator.inputController.window, let root = window.contentView else { throw TaskIssue("Missing window") }
+        precondition(!hidden || !window.isVisible)
+        if hidden { placeOffscreenFixture(window) }
         window.setContentSize(NSSize(width:1040,height:720))
+        root.layoutSubtreeIfNeeded()
         try await Task.sleep(for:.milliseconds(420))
+        root.layoutSubtreeIfNeeded()
         func scrollViews(_ view:NSView) -> [NSScrollView] {
             if let scroll = view as? NSScrollView { return [scroll] }
             return view.subviews.flatMap(scrollViews)
@@ -626,7 +691,22 @@ private struct StreamFixture: LLMClient {
             guard let image = root.bitmapImageRepForCachingDisplay(in: rect) else {
                 throw TaskIssue("Missing transcript bitmap")
             }
-            root.cacheDisplay(in: rect, to: image)
+            if hidden, let ctx = NSGraphicsContext(bitmapImageRep:image) {
+                // A hidden NSWindow has no composited background. Render the
+                // same region on its native surface before sampling contrast.
+                root.layoutSubtreeIfNeeded()
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = ctx
+                ctx.cgContext.translateBy(x:-rect.minX,y:-rect.minY)
+                root.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    NSColor.windowBackgroundColor.setFill()
+                    rect.fill()
+                    root.displayIgnoringOpacity(rect,in:ctx)
+                }
+                NSGraphicsContext.restoreGraphicsState()
+            } else {
+                root.cacheDisplay(in: rect, to: image)
+            }
             guard image.bitsPerSample == 8, !image.isPlanar, let bytes = image.bitmapData else {
                 throw TaskIssue("Unsupported transcript bitmap")
             }
@@ -648,6 +728,7 @@ private struct StreamFixture: LLMClient {
             for i in 0..<60 {
                 let start = now()
                 action(i)
+                if hidden { root.layoutSubtreeIfNeeded() }
                 window.displayIfNeeded()
                 try await Task.sleep(for:.milliseconds(16))
                 times.append(now()-start)
@@ -668,12 +749,27 @@ private struct StreamFixture: LLMClient {
         print("settled resize cpu_ms",(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)-resizeStart)/1000000,
               "footprint_KiB",footprint())
         guard abs(document.bounds.maxY-clip.bounds.maxY) < 60 else { throw TaskIssue("Lost bottom anchor") }
+        func reportViewport(_ phase:String) {
+            let heights = scrollViews(document).compactMap { nested -> CGFloat? in
+                guard let text = nested.documentView as? NSTextView, text.isSelectable else { return nil }
+                return text.visibleRect.height
+            }
+            print("viewport",phase,"height",Int(document.bounds.height),"table_points",Int(heights.reduce(0,+)),"mounted",heights.count)
+        }
+        // All three builds have settled on the same bottom table here.
+        // A later jump to a lazy stack's estimated height cannot guarantee that.
+        reportViewport("anchor")
+        print("table_anchor_KiB",footprint())
         try await sample("scroll") { wheel($0 < 30 ? 160 : -160) }
+        reportViewport("reversal")
         try await sample("long scroll") { _ in wheel(225) }
+        reportViewport("continuous")
         guard document.bounds.maxY-clip.bounds.maxY > 2000 else { throw TaskIssue("Scroll did not move") }
         try checkVisible(scroll)
         let live = InputViewModel(providerStore:store,library:vm.library,toolDefaults:prefs)
-        coordinator.openInputWindow(transferred:live)
+        if hidden {
+            coordinator.inputController.prepare(viewModel:live,modelContainer:db,openingStandard:true,onOpenHistory:{})
+        } else { coordinator.openInputWindow(transferred:live) }
         live.session.running = true
         let block = prose + "\n|A|B|\n|---|---|\n" + String(repeating:"|abc|21|\n", count:12) + "\n"
         live.session.output = String(repeating:block, count:10)
@@ -690,6 +786,7 @@ private struct StreamFixture: LLMClient {
             try await Task.sleep(for:.milliseconds(40))
             if i.isMultiple(of:4) { try checkVisible(viewport) }
         }
+        precondition(!hidden || !window.isVisible)
         live.session.running = false
         print("PASS: long transcript and streaming tables stay visible while scrolling")
         try await Task.sleep(for:.seconds(2))

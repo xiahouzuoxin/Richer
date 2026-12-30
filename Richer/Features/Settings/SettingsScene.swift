@@ -24,6 +24,18 @@ struct SettingsScene: View {
             case .about: "About App"
             }
         }
+        var searchLabel: String {
+            switch self {
+            case .general: String(localized:"General · History, files, storage, input and output")
+            case .appearance: String(localized:"Appearance · Text size, theme and captions")
+            case .agents: String(localized:"Agents · Codex, Claude Code and OpenCode")
+            case .providers: String(localized:"Providers · Models, accounts and API keys")
+            case .plugins: String(localized:"Plugins · Tools, MCP and permissions")
+            case .hotkeys: String(localized:"Hotkeys · Keyboard shortcuts")
+            case .privacy: String(localized:"Privacy · Accessibility, microphone and screen recording")
+            case .about: String(localized:"About · Version")
+            }
+        }
         var symbol: String {
             switch self {
             case .general: "gearshape"
@@ -50,7 +62,7 @@ struct SettingsScene: View {
         switch pane ?? .general {
         case .general: GeneralSettingsView()
         case .appearance: AppearanceSettingsView()
-        case .agents: AgentsSettingsView(store:coordinator.providerStore)
+        case .agents: AgentsSettingsView(store:coordinator.providerStore,initial:route?.agent).id(route?.id)
         case .providers: ProvidersSettingsView(initial:route?.provider, saved:route?.saved).id(route?.id)
         case .plugins: PluginSettings(addServer:route?.addServer == true, skill:route?.skill, trySkill:trySkill).id(route?.id)
         case .hotkeys: HotkeysSettingsView()

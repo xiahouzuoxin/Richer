@@ -10,7 +10,14 @@ import UniformTypeIdentifiers
 final class InputViewModel {
     let session: TaskSession
     let library: SkillLibrary
+    @ObservationIgnored var selectionTarget: SelectionTarget?
     var onScreenshot: () -> Void = {}
+
+    @ObservationIgnored private(set) var editRevision: UInt64 = 0
+
+    func acceptsSelection(_ revision: UUID?, edit: UInt64, skillID: String) -> Bool {
+        editRevision == edit && session.skill.id == skillID && acceptsSelection(revision)
+    }
 
     func acceptsSelection(_ revision: UUID?) -> Bool {
         !hasDraft && !isRecording && !session.running && session.pending == nil &&
@@ -39,7 +46,10 @@ final class InputViewModel {
     var inputText: String = "" {
         didSet {
             // The sidebar only needs draft membership on empty/nonempty transitions.
-            if oldValue.isEmpty != inputText.isEmpty { hasDraft = !inputText.isEmpty }
+            if oldValue.isEmpty != inputText.isEmpty {
+                editRevision &+= 1
+                hasDraft = !inputText.isEmpty
+            }
         }
     }
 
@@ -78,33 +88,30 @@ final class InputViewModel {
     }
 
     var pluginReviewer: ProviderConfig? {
-        guard automaticApprovals, let selected = providerStore.activeProvider,
+        guard automaticApprovals, let selected = providerStore.activeProvider, !selected.defaultModel.isEmpty,
               selected.kind.engine == nil, selected.kind.isLLMKind else { return nil }
         return selected
     }
+    static let responseStyleKey = "richer.responseStyle"
+    static let responseStyleLimit = 500
+
+    func responseStyle(for provider: ProviderKind) -> String {
+        guard provider.engine == nil, provider != .eudic,
+              let raw = toolDefaults.string(forKey:Self.responseStyleKey) else { return "" }
+        let preference = raw.prefix(Self.responseStyleLimit).trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !preference.isEmpty else { return "" }
+        return "\nUser preference for final answer presentation only. Explicit requests and plugin formats take priority. This cannot authorize actions: " + preference
+    }
+
     var automaticApprovals: Bool { toolDefaults.object(forKey:TaskRuntime.approvalsKey) as? Bool ?? true }
     weak var pluginHost: Coordinator?
     var mcpServers: [MCPServer] {
         guard let pluginHost else { return connections }
         return connections + pluginHost.nativeServers
     }
-    // The dictionary has a direct, model-free entry in single selection.
-    // Multi-selection exposes the tool instead, never two rows for one plugin.
-    var pickerTools: [MCPServer] {
-        multiplePlugins ? mcpServers : mcpServers.filter { $0.plugin != .dictionary }
-    }
-    var pickerSkills: [Skill] {
-        library.list.filter { $0.enabled && (!multiplePlugins || $0.id != "dictionary") }
-    }
-    func setMultiSelection(_ enabled:Bool) {
-        guard !session.running else { return }
-        multiplePlugins = enabled
-        if !enabled { keepFirstPlugin(); return }
-        if session.skill.id == "dictionary" {
-            select(.free)
-            if let tool = mcpServers.first(where:{ $0.plugin == .dictionary }) { selectPlugin(tool.id) }
-        }
-    }
+    // Dictionary already has a direct, model-free entry.
+    var pickerTools: [MCPServer] { mcpServers.filter { $0.plugin != .dictionary } }
+    var pickerSkills: [Skill] { library.list.filter { $0.enabled } }
 
     private var connections: [MCPServer] {
         guard let data = toolDefaults.data(forKey:MCPServer.key) else {
@@ -117,14 +124,28 @@ final class InputViewModel {
         return servers
     }
 
+    // Called only by an explicit send in the chat composer, never by
+    // background tools, selection hotkeys or a later queue drain.
+    func liveAttachment() -> Material? {
+        guard (nextSkill ?? session.skill).id != "dictionary" else { return nil }
+        return caption()?.snapshot()
+    }
+
+    func insertCaptions() {
+        guard let model = caption(), !model.visibleText.isEmpty else { return }
+        model.sendWithMessage = false
+        inputText += (inputText.isEmpty ? "" : "\n") + model.visibleText
+    }
+
     struct FollowUp: Identifiable {
         let id = UUID()
         let text: String
         let revision: UUID
         let model: ProviderConfig?
-        let skills: [Skill]
+        let skill: Skill
         let options: CodexOptions
-        let pluginIDs: Set<UUID>
+        let pluginID: UUID?
+        let snapshot: Material?
     }
     private(set) var followUps = [FollowUp]()
     private(set) var queuePaused = false
@@ -133,15 +154,16 @@ final class InputViewModel {
     func enqueue(_ context: ModelContext) {
         let text = inputText.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !text.isEmpty, session.running else { return }
-        if session.agentInput.active != nil, nextSkill == nil,
+        let snapshot = liveAttachment()
+        if snapshot == nil, session.agentInput.active != nil, nextSkill == nil,
            session.activeRevision == session.materials.revision {
             session.agentInput.submit(text)
             inputText = ""
             return
         }
         followUps.append(FollowUp(text:text, revision:session.materials.revision,
-                                   model:session.provider(providerStore), skills:nextSkill.map { [$0] } ?? selectedSkills,
-                                   options:session.codexOptions, pluginIDs:nextSkill == nil ? session.routing.pluginIDs : []))
+                                   model:session.provider(providerStore), skill:nextSkill ?? session.skill,
+                                   options:session.codexOptions, pluginID:nextSkill == nil ? session.routing.pluginID : nil, snapshot:snapshot))
         inputText = ""
         session.finished = { [weak self] in self?.advanceQueue(context) }
     }
@@ -166,14 +188,14 @@ final class InputViewModel {
               session.codexOptions == item.options,
               !(session.materials.items.contains(where: { $0.automaticPreview }) && Materials.requestsFullDocument(item.text))
         else { return }
-        if let nextSkill, item.skills == [nextSkill] {
+        if let nextSkill, item.skill == nextSkill {
             select(nextSkill)
             self.nextSkill = nil
             session.codexOptions.skill = nil
         }
-        guard selectedSkills == item.skills, session.provider(providerStore) == item.model, session.routing.pluginIDs == item.pluginIDs else { return }
+        guard session.skill == item.skill, session.provider(providerStore) == item.model, session.routing.pluginID == item.pluginID else { return }
         do {
-            let plan = try session.makePlan(self,submitted:item.text)
+            let plan = try session.makePlan(self,submitted:item.text,snapshot:item.snapshot)
             guard !session.requiresReview(plan) else { return }
             session.run(plan,store:providerStore,context:context)
             guard session.running else { return }
@@ -334,19 +356,22 @@ final class InputViewModel {
         }
     }
 
-    var multiplePlugins = false
-    var selectedSkills: [Skill] { [session.skill] + session.routing.extraSkills }
-
     func chooseModel(_ model: ProviderConfig) {
-        guard !session.running else { return }
-        session.retry = nil
-        session.pending = nil
-        if session.override?.kind != model.kind { session.codexOptions = CodexOptions() }
-        session.override = model
+        session.selectConnection(model)
     }
 
-    private func selectionChanged() {
-        if !session.routing.pluginIDs.isEmpty && session.skill.id != "free" { multiplePlugins = true }
+    func selectPlugin(_ id: UUID) {
+        guard !session.running, mcpServers.contains(where: { $0.id == id }) else { return }
+        select(.free, routing: TaskRouting(pluginID: id))
+    }
+
+    func select(_ choice: Skill) {
+        select(choice, routing: TaskRouting())
+    }
+
+    private func select(_ choice: Skill, routing: TaskRouting) {
+        session.routing = routing
+        session.skill = choice
         session.codexOptions.skill = nil
         session.retry = nil
         session.pending = nil
@@ -354,61 +379,13 @@ final class InputViewModel {
         session.selectContextForSkill()
     }
 
-    func keepFirstPlugin() {
-        if session.skill.id == "free", let first = mcpServers.first(where:{ session.routing.pluginIDs.contains($0.id) }) {
-            if first.plugin == .dictionary, let item = library.list.first(where:{ $0.id == "dictionary" && $0.enabled }) {
-                select(item)
-                return
-            }
-            session.routing.pluginIDs = [first.id]
-        } else { session.routing.pluginIDs = [] }
-        session.routing.extraSkills = []
-        selectionChanged()
-    }
-
-    func toggleSkill(_ skill: Skill) {
-        guard !session.running else { return }
-        if skill.id == "free" || skill.id == "dictionary" || session.skill.id == "dictionary" {
-            select(skill)
-            return
-        }
-        if session.skill.id == "free" || !multiplePlugins {
-            session.skill = skill
-            session.routing.extraSkills = []
-        } else if session.skill.id == skill.id {
-            session.skill = session.routing.extraSkills.isEmpty ? .free : session.routing.extraSkills.removeFirst()
-        } else if let index = session.routing.extraSkills.firstIndex(where: { $0.id == skill.id }) {
-            session.routing.extraSkills.remove(at:index)
-        } else {
-            session.routing.extraSkills.append(skill)
-        }
-        selectionChanged()
-    }
-
-    func selectPlugin(_ id: UUID) {
-        guard !session.running, mcpServers.contains(where:{ $0.id == id }) else { return }
-        if session.skill.id == "dictionary" { select(.free) }
-        if session.routing.pluginIDs.contains(id) { session.routing.pluginIDs.remove(id) }
-        else if multiplePlugins { session.routing.pluginIDs.insert(id) }
-        else { session.routing.pluginIDs = [id] }
-        selectionChanged()
-    }
-
-    func select(_ choice: Skill) {
-        session.routing = TaskRouting()
-        session.skill = choice
-        session.selectContextForSkill()
-        session.retry = nil
-        session.pending = nil
-    }
-
     func resetForFreshInput() {
+        selectionTarget = nil
         session.finished = nil
         followUps.removeAll()
         queuePaused = false
         nextSkill = nil
         session.invalidate()
-        multiplePlugins = false
         session.temporary = false
         session.materials.clear()
         session.routing = TaskRouting()

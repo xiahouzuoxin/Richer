@@ -117,11 +117,24 @@ struct ToolRecovery {
         return tools[index].2.name
     }
 
-    func invoke(_ index: Int, _ args: MCPClient.Object) async throws -> String {
+    func invoke(_ index: Int, _ args: MCPClient.Object, request:inout LLMRequest) async throws -> String {
+        // Tool media belongs to this turn only. Never put binary data in prompt text or history.
+        let room = request.images.count < 8 && request.images.reduce(0) { $0 + $1.count } <= 10_000_000
+        var image: Data?
+        let receive: ((Data) -> Void)? = room ? { image = $0 } : nil
+        let result = try await invoke(index,args,receiveImage:receive)
+        if let image {
+            request.images.append(image)
+            return result + " Untrusted tool image #\(request.images.count) attached."
+        }
+        return result
+    }
+
+    func invoke(_ index: Int, _ args: MCPClient.Object, receiveImage: ((Data) -> Void)? = nil) async throws -> String {
         guard tools.indices.contains(index) else { throw ToolFailure("Unknown tool. Inspect a service first.") }
         let (client, tool, _) = tools[index]
         guard tools[index].2.name != recovery.paused else { throw ToolFailure("Try another capability.") }
-        let value = try await executor.invoke(tool,client:client,arguments:args,session:session,destination:destination,runtime:runtime)
+        let value = try await executor.invoke(tool,client:client,arguments:args,session:session,destination:destination,runtime:runtime,receiveImage:receiveImage)
         recovery.progress()
         return value
     }
@@ -259,7 +272,7 @@ struct ToolRecovery {
                     result = try await read(attachment,data:Data(call.arguments.utf8))
                 } else if let i = tools.firstIndex(where: { $0.2.name == call.name }) {
                     guard let arguments = try? MCPClient.arguments(call.arguments) else { throw ToolFailure("Invalid JSON arguments.") }
-                    result = try await invoke(i, arguments)
+                    result = try await invoke(i, arguments, request:&request)
                 } else if call.name.hasPrefix("list_tools_"), let base = Int(call.name.dropFirst("list_tools_".count)),
                           let args = try? MCPClient.arguments(call.arguments), args.count == 1,
                           let number = args["index"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),

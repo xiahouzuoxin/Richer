@@ -140,9 +140,13 @@ private struct LocalModel: LLMClient {
         let target = InputViewModel(providerStore:store, library:vm.library, toolDefaults:prefs)
         let rev = target.session.materials.revision
         precondition(target.acceptsSelection(rev))
+        let edit = target.editRevision
+        precondition(target.acceptsSelection(rev,edit:edit,skillID:"free"))
+        precondition(!target.acceptsSelection(rev,edit:edit,skillID:"translate"))
         target.inputText = "first typed character"
         precondition(!target.acceptsSelection(rev))
         target.inputText = ""
+        precondition(!target.acceptsSelection(rev,edit:edit,skillID:"free"))
         precondition(!target.acceptsSelection(UUID()))
         print("PASS: late selection cannot overwrite typed input or a changed attachment set")
         for intent in [SelectionCapture.Intent.include,.plugin(direct:true),.plugin(direct:false)] {

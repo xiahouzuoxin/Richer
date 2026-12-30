@@ -121,7 +121,7 @@ struct SessionSidebar: View {
     @State private var pendingID: UUID?
     @State private var rows = [SessionSummary]()
     @State private var query = ""
-    @AppStorage("richer.compact") private var compact = false
+    @AppStorage("richer.compact") private var compact = true
     @State private var loadedRevision = -1
     @State private var loadedQuery: String?
     @State private var submittedQuery: String?
@@ -129,6 +129,9 @@ struct SessionSidebar: View {
     @State private var limit = 30
     @State private var revision = 0
     @State private var title = ""
+    @State private var choosing = false
+    @State private var marked = Set<UUID>()
+    @State private var removing = Set<UUID>()
     @State private var rename: UUID?
     @State private var failure: String?
     @FocusState private var focused: Bool
@@ -140,6 +143,8 @@ struct SessionSidebar: View {
             HStack {
                 Button { coordinator.openInputWindow() } label: { Label("New task",systemImage:"square.and.pencil") }
                 Spacer()
+                Button(choosing ? "Done" : "Select") { choosing.toggle(); marked.removeAll() }
+                    .disabled(!removing.isEmpty)
                 Menu {
                     Picker("Group by",selection:$agents) {
                         Text("Agent").tag(true)
@@ -164,7 +169,7 @@ struct SessionSidebar: View {
             // in the sidebar even while a large transcript is being decoded.
             List(selection: Binding<UUID?>(
                 get: { pendingID ?? state.selected },
-                set: { if let id = $0 { select(id) } }
+                set: { if let id = $0, !choosing { select(id) } }
             )) {
                 let live = query.isEmpty ? coordinator.liveSessions.filter(\.inProgress) : []
                 if query.isEmpty {
@@ -173,7 +178,7 @@ struct SessionSidebar: View {
                     liveGroup("Drafts", live.filter { !$0.executing && !$0.awaitingApproval })
                 }
                 let active = Set(live.lazy.map { $0.session.chat.id })
-                let groups = Dictionary(grouping:visible.filter { !active.contains($0.id) },by:group)
+                let groups = Dictionary(grouping:visible.filter { !active.contains($0.id) && !removing.contains($0.id) },by:group)
                 ForEach(orderedGroups(groups),id:\.self) { key in
                     Section(isExpanded:expanded(key)) {
                         ForEach(groups[key] ?? []) { row in item(row) }
@@ -185,12 +190,54 @@ struct SessionSidebar: View {
                     Text(query.isEmpty ? "No history yet" : "No matching chats").foregroundStyle(.secondary)
                 }
             }.listStyle(.sidebar).scrollContentBackground(.hidden)
+                .activateHistoryOnClick()
                 .environment(\.defaultMinListRowHeight,compact ? 25 : 31)
+                .contextMenu(forSelectionType: UUID.self) { ids in
+                    if let row = visible.first(where:{ ids.contains($0.id) }) { actions(row) }
+                } primaryAction: { ids in
+                    guard !choosing, let row = visible.first(where:{ ids.contains($0.id) }) else { return }
+                    title = row.title
+                    rename = row.id
+                }
+            if !removing.isEmpty {
+                HStack {
+                    Text("Deleting \(removing.count) chats")
+                    Spacer()
+                    Button("Undo") { removing.removeAll() }
+                }.padding(.horizontal,12)
+            } else if choosing {
+                Button("Delete selected (\(marked.count))",role:.destructive) { stageDelete(marked) }
+                    .disabled(marked.isEmpty)
+            }
             Button { SettingsNavigator.shared.show(nil,using:settings) } label: {
                 Label("Settings…",systemImage:"gearshape").frame(maxWidth:.infinity,alignment:.leading)
             }.buttonStyle(.plain).padding(.horizontal,14).padding(.vertical,compact ? 9 : 14)
         }
-        .background(Color.primary.opacity(0.036)).richerTheme()
+        .background(Color.primary.opacity(0.036))
+        .overlay(alignment:.trailing) {
+            Color.primary.opacity(0.085).frame(width:1).allowsHitTesting(false)
+        }.richerTheme()
+        .task(id:removing) { [ids = removing] in
+            guard !ids.isEmpty else { return }
+            do {
+                try await Task.sleep(for:.seconds(6))
+                try Task.checkCancellation()
+                guard ids == removing else { return }
+                let live = Set(coordinator.liveSessions.filter(\.inProgress).map { $0.session.chat.id })
+                let targets = Array(ids.subtracting(live))
+                let db = ModelContext(context.container)
+                db.autosaveEnabled = false
+                for row in try db.fetch(FetchDescriptor<HistoryEntry>(predicate:#Predicate { targets.contains($0.id) })) {
+                    db.delete(row)
+                }
+                try db.save()
+                removing.removeAll()
+                NotificationCenter.default.post(name:HistoryWriter.changed,object:nil)
+            } catch is CancellationError {} catch {
+                removing.removeAll()
+                failure = error.localizedDescription
+            }
+        }
         .task(id:state.searchRequest) {
             guard state.searchRequest > 0 else { return }
             // Let the window finish activating before transferring focus from
@@ -258,9 +305,19 @@ struct SessionSidebar: View {
         } message: { Text(failure ?? "") }
     }
 
-    @State private var collapsed = Set<String>()
+    private func stageDelete(_ ids:Set<UUID>) {
+        guard removing.isEmpty else { return }
+        removing = ids
+        choosing = false
+        marked.removeAll()
+    }
+
+    @AppStorage("richer.history.collapsed") private var collapsedKeys = ""
+    private var collapsed: Set<String> { Set(collapsedKeys.split(separator:"|").map(String.init)) }
     private func expanded(_ name: String) -> Binding<Bool> {
-        Binding(get:{ !collapsed.contains(name) },set:{ if $0 { collapsed.remove(name) } else { collapsed.insert(name) } })
+        Binding(get:{ !collapsed.contains(name) },set:{ var keys = collapsed
+            if $0 { keys.remove(name) } else { keys.insert(name) }
+            collapsedKeys = keys.sorted().joined(separator:"|") })
     }
 
     private func group(_ row: SessionSummary) -> String {
@@ -268,6 +325,9 @@ struct SessionSidebar: View {
         if agents { return AgentEngine(rawValue:row.agent)?.title ?? "Richer" }
         if Calendar.current.isDateInToday(row.date) { return String(localized:"Today") }
         if Calendar.current.isDateInYesterday(row.date) { return String(localized:"Yesterday") }
+        if let week = Calendar.current.date(byAdding:.day,value:-7,to:Calendar.current.startOfDay(for:Date())), row.date >= week {
+            return String(localized:"Previous 7 days")
+        }
         return row.date.formatted(.dateTime.year().month(.wide))
     }
     private func orderedGroups(_ groups: [String:[SessionSummary]]) -> [String] {
@@ -277,8 +337,9 @@ struct SessionSidebar: View {
         if !chats.isEmpty {
             Section {
                 ForEach(chats,id:\.session.chat.id) { vm in
-                    LiveChatLabel(vm:vm)
-                        .padding(.vertical,compact ? 2 : 4)
+                    LiveChatLabel(vm:vm, savedTitle: rows.first { $0.id == vm.session.chat.id }?.title)
+                        .frame(maxWidth:.infinity,minHeight:compact ? 25 : 31,alignment:.leading)
+                        .contentShape(Rectangle())
                         .tag(vm.session.chat.id)
                 }
             } header: { Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
@@ -291,7 +352,14 @@ struct SessionSidebar: View {
         selection = Task { @MainActor in
             defer { if !Task.isCancelled { pendingID = nil } }
             guard !Task.isCancelled else { return }
-            do { try await coordinator.selectSession(id,context:context) }
+            do {
+                try await coordinator.selectSession(id,context:context)
+                if !Task.isCancelled, !query.isEmpty, let vm = coordinator.inputController.viewModel, vm.session.chat.id == id {
+                    vm.session.requestFindFocus = false
+                    vm.session.findQuery = query
+                    vm.session.finding = true
+                }
+            }
             catch is CancellationError {} catch { failure = error.localizedDescription }
         }
     }
@@ -303,29 +371,55 @@ struct SessionSidebar: View {
             revision += 1
         } catch { failure = error.localizedDescription }
     }
-    private func item(_ row: SessionSummary) -> some View {
-        Text(verbatim:row.title).lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
-            .padding(.vertical,compact ? 2 : 4)
-            .contentShape(Rectangle()).tag(row.id)
-        .help((AgentEngine(rawValue:row.agent)?.title ?? "Richer") + " · " + row.title)
-        .contextMenu {
-            Button("Rename chat") { title = row.title; rename = row.id }
-            Button(row.pinned ? "Unpin" : "Pin") { edit(row.id) { $0.pinnedAt = row.pinned ? nil : Date() } }
-            Button("New draft from last message") { edit(row.id) { coordinator.rerun(entry:$0) } }
-            Button("Copy result") { edit(row.id) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString($0.resultText,forType:.string) } }
-            Divider()
-            Button("Delete",role:.destructive) { edit(row.id) { context.delete($0) } }
+    private func highlighted(_ title:String) -> AttributedString {
+        var text = AttributedString(title)
+        if !query.isEmpty, let match = text.range(of:query,options:[.caseInsensitive,.diacriticInsensitive]) {
+            text[match].backgroundColor = .yellow.opacity(0.35)
         }
+        return text
+    }
+    private func item(_ row: SessionSummary) -> some View {
+        HStack {
+            if choosing {
+                Toggle("Select chat",isOn:Binding(get:{ marked.contains(row.id) },set:{ on in
+                    if on { marked.insert(row.id) } else { marked.remove(row.id) }
+                })).toggleStyle(.checkbox).labelsHidden()
+            }
+            (query.isEmpty ? Text(verbatim:row.title) : Text(highlighted(row.title))).lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
+        }
+        .frame(maxWidth:.infinity,minHeight:compact ? 25 : 31,alignment:.leading)
+        .contentShape(Rectangle()).tag(row.id)
+        .help((AgentEngine(rawValue:row.agent)?.title ?? "Richer") + " · " + row.title)
+    }
+
+    @ViewBuilder private func actions(_ row: SessionSummary) -> some View {
+        Button("Rename chat") { title = row.title; rename = row.id }
+        Button(row.pinned ? "Unpin" : "Pin") { edit(row.id) { $0.pinnedAt = row.pinned ? nil : Date() } }
+        Button("New draft from last message") { edit(row.id) { coordinator.rerun(entry:$0) } }
+        Button("Copy result") { edit(row.id) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString($0.resultText,forType:.string) } }
+        Divider()
+        Button("Delete",role:.destructive) { stageDelete([row.id]) }.disabled(!removing.isEmpty)
+    }
+}
+
+private extension View {
+    @ViewBuilder func activateHistoryOnClick() -> some View {
+        if #available(macOS 15, *) { allowsWindowActivationEvents(true) }
+        else { self }
     }
 }
 
 private struct LiveChatLabel: View {
     let vm: InputViewModel
 
+    let savedTitle: String?
+
     private var title: String {
-        let previous = vm.session.lastInput
-        let text = previous.isEmpty ? vm.inputText : previous
-        return text.isEmpty ? vm.session.materials.items.first?.name ?? String(localized:"Draft") : String(text.prefix(60))
+        if let savedTitle { return savedTitle }
+        let session = vm.session
+        let first = session.chat.turns.first ?? session.chat.pending
+        return HistoryEntry.initialTitle(first, original:vm.inputText,
+            fallback:session.requestMaterials.items.first?.name ?? String(localized:"Draft"))
     }
 
     var body: some View {

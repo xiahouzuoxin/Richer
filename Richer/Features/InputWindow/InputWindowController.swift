@@ -31,16 +31,9 @@ enum FloatingPlacement {
     var selected: UUID? { current?.session.chat.id }
 }
 
-/// Draw only the separator. AppKit keeps its wider hit area and resize cursor.
+// The sidebar owns its separator. No painted divider can outlive the pane.
 private final class ChatSplitView: NSSplitView {
-    override func drawDivider(in rect: NSRect) {
-        // Both pane backgrounds stop at the divider. Without a base the desktop
-        // shows through this one-point gap, making it black on dark wallpaper.
-        NSColor.windowBackgroundColor.withAlphaComponent(1).setFill()
-        rect.fill()
-        NSColor.labelColor.withAlphaComponent(0.085).setFill()
-        rect.fill()
-    }
+    override var dividerColor: NSColor { .windowBackgroundColor }
 }
 
 extension NSWindow {
@@ -102,6 +95,41 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     private var afterFullScreen: (() -> Void)?
     private var placement: (point:NSPoint, frame:NSRect)?
     private var floatingSize = NSSize(width: 660, height: 170)
+    // Sample only on departure. No wheel listener or per-frame preferences.
+    private var positions: [(id: UUID, fraction: CGFloat)] = []
+    private func transcript(in view:NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView, let document = scroll.documentView,
+           !(document is NSTextView), document.frame.height > scroll.contentSize.height + 48 {
+            return scroll
+        }
+        for child in view.subviews {
+            if let found = transcript(in:child) { return found }
+        }
+        return nil
+    }
+    private func rememberPosition() {
+        guard let host, let vm = viewModel, vm.standard, !vm.session.chat.turns.isEmpty else { return }
+        let id = vm.session.chat.id
+        positions.removeAll { $0.id == id }
+        guard let scroll = transcript(in:host), let doc = scroll.documentView else { return }
+        let maximum = doc.frame.height - scroll.contentSize.height
+        let offset = scroll.contentView.bounds.minY
+        guard maximum > 0, offset >= 0, maximum - offset > 48 else { return }
+        if positions.count >= 32 { positions.removeFirst() }
+        positions.append((id,offset / maximum))
+    }
+    private func restorePosition(_ vm:InputViewModel) {
+        guard let position = positions.last(where:{ $0.id == vm.session.chat.id }) else { return }
+        DispatchQueue.main.async { [weak self, weak vm] in
+            guard let self, let vm, self.viewModel === vm, vm.session.chat.id == position.id,
+                  !vm.session.finding, let host = self.host, let scroll = self.transcript(in:host),
+                  let doc = scroll.documentView else { return }
+            let offset = position.fraction * (doc.frame.height - scroll.contentSize.height)
+            scroll.contentView.scroll(to:NSPoint(x:0,y:offset))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+    }
+
     private var host: NSView?
     var viewModel: InputViewModel? { browser.current }
     private var relief: Task<Void,Never>?
@@ -156,6 +184,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         relief?.cancel()
         relief = nil
         if host != nil && self.viewModel === viewModel { return }
+        rememberPosition()
         viewModel.standard = openingStandard || window != nil
         viewModel.switchWindow = { [weak self] in self?.toggleMode() }
         viewModel.toggleSidebar = { [weak self] in self?.toggleSidebar() }
@@ -166,7 +195,10 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             guard let self else { return }
             self.isPinned = pinned
         }
-        viewModel.hide = { [weak self] in self?.minimize() }
+        viewModel.hide = { [weak self] in
+            if let window = self?.window { window.performClose(nil) }
+            else { self?.minimize() }
+        }
         viewModel.resize = { [weak self] height in
             guard let self else { return }
             self.floatingSize.height = height
@@ -217,6 +249,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             attachPanel()
         }
         hosting.layoutSubtreeIfNeeded()
+        if viewModel.standard { restorePosition(viewModel) }
     }
 
     private func attachPanel() {
@@ -252,6 +285,8 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             sidebar.removeFromSuperview()
         }
         layoutPanes(workspace)
+        workspace.needsDisplay = true
+        workspace.window?.invalidateCursorRects(for:workspace)
     }
 
     private func maximumSidebar(_ split: NSSplitView) -> CGFloat {
@@ -369,6 +404,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         window = win
         win.delegate = self
         host.layoutSubtreeIfNeeded()
+        restorePosition(vm)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -436,6 +472,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if sender === window {
+            rememberPosition()
             // Commit visibility before AppKit detaches the window. Otherwise
             // the compositor can keep the last transcript surfaces after close.
             sender.animationBehavior = .none
@@ -449,7 +486,12 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         return false
     }
 
+    func windowDidMiniaturize(_ notification:Notification) {
+        if notification.object as? NSWindow === window { coordinator?.captionController.detach() }
+    }
+
     private func dismiss() {
+        coordinator?.captionController.detach()
         if window != nil {
             releaseWindow()
             viewModel?.standard = false
@@ -468,6 +510,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     }
 
     func close() {
+        coordinator?.captionController.detach()
         retirement?.cancel()
         retirement = nil
         removeOutsideMonitor()
@@ -505,6 +548,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
 
     /// Keep short hides instant, then release the presentation, never the draft.
     func minimize() {
+        coordinator?.captionController.detach()
         if let window { window.orderOut(nil); return }
         guard let panel else { return }
         removeOutsideMonitor()

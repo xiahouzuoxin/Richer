@@ -165,12 +165,12 @@ extension MCPClient {
         }
     }
 
-    @MainActor func executeApproved(_ name:String, arguments:String) async throws -> Object {
+    @MainActor func executeApproved(_ name:String, arguments:String) async throws -> (Object, Data?) {
         if server.plugin?.inProcess == true {
             let value = try await performNative(name,Self.arguments(arguments))
-            return ["content":[["type":"text","text":value]]]
+            return (["content":[["type":"text","text":value.text]]],value.jpeg)
         }
-        return try await begin(name,arguments:arguments)
+        return (try await begin(name,arguments:arguments),nil)
     }
 
     func performPluginAction(_ name:String, _ args:Object,

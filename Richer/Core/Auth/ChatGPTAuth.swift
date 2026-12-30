@@ -316,3 +316,51 @@ final class OAuthLoopback {
         continuation.finish()
     }
 }
+
+/// OpenRouter returns a user-controlled API key. Only the provider form's Save
+/// action commits it to Keychain, just like a manually pasted token.
+@MainActor enum OpenRouterAuth {
+    static func login(
+        open: (URL) async throws -> Void = { url in
+            guard NSWorkspace.shared.open(url) else { throw URLError(.cannotOpenFile) }
+        },
+        send: (URLRequest) async throws -> Data = { request in
+            try await DirectConnection.read(request,limit:65536,timeout:25) { response in
+                guard (200..<300).contains(response.statusCode) else { throw URLError(.userAuthenticationRequired) }
+            }
+        }
+    ) async throws -> String {
+        let verifier = try ChatGPTAuth.random()
+        let state = try ChatGPTAuth.random()
+        let listener = try OAuthLoopback(state:state)
+        defer { listener.stop() }
+        let callback = try await listener.start()
+        var url = URLComponents(string:"https://openrouter.ai/auth")!
+        url.queryItems = [
+            URLQueryItem(name:"callback_url",value:callback),
+            URLQueryItem(name:"state",value:state),
+            URLQueryItem(name:"code_challenge_method",value:"S256"),
+            URLQueryItem(name:"code_challenge",value:ChatGPTAuth.base64URL(Data(SHA256.hash(data:Data(verifier.utf8))))),
+            URLQueryItem(name:"key_label",value:"Richer")
+        ]
+        try Task.checkCancellation()
+        guard let start = url.url else { throw URLError(.badURL) }
+        try await open(start)
+        let response = try await listener.result()
+        guard response["error"] == nil, let code = response["code"], !code.isEmpty else {
+            throw TaskIssue(String(localized:"Authorization was cancelled or rejected."))
+        }
+        var request = URLRequest(url:URL(string:"https://openrouter.ai/api/v1/auth/keys")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject:[
+            "code":code,"code_verifier":verifier,"code_challenge_method":"S256"
+        ])
+        let data = try await send(request)
+        try Task.checkCancellation()
+        struct Reply: Decodable { let key:String }
+        guard let key = try? JSONDecoder().decode(Reply.self,from:data).key,
+              !key.isEmpty, !key.contains(where:\.isWhitespace) else { throw URLError(.cannotParseResponse) }
+        return key
+    }
+}

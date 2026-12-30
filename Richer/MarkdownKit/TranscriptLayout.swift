@@ -28,7 +28,7 @@ import SwiftUI
     private var formats = [FormatKey: AnswerFormat]()
     private var order = [FormatKey]()
     private var bytes = 0
-    private var blocks = [(String, [AnswerTable.Block])]()
+    private var blocks = [(String, [AnswerTable.Block], Int)]()
 
     func parsedBlocks(_ source: String) -> [AnswerTable.Block]? {
         guard source.utf8.count <= 65536 else { return AnswerTable.blocks(source) }
@@ -39,8 +39,13 @@ import SwiftUI
         var cells = 0
         for case .table(let table) in result { cells += (table.rows.count + 1) * table.headers.count }
         if cells <= 1200 && result.count <= 32 {
-            if blocks.count == 2 { blocks.removeFirst() }
-            blocks.append((source,result))
+            // Mixed conversations contain several small tables. Bound retained work
+            // by cell and byte costs rather than evicting after two messages.
+            while blocks.count >= 12 || blocks.reduce(cells, { $0 + $1.2 }) > 1600 ||
+                    blocks.reduce(source.utf8.count, { $0 + $1.0.utf8.count }) > 98304 {
+                blocks.removeFirst()
+            }
+            blocks.append((source,result,cells))
         }
         return result
     }
@@ -64,8 +69,8 @@ import SwiftUI
         if let found = lookup(source, size: size) { return found }
         // A short completed paragraph is cheaper to format once than to
         // invalidate the row after measuring an intermediate plain version.
-        // Keep large documents and multiline blocks on the async path.
-        guard source.utf8.count <= 1280, !source.utf8.contains(10), !Task.isCancelled else { return nil }
+        // Keep long blocks, typesetting and syntax highlighting off this path.
+        guard source.utf8.count <= 1280, !source.contains("```"), !source.contains("~~~"), !MathText.possible(source), !Task.isCancelled else { return nil }
         let result = AnswerFormat.parse(source, size: size)
         insert(result, for: source, size: size)
         return result
@@ -74,7 +79,7 @@ import SwiftUI
         guard source.utf8.count <= 8192 else { return }
         let key = FormatKey(source: source, size: size)
         if formats[key] != nil { return }
-        while order.count >= 24 || bytes + source.utf8.count > 32768 {
+        while order.count >= 64 || bytes + source.utf8.count > 32768 {
             let victim = order.removeFirst()
             formats[victim] = nil
             bytes -= victim.source.utf8.count
@@ -84,15 +89,17 @@ import SwiftUI
         bytes += source.utf8.count
     }
 
-    func sheet(_ table: AnswerTable, size: Int, alignments: [Alignment]) -> TabularText? {
+    func sheet(_ table: AnswerTable, size: Int, alignments: @autoclosure () -> [Alignment]) -> TabularText? {
         if let entry = sheets.first(where: { $0.1 == size && $0.0 == table }) {
             return entry.2
         }
         guard
-            let result = TabularText(table: table, rows: table.rows, size: size, alignments: alignments)
+            let result = TabularText(table: table, rows: table.rows, size: size, alignments: alignments())
         else { return nil }
         if result.body.length <= 12000 && table.rows.count <= 40 {
-            if sheets.count == 3 { sheets.removeFirst() }
+            while sheets.count >= 20 || sheets.reduce(result.body.length, { $0 + $1.2.body.length }) > 24000 {
+                sheets.removeFirst()
+            }
             sheets.append((table, size, result))
         }
         return result

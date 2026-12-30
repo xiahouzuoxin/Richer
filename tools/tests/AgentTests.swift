@@ -51,15 +51,20 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         precondition(picker.token == nil)
         vm.session.override = config
         vm.select(Skill.defaults[0])
-        vm.multiplePlugins = true
         vm.selectPlugin(second.id)
         vm.selectPlugin(endpoint.id)
-        let combined = try vm.session.makePlan(vm)
-        precondition(combined.skill.id == "translate" && combined.runtime?.servers == [endpoint,second])
-        precondition(combined.runtime?.candidates.isEmpty == true)
+        let scoped = try vm.session.makePlan(vm)
+        precondition(scoped.skill.id == "free" && scoped.runtime?.servers == [endpoint])
+        precondition(scoped.runtime?.candidates.isEmpty == true)
         vm.selectPlugin(endpoint.id)
-        precondition(combined.runtime?.current() == false)
-        print("PASS: Translate with two tool plugins, explicit scope and revocation")
+        precondition(scoped.runtime?.current() == true)
+        vm.select(Skill.defaults[0])
+        precondition(scoped.runtime?.current() == false && vm.session.routing == TaskRouting())
+        vm.select(.free)
+        let automatic = try vm.session.makePlan(vm)
+        precondition(automatic.runtime?.servers == [endpoint,second])
+        vm.selectPlugin(second.id)
+        print("PASS: single plugin replacement, repeated selection, Ask exposes both tools")
         let plan = try vm.session.makePlan(vm)
         precondition(plan.runtime?.servers == [second] && plan.runtime?.current() == true)
         second.disabled = true
@@ -308,6 +313,28 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         direct.prepare(vm, context: container.mainContext)
         precondition(direct.pending != nil && !direct.running)
         direct.pending = nil
+        let switchVM = InputViewModel(providerStore:store,library:vm.library,session:direct)
+        switchVM.chooseModel(alternate)
+        let manual = try direct.makePlan(vm)
+        precondition(!direct.requiresReview(manual) && direct.sharingDestination(store) == alternate.destination)
+        precondition(!direct.running && direct.pending == nil)
+        direct.prepare(vm,context:container.mainContext,preview:true)
+        precondition(direct.pending != nil && !direct.running)
+        direct.pending = nil
+        var replaced = alternate
+        replaced.baseURL = "https://new-endpoint.invalid/v1"
+        store.update(replaced)
+        let redirected = try direct.makePlan(vm)
+        precondition(direct.requiresReview(redirected) && direct.sharingDestination(store) == nil)
+        replaced = alternate
+        replaced.keychainKeyId = "new-account"
+        store.update(replaced)
+        let reconnected = try direct.makePlan(vm)
+        precondition(direct.requiresReview(reconnected))
+        store.update(alternate)
+        direct.override = alternate
+        precondition(direct.requiresReview(manual))
+        print("PASS: manual model choice stays inline, explicit preview, implicit change and new account retain review")
         store.remove(alternate.id)
         store.setActive(config.id)
         let privateCount = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
@@ -325,6 +352,18 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         transient.temporary = true
         transient.prepare(vm,context:container.mainContext)
         for _ in 0..<200 where transient.running { try await Task.sleep(for:.milliseconds(5)) }
+        store.add(alternate)
+        let followUp = InputViewModel(providerStore:store,library:vm.library,session:transient)
+        followUp.inputText = "Translate again"
+        followUp.chooseModel(alternate)
+        precondition(!transient.running && transient.pending == nil && followUp.inputText == "Translate again")
+        transient.prepare(followUp,context:container.mainContext,clearDraft:true)
+        precondition(transient.running && transient.pending == nil && followUp.inputText.isEmpty)
+        for _ in 0..<200 where transient.running { try await Task.sleep(for:.milliseconds(5)) }
+        precondition(transient.chat.turns.count == 2 && transient.chat.provider?.id == alternate.id)
+        store.remove(alternate.id)
+        store.setActive(config.id)
+        print("PASS: one submit after explicit connection switch completes one follow-up without review")
         let afterTemporary = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
         precondition(afterTemporary == privateCount && !transient.output.isEmpty)
         print("PASS: saved attachment links without image bytes or original payload, temporary session omitted")
@@ -446,7 +485,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         let parsed = ChatGPTAuth.parseModels(["models": [["slug": "one", "visibility": "list"], ["slug": "hidden", "visibility": "hide"]]])
         precondition(parsed.map(\.id) == ["one"] && ChatGPTAuth.parseModels(["data": [["id": "two"]]]).first?.id == "two")
         for kind in ProviderKind.allCases where kind.engine == nil {
-            let old = ProviderConfig(id: UUID(), kind: kind, label: "Fixture", baseURL: "https://example.invalid",
+            let endpoint = ProviderConfig.defaultBaseURL(for:kind)
+            let old = ProviderConfig(id: UUID(), kind: kind, label: "Fixture", baseURL: endpoint.isEmpty ? "https://example.invalid" : endpoint,
                 defaultModel: "original", keychainKeyId: UUID().uuidString)
             store.add(old)
             var draft = ProviderDraft(from: old)
@@ -492,6 +532,10 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
                 draft.baseURL = "https://other.invalid"
                 precondition((try? draft.persist(in: store) { _, _ in fatalError() }) == nil)
                 draft.apiKey = "fixture"
+                if kind == .openRouter {
+                    precondition((try? draft.persist(in:store) { _,_ in fatalError("wrong origin") }) == nil)
+                    draft.baseURL = endpoint
+                }
                 precondition((try? draft.persist(in: store) { _, _ in false }) == nil)
                 precondition(store.providers.first { $0.id == old.id } == saved)
             }
@@ -647,7 +691,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(task.routing == TaskRouting())
             testVM.inputText = "Compare this request"
             print("PASS: task-local MCP grants and automatic routing clear on New")
-            try await testCombinedPlugins(InputViewModel(providerStore: store, library: demoLibrary, toolDefaults: extDefaults), fixture)
+            try await testSinglePlugin(InputViewModel(providerStore: store, library: demoLibrary, toolDefaults: extDefaults), fixture)
             vm.inputText = "Synthetic loopback test"
             let good = TaskSession()
             let failed = TaskSession()
@@ -1225,7 +1269,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             print("PASS: single panel, previous and next saved session, multiple editable drafts, new and forward boundary")
             print("PASS: resume without sending, fresh default on reopen, no stale messages, separate draft")
             let markdown = "## 项目进度\n\n- **完成** 窗口设计\n- 支持 `Markdown` 切换\n\n> 保留原文，方便复制。"
-            guard let result = await MarkdownAnswer.render(markdown) else { fatalError("Missing Markdown") }
+            guard let result = MarkdownAnswer.parse(markdown,size:ChatText.defaultSize) else { fatalError("Missing Markdown") }
             let plain = String(result.characters)
             precondition(!plain.contains("**") && !plain.contains("##") && plain.contains("•") && plain.contains("完成"))
             let example = HistoryEntry(kind: .agent, originalText: "整理成一份简短的进度说明", resultText: markdown,
@@ -1355,9 +1399,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
                 try await snapshot("tools", MCPTools(connection: connection), 540, 530)
             }
             let compareVM = InputViewModel(providerStore: fixture, library: coordinator.skills)
-            compareVM.select(Skill.defaults[0])
-            compareVM.multiplePlugins = true
-            compareVM.toggleSkill(Skill.defaults[1])
+            compareVM.select(Skill.defaults[1])
             var second = fixture.providers.first(where: { $0.kind.isLLMKind })!
             second.defaultModel = "demo-2"
             compareVM.chooseModel(second)
@@ -1387,7 +1429,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             pickerAccount.defaultModel = "gpt-6.2-astra"
             pickerAccount.availableModels = ["other-model"]
             single.add(pickerAccount)
-            try await snapshot("cliMenu",ConnectionMenu(store:single, selected:cliTask.override, codexSession:cliTask, canSetCodexDefault:true, select:{ _ in }).pickerContent,310,390)
+            try await snapshot("cliMenu",ConnectionMenu(store:single, selected:cliTask.override, codexSession:cliTask, select:{ _ in }).pickerContent,310,390)
             single.codexDefaultModel = "codex-test"
             precondition(ProviderStore(defaults:onePrefs).codexDefaultModel == "codex-test" && single.defaultAgent == .richer)
             single.inputCodexModel = ""
@@ -1425,7 +1467,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
                     baseURL: ProviderConfig.defaultBaseURL(for: kind), defaultModel: kind.defaultModels.first ?? "fixture",
                     keychainKeyId: nil)
                 try await snapshot(kind.rawValue, ProviderForm(draft: .constant(ProviderDraft(from: cfg)), isEditing: true,
-                    onSave: { _ in }, onSetActive: {}), 345, 458)
+                    onSave: { _ in }), 345, 458)
             }
             container.mainContext.insert(
                 HistoryEntry(
@@ -1570,7 +1612,7 @@ extension AgentTests {
         cache.insert(.plain,for:"é",size:16)
         precondition(cache.lookup("é",size:16) != nil && cache.lookup("é",size:18) == nil)
         precondition(cache.lookup("e\u{301}",size:16) == nil && other.lookup("é",size:16) == nil)
-        for index in 0..<25 { cache.insert(.plain,for:"text \(index)",size:16) }
+        for index in 0..<64 { cache.insert(.plain,for:"text \(index)",size:16) }
         precondition(cache.lookup("é",size:16) == nil)
         let longText = String(repeating:"字",count:3000)
         cache.insert(.plain,for:longText,size:16)
@@ -1579,7 +1621,7 @@ extension AgentTests {
               String(styled.characters) == "bold text",
               case .code(let code) = cache.prepared("import Foundation",size:16),
               code == "import Foundation" else { fatalError("Transcript formatting changed") }
-        precondition(cache.prepared("first\nsecond",size:16) == nil)
+        precondition(cache.prepared("first\nsecond",size:16) != nil)
         precondition(cache.prepared(String(repeating:"a",count:1281),size:16) == nil)
         let firstSheet = cache.sheet(metrics,size:16,alignments:alignments)!
         precondition(cache.sheet(metrics,size:16,alignments:alignments)?.body === firstSheet.body)
@@ -1600,7 +1642,7 @@ extension AgentTests {
         precondition(cache.parsedBlocks(markdown + "x") == AnswerTable.blocks(markdown + "x"))
         cache.recycle(document)
         cache.purge()
-        precondition(cache.takeDocument() == nil && cache.lookup("text 24",size:16) == nil)
+        precondition(cache.takeDocument() == nil && cache.lookup("text 63",size:16) == nil)
         print("PASS: transcript layout bounds, session isolation, text size and TextKit reuse")
     }
 
@@ -2367,7 +2409,7 @@ extension AgentTests {
 }
 
 extension AgentTests {
-    @MainActor static func testCombinedPlugins(_ vm: InputViewModel, _ config: ProviderConfig) async throws {
+    @MainActor static func testSinglePlugin(_ vm: InputViewModel, _ config: ProviderConfig) async throws {
         var a = config, b = config
         a.defaultModel = "side-a"
         b.defaultModel = "side-b"
@@ -2376,27 +2418,26 @@ extension AgentTests {
         vm.inputText = "Combine this request"
         vm.select(translation)
         vm.chooseModel(a)
-        vm.multiplePlugins = true
-        vm.toggleSkill(refine)
+        vm.select(refine)
         vm.chooseModel(b)
-        precondition(vm.selectedSkills == [translation,refine] && vm.session.provider(vm.providerStore) == b)
+        precondition(vm.session.skill == refine && vm.session.provider(vm.providerStore) == b)
         let db = try ModelContainer(for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         vm.session.materials.add([Material(name:"Shared", source:.selection("Shared first turn only"))])
         for _ in 0..<100 where vm.session.materials.issue != nil { try await Task.sleep(for:.milliseconds(10)) }
         let plan = try vm.session.makePlan(vm)
         precondition(plan.requests.count == 1 && plan.runtime == nil)
         let prompt = plan.requests[0].messages[0].content
-        precondition(prompt.contains("Translate") && prompt.contains("Return only the edited text."))
+        precondition(!prompt.contains("Translate") && prompt.contains("Return only the edited text."))
         vm.session.prepare(vm, context:db.mainContext,clearDraft:true)
         for _ in 0..<700 where vm.session.running { try await Task.sleep(for:.milliseconds(10)) }
         precondition(vm.session.output == "side-b" && vm.session.chat.turns.count == 1, vm.session.error ?? vm.session.output)
-        precondition(vm.session.chat.turns[0].skill.contains(" + ") && vm.inputText.isEmpty)
+        precondition(vm.session.chat.turns[0].skill == refine.displayName && vm.inputText.isEmpty)
         precondition(vm.session.materials.items.isEmpty)
-        vm.toggleSkill(translation)
-        precondition(vm.selectedSkills == [refine] && vm.session.usesLatestAnswer)
+        vm.select(translation)
+        precondition(vm.session.skill == translation && vm.session.usesLatestAnswer)
         vm.resetForFreshInput()
-        precondition(!vm.multiplePlugins && vm.session.routing == TaskRouting())
-        print("PASS: combined instructions, one model request, one chat turn and clean reset")
+        precondition(vm.session.routing == TaskRouting())
+        print("PASS: single instruction, one model request, one chat turn and clean reset")
     }
 }
 
@@ -2549,6 +2590,52 @@ extension AgentTests {
         try await nativePlugins(config,rep.representation(using:.png,properties:[:])!)
     }
 
+    @MainActor static func liveSourceTest(_ host:Coordinator,_ store:ProviderStore,_ prefs:UserDefaults,_ config:ProviderConfig) async throws {
+        let vm = InputViewModel(providerStore:store,library:host.skills,toolDefaults:prefs)
+        vm.pluginHost = host
+        let session = vm.session
+        session.override = config
+        vm.select(Skill.defaults.first { $0.id == "translate" }!)
+        let bar = host.captionController
+        bar.prepare(coordinator:host,startImmediately:false,embedded:true)
+        defer { bar.close() }
+        bar.viewModel!.configure(source:"en-US")
+        let sample = "The lighthouse is blue."
+        let model = bar.viewModel!
+        vm.caption = { [weak model] in model }
+        precondition(vm.liveAttachment() == nil)
+        model.commitPhrase(sample)
+        vm.inputText = "翻译下"
+        let snapshot = vm.liveAttachment()
+        let plan = try session.makePlan(vm,snapshot:snapshot)
+        precondition(plan.target == "zh" && plan.runtime == nil)
+        precondition(plan.boundMaterials?.items.first?.text == sample && session.materials.items.isEmpty)
+        precondition(plan.requests[0].messages.filter { $0.content.contains(sample) }.count == 1)
+        model.receive("Later sentence")
+        precondition(snapshot?.text == sample && vm.liveAttachment()!.text.contains("Later sentence"))
+        let automatic = try session.makePlan(vm)
+        precondition(!automatic.requests[0].messages.contains { $0.content.contains(sample) })
+        vm.inputText = ""
+        let blank = try session.makePlan(vm,snapshot:snapshot)
+        precondition(blank.original.contains(sample))
+        vm.select(.free)
+        vm.inputText = "What's the color?"
+        let ask = try session.makePlan(vm,snapshot:vm.liveAttachment())
+        precondition(ask.requests[0].messages.contains { $0.content.contains(sample) })
+        model.sendWithMessage = false
+        precondition(vm.liveAttachment() == nil)
+        bar.makePanel(at:nil)
+        precondition(vm.liveAttachment() == nil)
+        model.sendWithMessage = true
+        let floating = try session.makePlan(vm,snapshot:vm.liveAttachment())
+        precondition(floating.requests[0].messages.contains { $0.content.contains(sample) })
+        bar.moveIntoChat()
+        precondition(vm.liveAttachment()?.text == model.displayText)
+        vm.insertCaptions()
+        precondition(vm.liveAttachment() == nil && vm.inputText.contains(sample))
+        print("PASS: docked and floating caption text snapshot for Translate and Ask, frozen at send, no duplicate or background sharing")
+    }
+
     @MainActor static func nativePlugins(_ config:ProviderConfig,_ png:Data) async throws {
         let suite = "native." + UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
@@ -2556,12 +2643,14 @@ extension AgentTests {
         let store = ProviderStore(defaults:prefs)
         store.add(config)
         let host = Coordinator(providerStore:store,defaults:prefs)
-        precondition(host.nativeServers.compactMap { $0.plugin } == [.dictionary])
-        host.disabledNativeTools.remove(PluginKind.captions.rawValue)
+        precondition(host.nativeServers.compactMap { $0.plugin } == [.capture,.captions,.dictionary])
+        precondition(host.captionController.viewModel == nil)
+        host.disabledNativeTools.insert(PluginKind.capture.rawValue)
         let restored = Coordinator(providerStore:store,defaults:prefs)
         precondition(restored.nativeServers.compactMap { $0.plugin } == [.captions,.dictionary])
         host.disabledNativeTools.remove(PluginKind.capture.rawValue)
-        print("PASS: screen and microphone tools default off, independent opt-in survives restart")
+        print("PASS: native tools available by default without recording, explicit opt-out survives restart")
+        try await liveSourceTest(host,store,prefs,config)
         let vm = InputViewModel(providerStore:store,library:host.skills,toolDefaults:prefs)
         vm.pluginHost = host
         let session = vm.session
@@ -2576,14 +2665,10 @@ extension AgentTests {
         let dictionary = servers.first { $0.plugin == .dictionary }!
         vm.select(Skill.defaults.last!)
         precondition(session.provider(store)?.kind == .eudic && !vm.pickerTools.contains(dictionary))
-        vm.setMultiSelection(true)
-        vm.toggleSkill(Skill.defaults[0])
-        precondition(vm.pickerTools.contains(dictionary) && !vm.pickerSkills.contains { $0.id == "dictionary" })
-        let combo = try session.makePlan(vm)
-        precondition(combo.runtime?.servers == [dictionary] && combo.skill.id == "translate")
+        precondition(vm.pickerSkills.contains { $0.id == "dictionary" })
         vm.select(.free)
-        vm.setMultiSelection(false)
         let plan = try session.makePlan(vm)
+        precondition(plan.runtime?.servers.contains(dictionary) == true)
         for value in UInt8.min...UInt8.max {
             let expected = value == 9 || value == 10 || (32...126).contains(value)
             for offset in 0..<33 {
@@ -2664,7 +2749,7 @@ extension AgentTests {
             precondition(raw == nil)
         }
         precondition(host.captionController.viewModel == nil && prefs.data(forKey:MCPServer.key) == nil)
-        print("PASS: native discovery has no microphone, network, process or registry setup; dictionary direct and combined")
+        print("PASS: native discovery has no microphone, network, process or registry setup; dictionary direct and auto-discovered")
         let reviewer = ApprovalFixture(reply:"ALLOW")
         func invoke(_ server:MCPServer,_ name:String,_ args:AgentObject = [:]) async throws -> String {
             let client = runtime.client(server)
@@ -2695,6 +2780,8 @@ extension AgentTests {
             precondition(entry.contains("apple") && grants == 5)
             print("PASS: native offline dictionary lookup through approved tool")
         }
+        try await testNativeMedia(host:host,capture:capture,captions:captions,runtime:runtime,session:session,png:png)
+        session.grantChanged = { preconditionFailure("Unexpected prompt") }
         host.captionController.prepare(coordinator:host,startImmediately:false)
         defer { host.captionController.close() }
         host.captionController.viewModel!.commitPhrase(String(repeating:"x",count:900) + " recent")
@@ -2707,8 +2794,48 @@ extension AgentTests {
         }
         let recent = try await invoke(captions,"get_transcript")
         precondition(recent.count <= 800 && recent.hasSuffix("recent"))
-        host.captionController.close()
-        precondition(host.captionController.viewModel == nil)
+        let configured = try await invoke(captions,"configure_captions",["locale":"en-US","translateTo":"zh-CN"])
+        if #available(macOS 15, *) { precondition(configured.contains("zh-CN")) }
+        let paused = try await invoke(captions,"pause_captions")
+        precondition(paused.contains("paused"))
+        let bar = host.captionController
+        let identity = bar.viewModel!.id
+        let original = bar.viewModel!.displayText
+        for _ in 0..<12 {
+            bar.moveIntoChat()
+            precondition(bar.embedded)
+            bar.makePanel(at:nil)
+            precondition(!bar.embedded)
+            precondition(bar.viewModel?.id == identity && bar.viewModel?.displayText == original)
+        }
+        let area = NSRect(x:-1280,y:200,width:1280,height:800)
+        let size = NSSize(width:660,height:148)
+        for p in [NSPoint(x:0,y:1000),NSPoint(x:-1280,y:200),NSPoint(x:-350,y:550)] {
+            let origin = CaptionWindowController.origin(at:p,size:size,in:area)
+            precondition(area.contains(NSRect(origin:origin,size:size)))
+        }
+        print("PASS: 12 hidden caption dock cycles preserve session and transcript, drag clamped to secondary screen")
+        let job = CaptionTranslation(source:"en-US",target:"zh-CN")
+        job.enqueue("Unfinished")
+        var translating = false
+        let interrupted = Task { @MainActor in
+            try await job.consume { _ in
+                translating = true
+                try await Task.sleep(for:.seconds(5))
+                return "late"
+            } publish: { _ in preconditionFailure() }
+        }
+        while !translating { await Task.yield() }
+        interrupted.cancel()
+        _ = try? await interrupted.value
+        job.enqueue("Next")
+        job.finish()
+        var resumed = [String]()
+        try await job.consume({ $0 }, publish: { resumed.append($0) })
+        precondition(resumed == ["Unfinished","Next"])
+        print("PASS: cancelled caption view resumes pending translation once and in order")
+        let ended = try await invoke(captions,"stop_captions")
+        precondition(ended == "closed" && host.captionController.viewModel == nil)
         print("PASS: paused native caption panel, locale, consented bounded synthetic transcript and teardown")
         session.grantChanged = nil
         vm.session.materials.add([Material(name:"sample.png",source:.image(png))])
@@ -2726,5 +2853,117 @@ extension AgentTests {
         let reopened = Coordinator(providerStore:store,defaults:prefs)
         precondition(!reopened.nativeServers.contains(capture))
         print("PASS: image plugin through OCR helper, native revocation, persistence and stale plan rejection")
+    }
+}
+
+extension AgentTests {
+    @MainActor static func testNativeMedia(host:Coordinator,capture:MCPServer,captions:MCPServer,
+                                            runtime:TaskRuntime,session:TaskSession,png:Data) async throws {
+        typealias Target = ScreenshotCapture.WindowTarget
+        func row(_ pid:Int32,_ id:UInt32,_ layer:Int = 0) -> [String:Any] {
+            [kCGWindowOwnerPID as String:pid, kCGWindowNumber as String:id,
+             kCGWindowLayer as String:layer, kCGWindowOwnerName as String:"Fixture"]
+        }
+        let rows = [row(1,1),row(2,2,10),row(3,4),row(3,5)]
+        let target = Target.first(in:rows,excluding:1)
+        precondition(target?.id == 4 && target?.pid == 3)
+        precondition(target != Target.first(in:[row(3,5)],excluding:1))
+        precondition(Target.first(in:[row(1,1),row(2,2,10)],excluding:1) == nil)
+        let automatic = try NativeAction.prepare(host,capture,"capture_region",["crop":[50,0,50,50]],[])
+        let direct = try NativeAction.prepare(host,capture,"capture_screen",["crop":[50,0,50,50]],[])
+        let manual = try NativeAction.prepare(host,capture,"capture_region",[:],[])
+        precondition(automatic.target == direct.target && automatic.target != manual.target)
+        precondition(capture.localCatalog?.first?.name == "capture_screen")
+        print("PASS: automatic crop routing, manual selection, front window identity and layer filtering")
+        let screen = CGRect(x:-1200,y:10,width:1200,height:800)
+        let topRight = try NativeAction.crop([50,0,50,50],in:screen)
+        precondition(topRight == CGRect(x:-600,y:410,width:600,height:400))
+        for bad:[Any] in [[0,0,101,1],[true,0,1,1],[0,0,1],[0,0,0,0],[1,1,100,10],[-1,0,1,1]] {
+            precondition((try? NativeAction.crop(bad,in:screen)) == nil)
+        }
+        for (name,args) in [("get_transcript",["seconds":0]),("get_transcript",["seconds":301]),
+                            ("get_transcript",["characters":3601]),("start_captions",["locale":"unknown"]),
+                            ("configure_captions",["translateTo":"invalid"])] as [(String,AgentObject)] {
+            precondition((try? NativeAction.prepare(host,captions,name,args,[])) == nil)
+        }
+        precondition((try? NativeAction.prepare(host,capture,"capture_region",["output":"raw"],[])) == nil)
+        let client = runtime.client(capture)
+        let specs = try await client.connect()
+        let tool = specs.first { $0.name == "capture_screen" }!
+        let args:AgentObject = ["output":"image","crop":[50,0,50,50]]
+        let frame = NSBitmapImageRep(data:png)!.cgImage!
+        let bytes = try await NativeAction.compressed(frame)
+        precondition(bytes.starts(with:[255,216]) && bytes.count <= 2_000_000)
+        let executor = ToolExecutor(reviewer:ApprovalFixture(reply:"ALLOW"))
+        var got:Data?
+        var reviewed = false
+        session.grantChanged = { [weak session] in
+            guard let grant = session?.grant, let action = client.preparedNative else { return }
+            precondition(action.returnsImage && grant.detail.contains("image"))
+            reviewed = true
+            // Only synthetic pixels; the OS capture closure is never executed.
+            client.preparedNative = NativeAction(name:action.name,arguments:action.arguments,target:action.target,
+                                                returnsImage:true,run:{ .init(text:"fixture",jpeg:bytes) })
+            Task { @MainActor in session?.allow(grant.id) }
+        }
+        let output = try await executor.invoke(tool,client:client,arguments:args,session:session,
+            destination:"offline",runtime:runtime,receiveImage:{ got = $0 })
+        precondition(reviewed && got == bytes && output == "fixture" && client.preparedNative == nil)
+        session.grantChanged = nil
+        print("PASS: percent crop geometry, invalid scopes, approved synthetic JPEG payload and one-shot delivery")
+        let vm = CaptionViewModel(startImmediately:false)
+        let now = Date()
+        vm.receive("Earlier")
+        vm.flush(at:now.addingTimeInterval(-100))
+        vm.commitPhrase("Earlier")
+        vm.receive("Hello.")
+        vm.receive("Hello.")
+        vm.receive("Hello. Now")
+        vm.commitPhrase("Hello. Now")
+        precondition(vm.transcript(seconds:10,limit:800) == "Hello. Now")
+        vm.receive("Correct?")
+        vm.commitPhrase("Corrected.")
+        precondition(vm.transcript(seconds:10,limit:800).hasSuffix("Now Corrected."))
+        precondition(vm.worker == nil)
+        if #available(macOS 15, *) {
+            vm.configure(source:"en-US",target:"zh-CN")
+            vm.receive("The meeting")
+            precondition(vm.worker == nil)
+            vm.receive("The meeting starts now.")
+            guard let job = vm.worker else { preconditionFailure() }
+            vm.receive("The meeting starts now.")
+            vm.commitPhrase("The meeting starts now.")
+            vm.commitPhrase("At ten.")
+            job.finish()
+            var inputs = [String]()
+            try await job.consume({ value in inputs.append(value); return "译文" }, publish: { vm.accept($0,from:job) })
+            precondition(inputs == ["The meeting starts now. At ten."] && vm.translationText == "译文")
+            vm.configure(target:"ja-JP")
+            vm.accept("late",from:job)
+            precondition(vm.translationText.isEmpty)
+            vm.receive("Pause here")
+            try await Task.sleep(for:.milliseconds(950))
+            guard let next = vm.worker else { preconditionFailure() }
+            vm.complete(next,error:"unavailable")
+            precondition(vm.translationError != nil && vm.displayText.hasSuffix("Pause here"))
+            vm.configure(target:"off")
+            precondition(vm.translationTarget == nil && vm.translationError == nil)
+            print("PASS: punctuation and pause translation, coalescing, revision, stale results and original fallback")
+        }
+        let live = CaptionViewModel(startImmediately:false)
+        let sampleStart = Date()
+        live.receive("The apple is red",at:sampleStart)
+        live.receive("The",at:sampleStart.addingTimeInterval(3))
+        live.receive("The train is late",at:sampleStart.addingTimeInterval(3.5))
+        live.receive("The train is early",at:sampleStart.addingTimeInterval(3.6))
+        live.commitPhrase("The train is early")
+        precondition(live.displayText == "The apple is red The train is early")
+        live.tearDown()
+        print("PASS: caption silence reset with shared prefix preserves both phrases and corrects revisions")
+        for _ in 0..<500 { vm.commitPhrase(String(repeating:"中",count:80)) }
+        precondition(vm.transcript(seconds:300,limit:3600).count == 3600 && vm.displayText.count <= 800)
+        vm.tearDown()
+        precondition(vm.worker == nil && vm.displayText.isEmpty && vm.transcript(seconds:300,limit:100).isEmpty)
+        print("PASS: recent transcript bounds, no idle translator and teardown")
     }
 }

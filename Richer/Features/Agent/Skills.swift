@@ -352,6 +352,11 @@ struct ShortcutRecorder: View {
     @State private var conflict = ""
     var body: some View {
         KeyboardShortcuts.Recorder(label, name: name) { value in
+            if value == KeyboardShortcuts.Shortcut(.f,modifiers:.command) {
+                conflict = String(localized:"Already assigned to") + " " + String(localized:"Find in chat")
+                KeyboardShortcuts.setShortcut(previous,for:name)
+                return
+            }
             if value == KeyboardShortcuts.Shortcut(.k, modifiers:.command) {
                 conflict = String(localized:"Already assigned to") + " " + String(localized:"Search actions or chats")
                 KeyboardShortcuts.setShortcut(previous, for:name)

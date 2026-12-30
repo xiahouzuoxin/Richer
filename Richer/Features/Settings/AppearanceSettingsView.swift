@@ -3,7 +3,7 @@ import SwiftUI
 struct AppearanceSettingsView: View {
     @AppStorage("richer.theme") private var theme = "system"
     @AppStorage("richer.accent") private var accent = AccentChoice.system
-    @AppStorage("richer.compact") private var compact = false
+    @AppStorage("richer.compact") private var compact = true
     @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     @Environment(\.accessibilityReduceTransparency) private var reduced
     private var caption = CaptionStyle()
@@ -23,6 +23,12 @@ struct AppearanceSettingsView: View {
                     }
                 }
                 Toggle("Compact chat layout",isOn:$compact)
+                Button("Restore appearance defaults") {
+                    theme = "system"
+                    accent = .system
+                    compact = true
+                    size = ChatText.defaultSize
+                }
                 Stepper("Input and output text size · \(size) pt", value: $size, in: 13...22)
             }
             Section("Captions") {

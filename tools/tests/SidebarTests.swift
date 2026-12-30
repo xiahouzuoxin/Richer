@@ -20,6 +20,15 @@ import SwiftData
             db.mainContext.insert(entry)
             return entry
         }
+        var turn = ChatSession.Turn(id:UUID(),question:"\nInitial title\nMore",attachments:[],
+                                    skill:"Ask",skillID:"free",model:"Test",target:"",notes:"")
+        let follow = ChatSession.Turn(id:UUID(),question:"Follow-up",attachments:[],
+                                      skill:"Ask",skillID:"free",model:"Test",target:"",notes:"")
+        entries[0].updateSummary([turn,follow])
+        precondition(entries[0].displayTitle == "Initial title")
+        turn.question = ""
+        turn.attachments = ["document.txt"]
+        precondition(HistoryEntry.initialTitle(turn,original:"Later",fallback:"Draft") == "document.txt")
         try db.mainContext.save()
         controller.prepare(viewModel:vm,modelContainer:db,openingStandard:true,onOpenHistory:{})
         controller.attachWorkspace()
@@ -31,6 +40,18 @@ import SwiftData
         guard let list = descendants(root).compactMap({$0 as? NSTableView}).first,
               list.numberOfRows >= 8, window.makeFirstResponder(list) else { throw TaskIssue("Missing list") }
         let first = list.numberOfRows - entries.count
+        func verifyHitArea() throws {
+            let rect = list.rect(ofRow:first)
+            guard rect.width > 100, rect.height > 15 else { throw TaskIssue("Empty history row") }
+            for x in [rect.minX+12,rect.midX,rect.maxX-12] {
+                let point = CGPoint(x:x,y:rect.midY)
+                let hit = root.hitTest(root.convert(point,from:list))
+                guard list.row(at:point) == first, hit === list || hit?.isDescendant(of:list) == true else {
+                    throw TaskIssue("History row intercepted at x=\(x)")
+                }
+            }
+        }
+        try verifyHitArea()
         func verify(_ index:Int) async throws {
             for _ in 0..<100 {
                 try await Task.sleep(for:.milliseconds(10))
@@ -61,5 +82,18 @@ import SwiftData
         guard let editor = window.initialFirstResponder as? RicherInputTextView,
               window.makeFirstResponder(editor), window.firstResponder === editor else { throw TaskIssue("Editor focus unavailable") }
         print("PASS: editor can reclaim focus after navigation")
+        guard let split = root as? NSSplitView else { throw TaskIssue("Missing split view") }
+        for _ in 0..<4 {
+            controller.toggleSidebar()
+            root.layoutSubtreeIfNeeded()
+            guard split.arrangedSubviews.count == 1, split.arrangedSubviews.last?.frame == split.bounds,
+                  list.window == nil else { throw TaskIssue("Sidebar retained on collapse") }
+            controller.toggleSidebar()
+            root.layoutSubtreeIfNeeded()
+            guard split.arrangedSubviews.count == 2, list.window === window,
+                  list.isEnabled, !window.isVisible else { throw TaskIssue("Sidebar lost on expand") }
+        }
+        try verifyHitArea()
+        print("PASS: first question and attachment titles, collapse and restore full chat width")
     }
 }

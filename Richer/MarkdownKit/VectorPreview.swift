@@ -17,8 +17,9 @@ final class VectorPreview: NSObject, XMLParserDelegate {
     }
 
     static func render(_ svg: String, size: Int) async -> CGImage? {
+        guard size > 0, svg.utf8.count <= 256_000, !Task.isCancelled else { return nil }
         let markup = svg.replacingOccurrences(of: #"(?s)<!--.*?-->"#, with: "", options: .regularExpression)
-        guard markup.utf8.count <= 256_000, !markup.contains("<!"), !markup.contains("<?"),
+        guard !markup.contains("<!"), !markup.contains("<?"),
               !markup.contains("\\"), !markup.contains("@"), !markup.contains("/*") else { return nil }
         let data = Data(markup.utf8)
         let validator = VectorPreview()
@@ -29,7 +30,7 @@ final class VectorPreview: NSObject, XMLParserDelegate {
         guard let image = NSImage(data: data) else { return nil }
         let extent = image.size
         guard (1...16384).contains(extent.width), (1...16384).contains(extent.height) else { return nil }
-        let scale = min(2, CGFloat(size) / max(extent.width, extent.height))
+        let scale = min(2, CGFloat(min(size,2048)) / max(extent.width, extent.height))
         let w = max(1, Int(extent.width * scale))
         let h = max(1, Int(extent.height * scale))
         guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
@@ -45,10 +46,13 @@ final class VectorPreview: NSObject, XMLParserDelegate {
     private static let allowed: Set<String> = [
         "svg", "g", "title", "desc", "defs", "rect", "circle", "ellipse", "line", "polyline",
         "polygon", "path", "text", "tspan", "linearGradient", "radialGradient", "stop",
-        "clipPath", "mask", "marker", "style", "filter", "feDropShadow", "feGaussianBlur"
+        "symbol", "pattern", "clipPath", "mask", "marker", "style", "filter", "feDropShadow", "feGaussianBlur"
     ]
 
     private func safe(_ value: String) -> Bool {
+        guard value.range(of:"url",options:.caseInsensitive) != nil else {
+            return !value.contains("@") && !value.contains("\\")
+        }
         let local = value.replacingOccurrences(of: #"(?i)url\(\s*#[\w.-]+\s*\)"#, with: "", options: .regularExpression)
         return !local.lowercased().contains("url") && !local.contains("@") && !local.contains("\\")
     }

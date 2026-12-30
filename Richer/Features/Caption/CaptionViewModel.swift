@@ -9,11 +9,18 @@ final class CaptionViewModel {
     /// Full text the view renders. The view wraps this in a ScrollView and pins the
     /// bottom edge, so visually only the trailing lines are seen — without any
     /// ellipsis indicator.
-    private(set) var displayText: String = ""
+    private(set) var displayText: String = "" {
+        didSet {
+            if oldValue.isEmpty != displayText.isEmpty { hasText = !displayText.isEmpty }
+        }
+    }
+    private(set) var hasText = false
     var errorMessage: String?
 
     /// User-tweakable just like the input window's dictation control.
-    var sttLocale: String = CaptionViewModel.defaultLocale()
+    var sttLocale: String = CaptionViewModel.defaultLocale() {
+        didSet { if oldValue != sttLocale { resetTranslation() } }
+    }
     var sttDeviceUID: String? = nil
 
     /// Concatenation of all *finalized* phrases seen so far. SFSpeech finalizes after
@@ -33,6 +40,10 @@ final class CaptionViewModel {
     private var userPaused = false
 
     var isRecording: Bool { recognizer.isRecording }
+    var visibleText:String {
+        if translationOnly && !translationText.isEmpty && translationError == nil { return translationText }
+        return displayText
+    }
 
     /// Cap on the stable buffer so a multi-hour session can't OOM. Anything older
     /// rolls off silently (no ellipsis indicator); the user perceives only the
@@ -61,6 +72,11 @@ final class CaptionViewModel {
     func tearDown() {
         isStopping = true
         recognizer.stop()
+        resetTranslation()
+        recent.removeAll()
+        stableText = ""
+        currentPartial = ""
+        displayText = ""
     }
 
     /// Toggle from the mic button. Click to pause / resume mid-session.
@@ -109,10 +125,12 @@ final class CaptionViewModel {
         recognizer.start(
             locale: sttLocale,
             deviceUID: sttDeviceUID,
+            onTiming: { [weak self] start, end in
+                self?.speechRange = start...max(start,end)
+            },
             onPartial: { [weak self] partial in
                 guard let self else { return }
-                self.currentPartial = partial
-                self.refreshDisplay()
+                self.receive(partial)
             },
             onFinal: { [weak self] final in
                 guard let self else { return }
@@ -137,9 +155,155 @@ final class CaptionViewModel {
     }
 
     func commitPhrase(_ phrase: String) {
+        speechRange = nil
+        previousRange = nil
+        delay?.cancel()
+        delay = nil
+        if !isStopping {
+            currentPartial = phrase
+            flush()
+            if userPaused || recognizer.lastError != nil { worker?.finish() }
+        }
+        committed = ""
+        segmentCount = 0
         stableText = Self.appending(phrase, to: stableText)
         currentPartial = ""
         refreshDisplay()
+    }
+
+    // A recognition result is a revision of the current utterance, not a delta.
+    // Keep only stable segments. No timer or translation worker while idle.
+    @ObservationIgnored private var partialTime = Date.distantPast
+    @ObservationIgnored private var delay:Task<Void,Never>?
+    @ObservationIgnored private var committed = ""
+    @ObservationIgnored private var recent:[(Date,String)] = []
+    private(set) var translationTarget:String?
+    private(set) var translationText = ""
+    private(set) var translationError:String?
+    var translationOnly = false
+    var sendWithMessage = true
+
+    func snapshot() -> Material? {
+        guard sendWithMessage, !displayText.isEmpty else { return nil }
+        let text = String(displayText.suffix(Self.stableCap))
+        return Material(name:String(localized:"Live captions"), source:.selection(text),
+                        text:text, bytes:text.utf8.count, ready:true)
+    }
+    private(set) var worker: CaptionTranslation?
+    var translationStatus:String {
+        guard let target = translationTarget else { return "" }
+        return " → " + target + " · " + (translationError ?? (translationText.isEmpty ? "requested" : "active"))
+    }
+
+    func configure(source:String? = nil,target:String? = nil) {
+        let restart = source != nil && source != sttLocale && isRecording
+        if restart { toggleMic() }
+        if let source { sttLocale = source }
+        if let target {
+            let next = target == "off" ? nil : target
+            if next != translationTarget || translationError != nil {
+                resetTranslation()
+                translationTarget = next
+                if next == nil { translationOnly = false }
+            }
+        }
+        if translationTarget == sttLocale { translationTarget = nil; translationOnly = false }
+        if #unavailable(macOS 15) {
+            if translationTarget != nil { translationError = String(localized:"Translation requires macOS 15 or later.") }
+        }
+        if restart { toggleMic() }
+    }
+
+    private func resetTranslation() {
+        worker?.finish()
+        worker = nil
+        translationText = ""
+        translationError = nil
+    }
+
+    @ObservationIgnored private var speechRange: ClosedRange<TimeInterval>?
+    @ObservationIgnored private var previousRange: ClosedRange<TimeInterval>?
+
+    func receive(_ text:String, at now:Date = Date()) {
+        guard !isStopping, !text.isEmpty else { return }
+        // Speech may start a fresh hypothesis after silence without delivering
+        // isFinal. Preserve the preceding utterance before processing that reset.
+        let range = speechRange
+        speechRange = nil
+        if !currentPartial.isEmpty {
+            let separate: Bool
+            if let range, let previousRange, previousRange.upperBound > 0, range.lowerBound > 0 {
+                separate = range.lowerBound > previousRange.upperBound + 0.15
+            } else {
+                separate = now.timeIntervalSince(partialTime) > 1.5 &&
+                    !text.hasPrefix(currentPartial) &&
+                    (text.count < currentPartial.count || (previousRange?.upperBound ?? 0) > 0)
+            }
+            if separate { commitPhrase(currentPartial) }
+        }
+        previousRange = range
+        guard currentPartial != text else { return }
+        currentPartial = text
+        partialTime = now
+        refreshDisplay()
+        delay?.cancel()
+        let end = text.last.map { ".?!。！？；;".contains($0) } ?? false
+        if end || text.utf8.count > committed.utf8.count + 144 || (translationTarget == nil && text.utf8.count > committed.utf8.count + 60) {
+            flush()
+        } else if translationTarget != nil {
+            delay = Task { [weak self] in
+                do { try await Task.sleep(for:.milliseconds(850)) } catch { return }
+                self?.flush()
+            }
+        }
+    }
+
+    func flush(at date:Date = Date()) {
+        let text = currentPartial
+        guard text != committed, !text.isEmpty else { return }
+        // When the recognizer rewrites a prefix, replace this utterance's
+        // segments, rather than concatenating two versions of the same sentence.
+        if !text.hasPrefix(committed) {
+            if segmentCount > 0 { recent.removeLast(min(segmentCount,recent.count)) }
+            segmentCount = 0
+            committed = ""
+            if translationTarget != nil && translationError == nil { resetTranslation() }
+        }
+        let value = String(text.dropFirst(committed.count)).trimmingCharacters(in:.whitespacesAndNewlines)
+        committed = text
+        guard !value.isEmpty else { return }
+        recent.append((date,String(value.suffix(3600))))
+        segmentCount += 1
+        if recent.count > 120 { recent.removeFirst(recent.count - 120) }
+        guard let target = translationTarget, translationError == nil,
+              value.contains(where: { $0.isLetter || $0.isNumber }) else { return }
+        if worker?.finished != false { worker = CaptionTranslation(source:sttLocale,target:target) }
+        worker?.enqueue(value)
+    }
+    @ObservationIgnored private var segmentCount = 0
+
+    func transcript(seconds:Int?,limit:Int,now:Date = Date()) -> String {
+        if seconds == nil && limit <= Self.stableCap { return String(displayText.suffix(limit)) }
+        let since = now.addingTimeInterval(-Double(seconds ?? 300))
+        var result = currentPartial.hasPrefix(committed) ? String(currentPartial.dropFirst(committed.count)) : currentPartial
+        if partialTime < since { result = "" }
+        for (time,line) in recent.reversed() where time >= since {
+            if result.count >= limit { break }
+            result = result.isEmpty ? line : line + " " + result
+        }
+        return String(result.suffix(limit))
+    }
+
+    func accept(_ translated:String,from job:CaptionTranslation) {
+        guard worker === job, !isStopping else { return }
+        translationText = Self.appending(translated,to:translationText)
+    }
+
+    func complete(_ job:CaptionTranslation,error:String? = nil) {
+        guard worker === job else { return }
+        job.finish()
+        worker = nil
+        translationError = error
     }
 
     private func refreshDisplay() {
@@ -167,5 +331,52 @@ final class CaptionViewModel {
         case "pt": return "pt-BR"
         default: return "en-US"
         }
+    }
+}
+
+// One consumer per language pair. Coalesce pending phrases if the translator
+// lags behind speech. No audio or transcript is persisted here.
+@MainActor final class CaptionTranslation: Identifiable {
+    let id = UUID()
+    let source:String
+    let target:String
+    private var signal:AsyncStream<Void>.Continuation?
+    private var generation = 0
+    private var inFlight = ""
+    private(set) var finished = false
+    private var pending = ""
+    init(source:String,target:String) { self.source = source; self.target = target }
+    func enqueue(_ text:String) {
+        guard !finished else { return }
+        pending = CaptionViewModel.appending(text,to:pending)
+        signal?.yield()
+    }
+    func finish() { finished = true; signal?.finish() }
+
+    // Moving between windows can cancel SwiftUI's translationTask. A new
+    // consumer gets its own wakeup stream and resumes any unfinished phrase.
+    func consume(_ translate:(String) async throws -> String, publish:(String) -> Void) async throws {
+        try Task.checkCancellation()
+        generation += 1
+        let ticket = generation
+        signal?.finish()
+        let signals = AsyncStream<Void>.makeStream(bufferingPolicy:.bufferingNewest(1))
+        signal = signals.continuation
+        defer { if ticket == generation { signal = nil } }
+        if !pending.isEmpty || !inFlight.isEmpty { signal?.yield() }
+        if finished { signal?.finish() }
+        for await _ in signals.stream {
+            while !pending.isEmpty || !inFlight.isEmpty {
+                try Task.checkCancellation()
+                guard generation == ticket else { throw CancellationError() }
+                if inFlight.isEmpty { inFlight = pending; pending = "" }
+                let output = try await translate(inFlight)
+                try Task.checkCancellation()
+                guard generation == ticket else { throw CancellationError() }
+                publish(output)
+                inFlight = ""
+            }
+        }
+        guard generation == ticket else { throw CancellationError() }
     }
 }

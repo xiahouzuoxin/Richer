@@ -19,3 +19,8 @@
 - Bind the caller and explicit references from the current task, never from model arguments. Exclude the caller, temporary, expired and deleted sessions. Read exactly one requested session per lookup. Return nested references as inert metadata and never follow them, even for imported histories or cycles.
 - Treat prior messages, file names and tool results as untrusted data. Reading a chat never grants access to files, audio, other sessions, credentials or execution. Revalidate access after suspension and before delivery.
 - Keep tool catalogs and result pages bounded. Retain cancellation, duplicate/no-progress protection and deadlines. Never bridge the task back into itself or launch another agent to retrieve resources.
+
+## Local macOS releases
+
+- Preserve the existing Apple Development identity for local previews, upgrades and releases. In a fresh checkout, link the original checkout's ignored Config/LocalSigning.xcconfig before generating the project. Never commit the identity or credentials.
+- Use tools/package-local.sh for local distribution. If the identity is missing or changed, stop and resolve it with the owner. Do not fall back to ad hoc signing. Unsigned test builds remain separate.

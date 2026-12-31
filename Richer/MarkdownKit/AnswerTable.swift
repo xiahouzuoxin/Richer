@@ -392,6 +392,20 @@ private struct TablePage: View, Equatable {
 // Dense single-line tables share one TextKit layout and one selection range.
 // Keep the wrapping SwiftUI grid for prose, links and unsupported styles.
 struct TabularText {
+    // Resolve the primary ink once per appearance. Opaque glyphs avoid a
+    // separate alpha mask for each wide, tab-separated TextKit line.
+    private static let ink = NSColor(name:nil) { appearance in
+        var result = NSColor.labelColor
+        appearance.performAsCurrentDrawingAppearance {
+            if let label = NSColor.labelColor.usingColorSpace(.sRGB),
+               let paper = NSColor.textBackgroundColor.usingColorSpace(.sRGB),
+               let color = paper.blended(withFraction:label.alphaComponent, of:label.withAlphaComponent(1)) {
+                result = color.usingColorSpace(.deviceGray) ?? color
+            }
+        }
+        return result
+    }
+
     let body: NSAttributedString
     let width: CGFloat
 
@@ -475,7 +489,7 @@ struct TabularText {
         style.minimumLineHeight = stride
         style.maximumLineHeight = stride
         let result = NSMutableAttributedString(string:text, attributes:[
-            .font:bodyFont, .foregroundColor:NSColor.labelColor, .paragraphStyle:style, .baselineOffset:7
+            .font:bodyFont, .foregroundColor:Self.ink, .paragraphStyle:style, .baselineOffset:7
         ])
         result.addAttribute(.font, value:headerFont, range:(text as NSString).lineRange(for:NSRange(location:0,length:0)))
         for range in boldRanges { result.addAttribute(.font, value:boldFont, range:range) }

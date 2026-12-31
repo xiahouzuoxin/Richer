@@ -110,18 +110,12 @@ struct ToolRecovery {
         }
         try runtime.verify()
         let start = tools.count
-        var pending: [(MCPClient,MCPTool,FunctionSpec)] = []
-        for spec in specs where spec.schema.utf8.count < 24000 && start + pending.count < 128 {
-            let suffix = spec.name.replacingOccurrences(of: "[^a-zA-Z0-9_-]", with:"_",options:.regularExpression)
-            let name = "t\(start + pending.count)_" + suffix.prefix(55)
-            let fn = try FunctionSpec(discovered:String(name),hint:String(spec.hint.prefix(450)),json:spec.schema)
-            pending.append((client,spec,fn))
-        }
+        let pending = try ToolCatalog.prepare(specs, client: client, start: start)
         tools += pending
         discovered.insert(index)
         // The actual functions are already supplied in the next tools array.
         if tools.count > start { recovery.progress() }
-        return tools.count == start ? "No tools." : "Tools t\(start)_ to t\(tools.count-1)_."
+        return ToolCatalog.summary(start: start, offered: pending.count, total: specs.count)
     }
 
     func toolName(_ index: Int?) -> String {
@@ -146,6 +140,7 @@ struct ToolRecovery {
         guard tools.indices.contains(index) else { throw ToolFailure("Unknown tool. Inspect a service first.") }
         let (client, tool, _) = tools[index]
         guard tools[index].2.name != recovery.paused else { throw ToolFailure("Try another capability.") }
+        attemptedExecution = true
         let value = try await executor.invoke(tool,client:client,arguments:args,session:session,destination:destination,runtime:runtime,receiveImage:receiveImage)
         recovery.progress()
         return value
@@ -154,6 +149,7 @@ struct ToolRecovery {
     func read(_ tool: AttachmentTool, data: Data) async throws -> String {
         executor.invalidateObservation()
         try runtime.verify()
+        attemptedExecution = true
         let operation = try tool.prepare(data)
         guard !reads.contains(operation.identity) else {
             throw ToolFailure("Already read this range. Use existing evidence.")
@@ -368,12 +364,10 @@ struct ToolRecovery {
                     result = "Plugin loaded."
                 } else if let attachment = runtime.attachments.first(where:{ $0.spec.name == call.name }) {
                     guard call.arguments.utf8.count < 64000 else { throw ToolFailure("Invalid JSON arguments.") }
-                    attemptedExecution = true
                     result = try await read(attachment,data:Data(call.arguments.utf8))
                     hasEvidence = true
                 } else if let i = tools.firstIndex(where: { $0.2.name == call.name }) {
                     guard let arguments = try? MCPClient.arguments(call.arguments) else { throw ToolFailure("Invalid JSON arguments.") }
-                    attemptedExecution = true
                     result = try await invoke(i, arguments, request:&request)
                     hasEvidence = true
                 } else if call.name == "discover" {

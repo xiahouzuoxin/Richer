@@ -6,6 +6,25 @@ enum ToolCatalog {
     static let limit = 16_384
     static let selector = "inspect_page"
 
+    static func prepare(_ specs: [MCPTool], client: MCPClient, start: Int) throws -> [(MCPClient,MCPTool,FunctionSpec)] {
+        var pending: [(MCPClient,MCPTool,FunctionSpec)] = []
+        for spec in specs {
+            guard start + pending.count < 128 else { break }
+            guard spec.schema.utf8.count < 24000 else { continue }
+            let suffix = spec.name.replacingOccurrences(of: "[^a-zA-Z0-9_-]", with:"_",options:.regularExpression)
+            let name = "t\(start + pending.count)_" + suffix.prefix(55)
+            let fn = try FunctionSpec(discovered:String(name),hint:String(spec.hint.prefix(450)),json:spec.schema)
+            pending.append((client,spec,fn))
+        }
+        return pending
+    }
+
+    static func summary(start: Int, offered: Int, total: Int) -> String {
+        let result = offered == 0 ? "No tools." : "Tools t\(start)_ to t\(start+offered-1)_."
+        guard total > offered else { return result }
+        return result + " \(total-offered) omitted by catalog or schema limits."
+    }
+
     static func pages(_ specs: [FunctionSpec]) -> [[FunctionSpec]] {
         var pages = [[FunctionSpec]]()
         var page = [FunctionSpec]()

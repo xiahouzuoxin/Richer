@@ -538,7 +538,7 @@ private struct StreamFixture: LLMClient {
                   let scroll = views(root).max(by:{ ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
                   let doc = scroll.documentView else { throw TaskIssue("Missing transcript") }
             let clip = scroll.contentView
-            let amount = Int32(max(1,min(225,(doc.bounds.height-clip.bounds.height)/64)))
+            let amount: Int32 = CommandLine.arguments.contains("--fixed-distance") ? 4 : Int32(max(1,min(225,(doc.bounds.height-clip.bounds.height)/64)))
             for pass in 0..<3 {
                 let start = cpu(), origin = clip.bounds.minY
                 for _ in 0..<60 {

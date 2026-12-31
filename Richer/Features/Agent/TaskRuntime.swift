@@ -77,8 +77,8 @@ struct TaskRuntime {
         supportsImages = provider.kind.supportsImages
         let routing = session.routing
         let items = session.requestMaterials.items
-        let choices = session.skill.id == "free" && routing.pluginID == nil && session.codexOptions.skill == nil ? vm.library.list.filter { skill in
-            skill.enabled && skill.id != "dictionary"
+        let choices = session.skill.allowsDiscovery && routing.pluginID == nil && session.codexOptions.skill == nil ? vm.library.list.filter { skill in
+            skill.enabled && !skill.isLookup
                 && max(1, items.count) >= skill.minItems && items.allSatisfy { skill.types.contains($0.type) }
         } : []
         attachments = AttachmentTool.available(for:items)
@@ -164,11 +164,10 @@ struct TaskRuntime {
         try AgentContext.fit(&snapshot, protected: request.messages.count)
     }
 
-    func prepare(_ plan: TaskPlan, client: LLMClient, session: TaskSession, reviewer: LLMClient? = nil) async throws -> TaskPlan {
+    func prepare(_ plan: TaskPlan, client: LLMClient, session: TaskSession, loop: AgentLoop) async throws -> TaskPlan {
         try verify()
         var work = plan
         if attachments.isEmpty && servers.isEmpty && (!client.supportsTools || candidates.isEmpty) { return work }
-        let loop = AgentLoop(runtime: self, session: session, destination: plan.provider.destination, reviewer: reviewer ?? client)
         if client.supportsTools {
             // A sole small local catalog can expose bounded, local schemas without probing other services.
             if servers.count == 1,
@@ -200,7 +199,7 @@ struct TaskRuntime {
             if loop.recovery.exhausted { break }
             loop.thinking()
             let prompt = "Decide whether a tool is necessary. Return one action or {\"done\":true}.\nWorkflow: " +
-                instruction.prefix(3000) + "\n" + loop.recovery.guidance + "\n" + loop.menu + (work.skill.id == "free" && !candidates.isEmpty
+                instruction.prefix(3000) + "\n" + loop.recovery.guidance + "\n" + loop.menu + (work.skill.allowsDiscovery && !candidates.isEmpty
                     ? "\nOptional workflow: return {\"skill\":1} to load one by index.\n" + catalog : "")
             let decision: Decision
             let data: Data
@@ -210,7 +209,7 @@ struct TaskRuntime {
                 request.messages.append(.init(role:.assistant,content:"Invalid decision. Return a valid JSON object."))
                 continue
             }
-            if let index = decision.skill, work.skill.id == "free", index > 0, index <= candidates.count, loop.isEmpty {
+            if let index = decision.skill, work.skill.allowsDiscovery, index > 0, index <= candidates.count, loop.isEmpty {
                 work = try loop.loadPlugin(index)
                 request = work.requests[0]
                 instruction = request.messages.first?.content ?? ""

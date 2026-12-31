@@ -146,7 +146,44 @@ final class Coordinator {
             standard: { [weak self] in self?.openStandardWindow() })
     }
 
+    // A sidebar can disappear during the undo delay (collapse, window switch).
+    // Resolve against the original store and recheck active work at commit time.
+    private(set) var pendingDeletion = Set<UUID>()
+    var deletionError: String?
+    @ObservationIgnored private var deletionTask: Task<Void, Never>?
+
+    func stageHistoryDeletion(_ ids: Set<UUID>, delay: Duration = .seconds(6)) {
+        guard pendingDeletion.isEmpty, !ids.isEmpty, let store = modelContainer else { return }
+        pendingDeletion = ids
+        deletionTask = Task { [weak self, weak store] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled, let self, self.pendingDeletion == ids else { return }
+            defer { self.pendingDeletion.removeAll(); self.deletionTask = nil }
+            guard let store, store === self.modelContainer else { return }
+            let protected = self.liveSessions.filter { $0.inProgress || $0.isRecording || $0.awaitingApproval }
+            let targets = Array(ids.subtracting(protected.map { $0.session.chat.id }))
+            guard !targets.isEmpty else { return }
+            do {
+                let db = ModelContext(store)
+                db.autosaveEnabled = false
+                for row in try db.fetch(FetchDescriptor<HistoryEntry>(predicate:#Predicate { targets.contains($0.id) })) {
+                    db.delete(row)
+                }
+                try db.save()
+                for id in targets { self.viewed(id) }
+                NotificationCenter.default.post(name: HistoryWriter.changed, object: nil)
+            } catch { self.deletionError = error.localizedDescription }
+        }
+    }
+
+    func undoHistoryDeletion() {
+        deletionTask?.cancel()
+        deletionTask = nil
+        pendingDeletion.removeAll()
+    }
+
     func stop() {
+        undoHistoryDeletion()
         notices.stop()
         pressure?.cancel()
         pressure = nil

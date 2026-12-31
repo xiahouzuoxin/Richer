@@ -441,13 +441,13 @@ extension PluginTests {
         vm.session.lastProvider = config
         vm.inputText = "搜一下用户目录，看看有哪些Receipt"
         let plan = try vm.session.makePlan(vm)
-        let ready = try await plan.runtime!.prepare(plan,client:NoNetwork(),session:vm.session)
+        let ready = try await plan.runtime!.prepare(plan,client:NoNetwork(),session:vm.session,loop:AgentLoop(runtime:plan.runtime!, session:vm.session, destination:plan.provider.destination, reviewer:NoNetwork()))
         let stale = MCPClient(desktop)
         do {
             _ = try stale.prepareAction("click",["window_id":7,"element_token":"stale:2"])
             fatalError("Stale click should not reach approval")
         } catch let error as ToolFailure { precondition(error.localizedDescription.contains("get_window_state")) }
-        let readPlan = try await plan.runtime!.prepare(plan,client:NoNetwork(),session:vm.session)
+        let readPlan = try await plan.runtime!.prepare(plan,client:NoNetwork(),session:vm.session,loop:AgentLoop(runtime:plan.runtime!, session:vm.session, destination:plan.provider.destination, reviewer:NoNetwork()))
         var readRequest = readPlan.requests[0]
         try await readPlan.loop!.advance([.init(id:"inspect",name:"discover",arguments:#"{"service":0}"#)],request:&readRequest)
         let readSpec = readRequest.tools.first { $0.name.hasSuffix("_read_documents") }!

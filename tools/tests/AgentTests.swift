@@ -117,6 +117,14 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         let menu = AgentLoop.discoverySpecs(catalogServices,remaining:Array(catalogServices.indices))[0]
         precondition(menu.hint.utf8.count < 3400 && menu.hint.contains("47 service47"))
         precondition(AgentLoop.discoverySpecs(catalogServices,remaining:[47])[0].hint.utf8.count > 200)
+        let fixtureClient = MCPClient(MCPServer(name:"Catalog fixture"))
+        let valid = MCPTool(name:"same", hint:"", schema:#"{"type":"object"}"#, readOnly:true)
+        let large = MCPTool(name:"large", hint:"", schema:String(repeating:" ",count:24000), readOnly:true)
+        let entries = try ToolCatalog.prepare([large] + Array(repeating:valid,count:129), client:fixtureClient, start:0)
+        precondition(entries.count == 128 && Set(entries.map { $0.2.name }).count == 128)
+        precondition(ToolCatalog.summary(start:0, offered:128, total:130).contains("2 omitted"))
+        precondition(ToolCatalog.summary(start:128, offered:0, total:1).contains("1 omitted"))
+        print("PASS: catalog count, oversized schema, duplicate names and visible omissions")
         let synthetic = (0..<60).map { FunctionSpec(name:"tool_\($0)",hint:"Inspect item",
             schema:#"{"type":"object","description":"\#(String(repeating:"a",count:1200))"}"#) }
         let pages = ToolCatalog.pages(synthetic)
@@ -1605,6 +1613,44 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         }
     }
 }
+private final class InterruptedDiscovery: LLMClient, @unchecked Sendable {
+    let supportsTools: Bool
+    init(native: Bool) { supportsTools = native }
+    private let lock = NSLock()
+    private var calls = 0
+    func stream(_ request: LLMRequest) -> AsyncThrowingStream<TextDelta, Error> {
+        let step = lock.withLock { calls += 1; return calls }
+        return AsyncThrowingStream { stream in
+            if !supportsTools {
+                precondition(request.tools.isEmpty)
+                switch step {
+                case 1: stream.yield(.init(text:#"{"server":0}"#))
+                case 2: stream.finish(throwing:TaskIssue("offline after discovery")); return
+                case 3: stream.yield(.init(text:#"{"done":true}"#))
+                case 4: stream.yield(.init(text:"recovered"))
+                default: preconditionFailure("Unexpected compatibility execution")
+                }
+                stream.finish()
+                return
+            }
+            switch step {
+            case 1:
+                precondition(request.tools.contains { $0.name == "discover" })
+                stream.yield(.init(text:"",call:.init(id:"discover-1",name:"discover",arguments:#"{"service":0}"#)))
+            case 2:
+                precondition(request.exchanges.count == 1 && !request.exchanges[0].failed)
+                stream.finish(throwing:TaskIssue("offline after discovery"))
+                return
+            case 3:
+                precondition(request.exchanges.isEmpty && request.tools.contains { $0.name == "discover" })
+                stream.yield(.init(text:"recovered"))
+            default: preconditionFailure("Unexpected execution")
+            }
+            stream.finish()
+        }
+    }
+}
+
 private final class ScriptedClient: LLMClient, @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
@@ -2620,7 +2666,7 @@ extension AgentTests {
         probe.session.override = config
         probe.inputText = "Translate the test message"
         let draft = try probe.session.makePlan(probe)
-        let ready = try await draft.runtime!.prepare(draft,client:NativeLoopFixture(),session:probe.session)
+        let ready = try await draft.runtime!.prepare(draft,client:NativeLoopFixture(),session:probe.session,loop:AgentLoop(runtime:draft.runtime!, session:probe.session, destination:draft.provider.destination, reviewer:NativeLoopFixture()))
         var request = ready.requests[0]
         precondition(request.tools.contains { $0.name == "load_plugin" })
         let index = draft.runtime!.candidates.firstIndex { $0.id == "translate" }! + 1
@@ -2777,6 +2823,28 @@ extension AgentTests {
         precondition(session.provider(store)?.kind == .eudic && !vm.pickerTools.contains(dictionary))
         precondition(vm.pickerSkills.contains { $0.id == "dictionary" })
         vm.select(.free)
+        let recoveryDB = try ModelContainer(for:HistoryEntry.self, configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        for (native,revoke) in [(true,false),(true,true),(false,false),(false,true)] {
+            let fixture = InterruptedDiscovery(native:native)
+            let task = TaskSession { _,_ in fixture }
+            task.temporary = true
+            task.override = config
+            let job = try task.makePlan(vm)
+            task.run(job,store:store,context:recoveryDB.mainContext)
+            for _ in 0..<200 where task.running { try await Task.sleep(for:.milliseconds(10)) }
+            guard let retry = task.retry, task.toolRecords.isEmpty, retry.requests[0].exchanges.isEmpty else {
+                throw TaskIssue("Missing clean discovery checkpoint")
+            }
+            if revoke { host.disabledNativeTools.insert(PluginKind.capture.rawValue) }
+            task.run(retry,store:store,context:recoveryDB.mainContext)
+            for _ in 0..<200 where task.running { try await Task.sleep(for:.milliseconds(10)) }
+            precondition(!task.running && task.toolRecords.isEmpty)
+            if revoke {
+                precondition(task.error != nil && task.output.isEmpty)
+                host.disabledNativeTools.remove(PluginKind.capture.rawValue)
+            } else { precondition(task.error == nil && task.output == "recovered") }
+        }
+        print("PASS: explicit retry after discovery, no replay and revocation rechecked")
         let plan = try session.makePlan(vm)
         precondition(plan.runtime?.servers.contains(dictionary) == true)
         for value in UInt8.min...UInt8.max {

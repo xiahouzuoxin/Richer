@@ -41,6 +41,35 @@ struct Skill: Codable, Identifiable, Equatable {
     }
     var builtin: Bool { Self.defaults.contains { $0.id == id } }
     var writing: Bool { ["translate", "refine", "reply"].contains(id) }
+    var isLookup: Bool { id == "dictionary" }
+    var allowsDiscovery: Bool { id == "free" }
+    var acceptsReplyNotes: Bool { id == "reply" }
+    var summarizesDocuments: Bool { id == "summary" }
+
+    // Resolve prompt placeholders in the plugin adapter. Avoid reading document
+    // text just to prepare a prompt that never needs language detection.
+    @MainActor func prompt(sample: @autoclosure () -> String, preferred: String?, prior: String?,
+                           source: String?, options: RefineOptions, target: inout String) -> String {
+        var text = instruction.replacingOccurrences(of: "{{input}}", with: "the user’s request")
+            .replacingOccurrences(of: "{{materials}}", with: "the supplied source material")
+        let placeholder = text.contains("{{targetLanguage}}")
+        if placeholder || id == "translate" {
+            target = TranslateService(primaryTarget: primaryTarget ?? "en", secondaryTarget: secondaryTarget ?? "zh")
+                .resolveTargetLanguage(for: String(sample().prefix(4000)), targetOverride: preferred ?? prior,
+                                       sourceOverride: source)
+            if placeholder {
+                text = text.replacingOccurrences(of: "{{targetLanguage}}", with: LanguageDetector.displayName(for: target))
+            } else if let preferred {
+                text += "\nTarget language: " + LanguageDetector.displayName(for: preferred)
+            }
+        }
+        if id == "refine" {
+            text = ([text] + options.components.map { adjustment($0) }).joined(separator: "\n")
+        }
+        if format != "Automatic" { text += "\nOutput format: " + format }
+        return text
+    }
+
     // Built-in writing prompts operate on supplied content. Edited workflows
     // can still ask for external context, as can skills that need a folder.
     var usesStandardWritingPrompt: Bool {

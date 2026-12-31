@@ -217,7 +217,7 @@ struct SessionSidebar: View {
     @State private var choosing = false
     @State private var marked = Set<UUID>()
     @State private var discarding = Set<UUID>()
-    @State private var removing = Set<UUID>()
+    private var removing: Set<UUID> { coordinator.pendingDeletion }
     @State private var rename: UUID?
     @State private var failure: String?
     @Environment(\.displayScale) private var displayScale
@@ -325,7 +325,7 @@ struct SessionSidebar: View {
                 HStack {
                     Text("Deleting \(removing.count) chats")
                     Spacer()
-                    Button("Undo") { removing.removeAll() }
+                    Button("Undo") { coordinator.undoHistoryDeletion() }
                 }.padding(.horizontal,12)
             } else if choosing {
                 Button("Delete selected (\(marked.count))",role:.destructive) { stageDelete(marked) }
@@ -339,26 +339,8 @@ struct SessionSidebar: View {
         .overlay(alignment:.trailing) {
             palette.rule.frame(width:1 / displayScale).allowsHitTesting(false)
         }.richerTheme(palette,accent:accent,interface:interface)
-        .task(id:removing) { [ids = removing] in
-            guard !ids.isEmpty else { return }
-            do {
-                try await Task.sleep(for:.seconds(6))
-                try Task.checkCancellation()
-                guard ids == removing else { return }
-                let live = Set(coordinator.liveSessions.filter(\.inProgress).map { $0.session.chat.id })
-                let targets = Array(ids.subtracting(live))
-                let db = ModelContext(context.container)
-                db.autosaveEnabled = false
-                for row in try db.fetch(FetchDescriptor<HistoryEntry>(predicate:#Predicate { targets.contains($0.id) })) {
-                    db.delete(row)
-                }
-                try db.save()
-                removing.removeAll()
-                NotificationCenter.default.post(name:HistoryWriter.changed,object:nil)
-            } catch is CancellationError {} catch {
-                removing.removeAll()
-                failure = error.localizedDescription
-            }
+        .onChange(of: coordinator.deletionError, initial: true) { _, error in
+            if let error { failure = error; coordinator.deletionError = nil }
         }
         .task(id:state.searchRequest) {
             guard state.searchRequest > 0 else { return }
@@ -458,7 +440,7 @@ struct SessionSidebar: View {
 
     private func stageDelete(_ ids:Set<UUID>) {
         guard removing.isEmpty else { return }
-        removing = ids
+        coordinator.stageHistoryDeletion(ids)
         choosing = false
         marked.removeAll()
     }

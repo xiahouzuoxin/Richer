@@ -1,6 +1,52 @@
 import SwiftUI
 
+// Read the preference at window boundaries. Chat content and captions have
+// their own point sizes and don't participate in interface scaling.
+enum InterfaceSize: String, CaseIterable {
+    case small, standard, large
+    static let key = "richer.interfaceSize"
+
+    private var delta: CGFloat {
+        switch self {
+        case .small: -1
+        case .standard: 0
+        case .large: 2
+        }
+    }
+
+    var bodySize: CGFloat { CGFloat(ChatText.defaultSize) + delta }
+    func chatSize(_ override: Int?) -> Int {
+        guard let override, ChatText.range.contains(override) else { return Int(bodySize) }
+        return override
+    }
+    var toolbarTitle: Font { .system(size: bodySize + 1, weight: .semibold) }
+    var sectionTitle: Font { .system(size: bodySize, weight: .semibold) }
+
+    func font(_ style: Font.TextStyle) -> Font {
+        guard self != .standard else { return .system(style) }
+        let points: CGFloat
+        switch style {
+        case .caption2: points = 10
+        case .caption: points = 10
+        case .subheadline: points = 11
+        case .callout: points = 12
+        case .headline, .body: points = 13
+        case .title3: points = 15
+        case .title2: points = 17
+        default: return .system(style)
+        }
+        return .system(size: max(10, points + delta), weight: style == .headline ? .bold : .regular)
+    }
+}
+
+private struct InterfaceFont: ViewModifier {
+    @Environment(\.interfaceSize) private var size
+    let style: Font.TextStyle
+    func body(content: Content) -> some View { content.font(size.font(style)) }
+}
+
 extension EnvironmentValues {
+    @Entry var interfaceSize = InterfaceSize.standard
     @Entry var richerInk: Color = .primary
     @Entry var compactTranscript = AppAppearance.compactByDefault
 }
@@ -36,7 +82,7 @@ enum RicherPalette: String, CaseIterable {
             editor = adaptive(4,fallback:.textBackgroundColor)
         }
     }
-    private static let porcelainPaint = Paint([0xFAFBFD,0xEFF2F6,0x202632,0x1264CD,0xFFFFFF],[0x1E2025,0x181A1E,0xECEFF4,0x80B7FF,0x25282F])
+    private static let porcelainPaint = Paint([0xFCFCFD,0xF5F5F7,0x222225,0x1264CD,0xFFFFFF],[0x1E2025,0x181A1E,0xECEFF4,0x80B7FF,0x25282F])
     private static let graphitePaint = Paint([0xF7F7FA,0xECECF2,0x22222B,0x5645C0,0xFFFFFF],[0x191A20,0x131419,0xE8E8F1,0xB1A4FF,0x22232B])
     private static let linenPaint = Paint([0xFBF7EF,0xF1EBDF,0x352F29,0x9B4829,0xFFFCF6],[0x25221F,0x1D1A18,0xEDE5D9,0xF3AD85,0x302B27])
     private static let mistPaint = Paint([0xF4F9F8,0xE5EFED,0x1F3132,0x006F67,0xFCFFFE],[0x172423,0x111C1B,0xE0EFEC,0x76D6C5,0x202F2E])
@@ -51,6 +97,9 @@ enum RicherPalette: String, CaseIterable {
     var background: NSColor { paint.paper }
     var sidebar: Color { Color(nsColor:paint.sidebar) }
     var editor: Color { Color(nsColor:paint.editor) }
+    var heading: Color { Color(nsColor:paint.ink).opacity(0.74) }
+    var control: Color { Color(nsColor:paint.ink).opacity(0.048) }
+    var rule: Color { Color(nsColor:paint.ink).opacity(0.075) }
 }
 
 enum AppAppearance {
@@ -114,17 +163,26 @@ enum AccentChoice: String, CaseIterable {
 
 private struct WindowTheme: ViewModifier {
     func body(content: Content) -> some View {
-        content.richerTheme(palette, accent:accent)
+        content.richerTheme(palette, accent:accent, interface:interface)
     }
+    @AppStorage(InterfaceSize.key) private var interface = InterfaceSize.standard
     @AppStorage("richer.accent") private var accent = AccentChoice.automatic
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
 }
 
 extension View {
-    func richerTheme(_ palette:RicherPalette, accent:AccentChoice) -> some View {
+    func interfaceFont(_ style: Font.TextStyle) -> some View {
+        modifier(InterfaceFont(style: style))
+    }
+
+    func richerTheme(_ palette:RicherPalette, accent:AccentChoice, interface:InterfaceSize) -> some View {
         // Inherit native tint without overriding the environment twice.
         let tint = accent == .automatic ? Color(nsColor:palette.paint.accent) : (accent == .system ? nil : accent.color)
         return self.accentColor(tint)
+            .environment(\.interfaceSize, interface)
+            .transformEnvironment(\.font) { font in
+                if interface != .standard { font = interface.font(.body) }
+            }
             .environment(\.richerInk,Color(nsColor:palette.paint.ink))
     }
 

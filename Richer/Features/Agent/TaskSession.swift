@@ -92,6 +92,7 @@ final class TaskSession {
     var codexServer: (String?) throws -> CodexServer = { try CodexServer(bridge:$0) }
     private(set) var activeRevision: UUID?
     var routing = TaskRouting()
+    var reviewRequest: UUID?
     var grant: ToolGrant? { didSet { grantChanged?() } }
     var steps: [String] = []
     var progressDetail = ""
@@ -113,7 +114,7 @@ final class TaskSession {
         savingTemporary = true
         defer {
             savingTemporary = false
-            if !temporary { didFinish?() }
+            if !temporary { didFinish?(false) }
         }
         let stored = await HistoryWriter.record(in: context, kind: kind, original: first.question,
             result: last.answer, modeOrTargetLang: kind == .agent ? last.skillID : last.target,
@@ -134,7 +135,7 @@ final class TaskSession {
             $0.liveExcerpts != nil || $0.inputs?.contains(where:{ !$0.ocrOnly }) == true
         }
     }
-    @ObservationIgnored var didFinish: (() -> Void)?
+    @ObservationIgnored var didFinish: ((Bool) -> Void)?
     @ObservationIgnored var grantChanged: (() -> Void)?
 
     var toolRecords: [ChatSession.ToolRecord] = []
@@ -410,7 +411,7 @@ final class TaskSession {
         let interrupted = running
         if interrupted { status = "Stopped" }
         running = false
-        if interrupted { finished?(); self.didFinish?() }
+        if interrupted { finished?(); self.didFinish?(false) }
     }
 
     func expandDocumentIfNeeded(_ vm:InputViewModel, proceed:@escaping @MainActor () -> Void) -> Bool {
@@ -938,8 +939,9 @@ final class TaskSession {
                 self.releaseSubmittedFiles()
                 self.agentInput.close()
                 self.running = false
+                let completed = self.error == nil && self.chat.turns.last?.id == work.id
                 self.finished?()
-                self.didFinish?()
+                self.didFinish?(completed && !self.running)
             }
         }
     }

@@ -116,8 +116,8 @@ struct ConnectionMenu: View {
             HStack(spacing: 4) {
                 Image(systemName: model.effort == .off ? "lightbulb.slash" : "lightbulb")
                 Text(display(model.effort)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.caption2)
-            }.font(.callout).foregroundStyle(choice == nil ? Color.secondary : Color.accentColor)
+                Image(systemName: "chevron.down").interfaceFont(.caption2)
+            }.interfaceFont(.callout).foregroundStyle(choice == nil ? Color.secondary : Color.accentColor)
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .accessibilityLabel(title).accessibilityValue(display(model.effort))
             .help("Only affects this chat. Choose Default settings to reset.")
@@ -155,8 +155,8 @@ struct ConnectionMenu: View {
             HStack(spacing: 5) {
                 Text(verbatim: current.isEmpty ? String(localized: "Choose model") : current)
                     .lineLimit(1).truncationMode(.middle)
-                Image(systemName: "chevron.down").font(.caption2)
-            }.font(.callout).foregroundStyle(.tint)
+                Image(systemName: "chevron.down").interfaceFont(.caption2)
+            }.interfaceFont(.callout).foregroundStyle(.tint)
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).padding(.leading, 26)
             .help("Available models")
     }

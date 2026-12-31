@@ -279,7 +279,7 @@ struct TableCard: View, Equatable {
                 .frame(maxWidth:.infinity)
                 .overlay {
                     UnevenRoundedRectangle(bottomLeadingRadius:10,bottomTrailingRadius:10)
-                        .strokeBorder(.primary.opacity(0.12)).allowsHitTesting(false)
+                        .strokeBorder(.primary.opacity(0.085),lineWidth:0.5).allowsHitTesting(false)
                 }
             }
         }
@@ -306,7 +306,7 @@ extension AnswerTable {
 private extension View {
     func tableBorder() -> some View {
         clipShape(.rect(cornerRadius:10))
-            .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(.primary.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(.primary.opacity(0.085),lineWidth:0.5))
     }
 }
 
@@ -374,7 +374,7 @@ private struct TablePage: View, Equatable {
                                    alignment: alignment)
                     }
                 }
-                .background(Color.primary.opacity(index == 0 ? 0.085 : index.isMultiple(of: 2) ? 0.033 : 0))
+                .background(Color.primary.opacity(index == 0 ? 0.065 : index.isMultiple(of: 2) ? 0.027 : 0))
                 if index == 0 { Divider() }
             }
         }
@@ -534,7 +534,7 @@ struct SelectableSheet: NSViewRepresentable {
             for stripe in stripes[lo...] {
                 if stripe.minY >= rect.maxY { break }
                 guard rect.intersects(stripe) else { continue }
-                NSColor.labelColor.withAlphaComponent(stripe.minY == 0 ? 0.085 : 0.033).setFill()
+                NSColor.labelColor.withAlphaComponent(stripe.minY == 0 ? 0.065 : 0.027).setFill()
                 stripe.intersection(rect).fill(using:replace ? .copy : .sourceOver)
             }
         }
@@ -566,9 +566,9 @@ struct SelectableSheet: NSViewRepresentable {
                 : (isFlipped ? [.layerMinXMinYCorner,.layerMaxXMinYCorner] : [.layerMinXMaxYCorner,.layerMaxXMaxYCorner])
             layer.cornerCurve = .continuous
             layer.masksToBounds = true
-            layer.borderWidth = 1
+            layer.borderWidth = 0.5
             effectiveAppearance.performAsCurrentDrawingAppearance {
-                layer.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
+                layer.borderColor = NSColor.labelColor.withAlphaComponent(0.085).cgColor
             }
         }
         override func scrollWheel(with event:NSEvent) {

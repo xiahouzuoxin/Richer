@@ -43,6 +43,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: StatusItemController?
     private let servicesHandler = ServicesHandler()
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        coordinator.notices.connect()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppAppearance.apply(UserDefaults.standard.string(forKey: "richer.theme") ?? "system")
         NSApp.setActivationPolicy(UserDefaults.standard.bool(forKey: "richer.showDockIcon") ? .regular : .accessory)

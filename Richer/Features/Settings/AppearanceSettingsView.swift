@@ -5,7 +5,9 @@ struct AppearanceSettingsView: View {
     @AppStorage("richer.accent") private var accent = AccentChoice.automatic
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
     @AppStorage(AppAppearance.compactKey) private var compact = AppAppearance.compactByDefault
-    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
+    @AppStorage(InterfaceSize.key) private var interface = InterfaceSize.standard
+    @AppStorage(ChatText.sizeKey) private var customSize: Int?
+    private var size: Int { interface.chatSize(customSize) }
     @Environment(\.accessibilityReduceTransparency) private var reduced
     private var caption = CaptionStyle()
 
@@ -25,7 +27,7 @@ struct AppearanceSettingsView: View {
                                 }.frame(height:38).background(Color(nsColor:item.background))
                                 .clipShape(.rect(cornerRadius:7))
                                 .overlay(RoundedRectangle(cornerRadius:7).strokeBorder(palette == item ? Color.accentColor : Color.primary.opacity(0.15),lineWidth:palette == item ? 2 : 1))
-                                Text(item.title).font(.caption).lineLimit(1)
+                                Text(item.title).interfaceFont(.caption).lineLimit(1)
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityLabel(Text(item.title))
                         .accessibilityAddTraits(palette == item ? .isSelected : [])
@@ -48,14 +50,36 @@ struct AppearanceSettingsView: View {
                     accent = .automatic
                     palette = .porcelain
                     compact = AppAppearance.compactByDefault
-                    size = ChatText.defaultSize
+                    interface = .standard
+                    customSize = nil
                 }
-                Stepper("Input and output text size · \(size) pt", value: $size, in: 13...22)
+            }
+            Section("Typography") {
+                Picker("Interface size", selection: Binding(get: { interface }, set: { preset in
+                    interface = preset
+                    customSize = nil
+                })) {
+                    Text("Small").tag(InterfaceSize.small)
+                    Text("Standard").tag(InterfaceSize.standard)
+                    Text("Large").tag(InterfaceSize.large)
+                }.pickerStyle(.segmented)
+                LabeledContent("Chat text size") {
+                    HStack(spacing: 8) {
+                        Text("\(size) pt").monospacedDigit()
+                        Stepper("Chat text size", value: Binding(get: { size }, set: { customSize = $0 }), in: ChatText.range)
+                            .labelsHidden().accessibilityValue("\(size) pt")
+                    }
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Today").font(interface.sectionTitle).foregroundStyle(.secondary)
+                    Text("Your messages and replies appear at this size.")
+                        .font(.system(size: CGFloat(size)))
+                }.padding(.vertical, 5)
             }
             Section("Captions") {
                 Toggle("Use the app’s appearance for captions", isOn: caption.$follows)
                 if !caption.follows {
-                    if reduced { Text("Reduce Transparency is enabled in macOS.").font(.caption).foregroundStyle(.secondary) }
+                    if reduced { Text("Reduce Transparency is enabled in macOS.").interfaceFont(.caption).foregroundStyle(.secondary) }
                     LabeledContent("Background transparency") {
                         Slider(value: caption.$amount, in: 0...1, step: 0.05)
                             .frame(maxWidth: 180).disabled(reduced).accessibilityLabel("Background transparency")

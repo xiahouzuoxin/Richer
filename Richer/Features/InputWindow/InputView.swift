@@ -15,7 +15,9 @@ struct InputView: View {
     var onPinChanged: (Bool) -> Void
     var onOpenHistory: () -> Void
 
-    @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
+    @AppStorage(InterfaceSize.key) private var interface = InterfaceSize.standard
+    @AppStorage(ChatText.sizeKey) private var customSize: Int?
+    private var size: Int { interface.chatSize(customSize) }
     @AppStorage("richer.markdown") private var markdown = true
     @AppStorage(AppAppearance.compactKey) private var compact = AppAppearance.compactByDefault
     @AppStorage("richer.dismissSetup") private var dismissSetup = false
@@ -43,7 +45,9 @@ struct InputView: View {
     private var editorHeight: CGFloat {
         if !expandedDraft && viewModel.inputText.utf8.count >= 4096 { return 76 }
         let draft = viewModel.inputText
-        if draft.utf8.count <= 42 && !draft.utf8.contains(10) { return 46 }
+        if draft.utf8.count <= 42 && !draft.utf8.contains(10) {
+            return viewModel.standard ? max(32,ceil(CGFloat(size) * 1.3) + 10) : 46
+        }
         if draft.utf8.count > 900 { return 130 }
         let lines = draft.prefix(180).lazy.filter(\.isNewline).prefix(4).count
         if lines >= 3 || draft.utf8.count > 400 { return 130 }
@@ -80,9 +84,14 @@ struct InputView: View {
             }
             Spacer()
         }
-        .font(.caption)
+        .interfaceFont(.caption)
         .frame(height:20)
         .padding(.horizontal,viewModel.standard ? 12 : 0)
+    }
+
+    private struct PanelRequest: Equatable {
+        let chat: UUID
+        let height: CGFloat
     }
 
     private var desiredHeight: CGFloat {
@@ -105,7 +114,7 @@ struct InputView: View {
     var body: some View {
         @Bindable var session = session
         VStack(alignment: .leading, spacing: compact ? 4 : 7) {
-            topToolbar
+            topToolbar.frame(height: viewModel.standard ? Self.toolbarHeight : nil)
             if (viewModel.standard || !completing) && (hasResult || session.retry != nil) {
                 TaskResultView(session: session, store: viewModel.providerStore)
                     .environment(viewModel)
@@ -130,7 +139,7 @@ struct InputView: View {
             VStack(alignment:.leading, spacing: compact ? 6 : 10) {
                 if let destination = session.sharingDestination(viewModel.providerStore) {
                     Label("Sending will share chat context with \(destination).",systemImage:"arrow.up.forward")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .interfaceFont(.caption).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle).help(destination)
                 }
                 if !session.agentInput.unconfirmed.isEmpty || !session.agentInput.pending.isEmpty { agentMessages }
@@ -140,11 +149,11 @@ struct InputView: View {
                         Label("Choose a model below or connect a local agent.",systemImage:"sparkles")
                         Spacer()
                         Button { dismissSetup = true } label: { Image(systemName:"xmark") }.help("Dismiss")
-                    }.font(.callout).foregroundStyle(.secondary)
+                    }.interfaceFont(.callout).foregroundStyle(.secondary)
                 }
                 if !hasResult && session.retry == nil && session.needsReattachment && session.materials.items.isEmpty {
                     Label("Reattach files to use their original contents.",systemImage:"paperclip")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .interfaceFont(.caption).foregroundStyle(.secondary)
                 }
                 inputBlock
                 attachments
@@ -173,16 +182,17 @@ struct InputView: View {
             .frame(maxWidth:.infinity)
             .layoutPriority(1)
         }
-        .padding(.horizontal,compact ? 15 : 21).padding(.top,compact ? 6 : 8).padding(.bottom,compact ? 10 : 16)
+        .padding(.horizontal,compact ? 15 : 21).padding(.top,viewModel.standard ? viewModel.toolbarInset : (compact ? 6 : 8))
+        .padding(.bottom,compact ? 10 : 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .richerTheme(palette,accent:accentChoice)
+        .richerTheme(palette,accent:accentChoice,interface:interface)
         .ignoresSafeArea(.container, edges: .top)
         .overlay {
             if dropping {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .windowBackgroundColor))
                     RoundedRectangle(cornerRadius: 12).stroke(.tint, lineWidth: 3)
-                    Label("Drop to attach", systemImage: "arrow.down.doc").font(.title3)
+                    Label("Drop to attach", systemImage: "arrow.down.doc").interfaceFont(.title3)
                 }.allowsHitTesting(false)
             }
         }
@@ -216,9 +226,12 @@ struct InputView: View {
                 session.error = nil
             }
         }
-        .onChange(of: viewModel.standard ? nil : desiredHeight, initial: true) { _, height in
-            guard let height else { return }
-            DispatchQueue.main.async { viewModel.resize(height) }
+        .onChange(of: viewModel.standard ? nil : PanelRequest(chat:session.chat.id,height:desiredHeight), initial:true) { _, request in
+            guard let request else { return }
+            DispatchQueue.main.async { [weak viewModel] in
+                guard let viewModel, !viewModel.standard, viewModel.session.chat.id == request.chat else { return }
+                viewModel.resize(request.height)
+            }
         }
         .onChange(of: viewModel.inputText) { _, draft in
             if draft.utf8.count < 4096 { expandedDraft = false }
@@ -423,7 +436,7 @@ struct InputView: View {
         VStack(alignment:.leading,spacing:6) {
             Divider()
             HStack {
-                Text(verbatim:composer.token?.marker == "@" ? engine?.title ?? "" : String(localized:"Plugins")).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                Text(verbatim:composer.token?.marker == "@" ? engine?.title ?? "" : String(localized:"Plugins")).interfaceFont(.subheadline).fontWeight(.medium).foregroundStyle(.secondary)
                 Spacer()
                 if composer.loading { ProgressView().controlSize(.small) }
             }
@@ -577,21 +590,28 @@ struct InputView: View {
         SettingsNavigator.shared.show(.init(pane:.plugins,skill:initial),using:openSettings)
     }
 
+    static let toolbarHeight: CGFloat = 26
+
     private var topToolbar: some View {
         @Bindable var session = session
         return HStack(spacing: 8) {
-            if viewModel.standard {
+            if viewModel.standard && viewModel.sidebarHidden {
+                // Keep the native stoplights and their hit regions clear.
+                Color.clear.frame(width:68,height:1).allowsHitTesting(false)
+                Self.iconButton(systemName:"square.and.pencil",help:"New task") {
+                    if let newTask = viewModel.newTask { newTask() } else { viewModel.resetForFreshInput() }
+                }.disabled(pendingDrops > 0 || viewModel.isRecording)
                 Self.iconButton(systemName: "sidebar.left", help: "Toggle sidebar", action: viewModel.toggleSidebar)
             }
             Text(hasResult ? session.lastSkill?.displayName ?? "Richer" : "Richer")
-                .font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                .font(interface.toolbarTitle).lineLimit(1)
             if session.skill.writing {
                 Self.iconButton(systemName: "slider.horizontal.3", help: "Writing options") { writingOptions = true }
                     .windowPopover(isPresented: $writingOptions) {
                         VStack(alignment: .leading, spacing: 12) {
                             let skill = session.skill
                             HStack {
-                                Text(skill.displayName).font(.headline)
+                                Text(skill.displayName).interfaceFont(.headline)
                                 Spacer()
                                 Button("Edit prompt…") {
                                     writingOptions = false
@@ -616,10 +636,10 @@ struct InputView: View {
             }
             if HistoryWriter.offline {
                 Label("History unavailable. Temporary chat", systemImage:"exclamationmark.triangle")
-                    .font(.caption).help("Quit and reopen Richer to retry opening history.")
+                    .interfaceFont(.caption).help("Quit and reopen Richer to retry opening history.")
             } else if session.temporary {
                 if session.chat.turns.isEmpty {
-                    Label("Temporary chat", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary)
+                    Label("Temporary chat", systemImage: "eye.slash").interfaceFont(.caption).foregroundStyle(.secondary)
                 } else {
                     Button {
                         Task { @MainActor in
@@ -627,7 +647,7 @@ struct InputView: View {
                         }
                     } label: {
                         Label("Save chat", systemImage: "tray.and.arrow.down")
-                            .font(.callout).lineLimit(1)
+                            .interfaceFont(.callout).lineLimit(1)
                     }
                     .buttonStyle(.bordered).controlSize(.small).buttonBorderShape(.capsule)
                     .disabled(viewModel.executing || session.savingTemporary)
@@ -898,12 +918,12 @@ struct InputView: View {
                     inbox.dismiss(item.id)
                 }.disabled(viewModel.hasDraft)
                 Button("Remove") { inbox.dismiss(item.id) }
-            }.font(.callout)
+            }.interfaceFont(.callout)
         } else if let item = inbox.pending.first {
             HStack {
                 Label("Sent to agent",systemImage:"arrow.up.circle")
                 Text(verbatim:String(item.text.prefix(60))).lineLimit(1)
-            }.font(.callout).foregroundStyle(.secondary)
+            }.interfaceFont(.callout).foregroundStyle(.secondary)
         }
     }
 
@@ -931,7 +951,7 @@ struct InputView: View {
                     }
                 } label: { Image(systemName:"ellipsis.circle") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Queued")
-            }.font(.callout)
+            }.interfaceFont(.callout)
         }
     }
 
@@ -949,13 +969,13 @@ struct InputView: View {
                     PermissionButton(kind: .speech)
                 }
                 Text(err)
-                    .font(.caption2)
+                    .interfaceFont(.caption2)
                     .foregroundStyle(.orange)
                     .lineLimit(1)
                     .help(err)
             } else if viewModel.isRecording {
                 Text("Listening… · \(activeMicName)")
-                    .font(.caption2)
+                    .interfaceFont(.caption2)
                     .foregroundStyle(.red)
                     .lineLimit(1)
                     .help(activeMicName)
@@ -1068,7 +1088,7 @@ struct InputView: View {
 
     // MARK: - Helpers
 
-    fileprivate static func iconButton(systemName: String, help: LocalizedStringKey, active: Bool = false, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+    static func iconButton(systemName: String, help: LocalizedStringKey, active: Bool = false, enabled: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 14, weight: .medium))
@@ -1104,8 +1124,10 @@ struct WindowControls: View, Equatable {
     var body: some View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
-                InputView.iconButton(systemName: "square.and.pencil", help: "New task") {
-                    if let newTask = viewModel.newTask { newTask() } else { viewModel.resetForFreshInput() }
+                if !viewModel.standard {
+                    InputView.iconButton(systemName: "square.and.pencil", help: "New task") {
+                        if let newTask = viewModel.newTask { newTask() } else { viewModel.resetForFreshInput() }
+                    }
                 }
                 InputView.iconButton(systemName: "chevron.left", help: "Previous task", enabled: viewModel.previousTask != nil) {
                     viewModel.previousTask?()

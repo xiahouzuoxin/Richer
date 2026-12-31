@@ -39,7 +39,7 @@ struct NativePlot: View {
     let spec: InlineChart
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(verbatim: spec.title).font(.headline)
+            Text(verbatim: spec.title).interfaceFont(.headline)
                 .contextMenu {
                     Button("Copy chart data") {
                         let rows = zip(spec.labels,spec.values).map { "\($0)\t\($1)" }

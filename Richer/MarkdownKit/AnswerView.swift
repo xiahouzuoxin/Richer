@@ -3,7 +3,8 @@ import SwiftUI
 enum ChatText {
     // Preserve the existing answer preference when upgrading.
     static let sizeKey = "richer.answerSize"
-    static let defaultSize = 16
+    static let defaultSize = 13
+    static let range = 10...22
 }
 
 // Observe defaults at each window root, not once per message and table block.
@@ -95,7 +96,7 @@ private struct LiveAnswer: View {
                     Label("Drawing chart…",systemImage:"chart.xyaxis.line").foregroundStyle(.secondary)
                 } else {
                     StreamingText(text:snapshot.tail,size:size,code:true)
-                        .padding(10).background(Color.primary.opacity(0.055),in:.rect(cornerRadius:9))
+                        .padding(10).background(Color.primary.opacity(0.04),in:.rect(cornerRadius:9))
                 }
             } else if !snapshot.tail.isEmpty {
                 AnswerBlocks(source:snapshot.tail, streaming:true, blocks:parser.blocks(snapshot.tail))
@@ -140,9 +141,9 @@ private struct AnswerParagraph: View {
     var body: some View {
         Group {
             if streaming && source.utf8.count > 512 {
-                StreamingText(text: source, size: size).frame(maxWidth: .infinity, alignment: .leading)
+                StreamingText(text: source, size: size).frame(maxWidth:820, alignment:.leading)
             } else if streaming || !automatic {
-                Text(verbatim: source)
+                Text(verbatim: source).frame(maxWidth:820,alignment:.leading)
             } else {
                 if let cached = layout?.prepared(source,size:size) {
                     AnswerBody(source:source,format:cached)
@@ -152,7 +153,6 @@ private struct AnswerParagraph: View {
             }
         }
         .font(.system(size: CGFloat(size)))
-        .frame(maxWidth: 820, alignment:.leading)
         .environment(\.openURL, answerLink)
     }
 }
@@ -192,15 +192,15 @@ struct AnswerBody: View {
 
     var body: some View {
         switch format {
-        case .plain: Text(verbatim: source)
-        case .rich(let text): Text(text)
+        case .plain: Text(verbatim: source).frame(maxWidth:820,alignment:.leading)
+        case .rich(let text): Text(text).frame(maxWidth:820,alignment:.leading)
         case .code(let code):
             CodePanel(language:"",code:code,highlight:nil)
         case .blocks(let blocks):
             VStack(alignment:.leading,spacing:10) {
                 ForEach(blocks.indices,id:\.self) { index in
                     switch blocks[index] {
-                    case .prose(let text): Text(text)
+                    case .prose(let text): Text(text).frame(maxWidth:820,alignment:.leading)
                     case .code(let language,let code,let style):
                         CodePanel(language:language,code:code,highlight:style)
                     case .diagram(let graph,let raw):
@@ -228,10 +228,12 @@ struct AnswerBody: View {
 private struct CopyCode: View {
     let code:String
     var body: some View {
-        Button("Copy code") {
+        Button {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(code,forType:.string)
-        }
+        } label: {
+            Label("Copy code",systemImage:"doc.on.doc")
+        }.help("Copy code")
     }
 }
 
@@ -245,13 +247,13 @@ private struct CodePanel: View {
                 HStack {
                     Text(verbatim:language).lineLimit(1)
                     Spacer()
-                    CopyCode(code:code).buttonStyle(.link)
+                    CopyCode(code:code).labelStyle(.iconOnly).buttonStyle(.borderless)
                 }.font(.caption).foregroundStyle(.secondary)
             }
             (highlight.map { Text($0) } ?? Text(verbatim:code)).monospaced()
         }.padding(10)
             .frame(maxWidth:.infinity,alignment:.leading)
-            .background(Color.primary.opacity(0.055),in:.rect(cornerRadius:9))
+            .background(Color.primary.opacity(0.04),in:.rect(cornerRadius:9))
             .contextMenu { CopyCode(code:code) }
     }
 }

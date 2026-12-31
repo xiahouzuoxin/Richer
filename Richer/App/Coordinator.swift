@@ -36,6 +36,7 @@ final class Coordinator {
     private var navigation: Task<Void,Never>?
     @ObservationIgnored private var historyProbe: Task<Void,Never>?
     private var parked: UUID?
+    @ObservationIgnored lazy var notices = TaskNotices(owner:self)
     var attentionChanged: (() -> Void)?
     private var cooling: Task<Void,Never>?
 
@@ -146,6 +147,7 @@ final class Coordinator {
     }
 
     func stop() {
+        notices.stop()
         pressure?.cancel()
         pressure = nil
         captureTask?.cancel()
@@ -158,25 +160,46 @@ final class Coordinator {
     }
 
     private(set) var completedInBackground: UUID?
-    func resumeLastTask() {
-        if let id = completedInBackground, let context = modelContainer?.mainContext {
+    func isViewing(_ id: UUID) -> Bool {
+        guard let vm = inputController.viewModel, vm.session.chat.id == id,
+              let window = (inputController.window as NSWindow?) ?? inputController.panel else { return false }
+        // The nonactivating floating panel can be key while another app is active.
+        return window.isKeyWindow && window.isVisible && !window.isMiniaturized &&
+            window.occlusionState.contains(.visible)
+    }
+
+    func viewed(_ id: UUID) {
+        notices.clear(id)
+        if completedInBackground == id {
+            completedInBackground = nil
+            attentionChanged?()
+        }
+    }
+
+    func returnToChat(_ id: UUID) {
+        guard let context = modelContainer?.mainContext else { return }
+        if let current = inputController.viewModel, current.session.chat.id == id {
+            openInputWindow(transferred:current,returning:true)
+        } else if let vm = liveSessions.first(where:{ $0.session.chat.id == id }) {
+            select(vm)
+        } else {
             Task { [weak self] in
                 guard let self else { return }
                 do {
-                    if let current = self.inputController.viewModel, current.session.chat.id == id {
-                        self.openInputWindow(transferred:current,returning:true)
-                    } else if let vm = self.liveSessions.first(where:{ $0.session.chat.id == id }) {
-                        self.select(vm)
-                    } else if let entry = try context.fetch(FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == id })).first {
+                    if let entry = try context.fetch(FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == id })).first {
                         try await self.resume(entry)
-                    } else {
-                        self.completedInBackground = nil
-                        self.attentionChanged?()
-                        self.openHistoryWindow()
+                        return
                     }
-                }
-                catch { self.openHistoryWindow() }
+                } catch {}
+                self.viewed(id)
+                self.openHistoryWindow()
             }
+        }
+    }
+
+    func resumeLastTask() {
+        if let id = completedInBackground {
+            returnToChat(id)
         } else if let vm = inputController.viewModel {
             if case .blank = slot(vm) { navigate(older:true) }
             else { openInputWindow(transferred:vm,returning:true) }
@@ -448,14 +471,12 @@ final class Coordinator {
         return (try? context.fetch(query).isEmpty) == false
     }
 
-    private func configureNavigation(_ vm: InputViewModel) {
-        vm.pluginHost = self
-        vm.session.didFinish = { [weak self, weak vm] in
+    func bindTaskEvents(_ vm: InputViewModel) {
+        vm.session.didFinish = { [weak self, weak vm] completed in
             guard let self, let vm else { return }
-            if !vm.session.chat.turns.isEmpty && vm.session.error == nil &&
-                (self.inputController.viewModel !== vm ||
-                 (self.inputController.panel?.isVisible != true && self.inputController.window?.isVisible != true)) {
+            if completed, let turn = vm.session.chat.turns.last, !self.isViewing(vm.session.chat.id) {
                 self.completedInBackground = vm.session.chat.id
+                self.notices.post(.init(vm.session.chat.id, .completion, turn.id))
             }
             self.compact(vm)
             if vm.session.temporary {
@@ -468,7 +489,21 @@ final class Coordinator {
             }
             self.attentionChanged?()
         }
-        vm.session.grantChanged = { [weak self] in self?.attentionChanged?() }
+        vm.session.grantChanged = { [weak self, weak vm] in
+            guard let self, let vm else { return }
+            let id = vm.session.chat.id
+            if let grant = vm.session.grant {
+                self.notices.post(.init(id, .approval, grant.id))
+            } else {
+                self.notices.clear(id, kind:.approval)
+            }
+            self.attentionChanged?()
+        }
+    }
+
+    private func configureNavigation(_ vm: InputViewModel) {
+        vm.pluginHost = self
+        bindTaskEvents(vm)
         vm.onScreenshot = { [weak self] in self?.captureAttachment() }
         vm.onCaptions = { [weak self] in self?.openCaptionBar() }
         vm.caption = { [weak self] in self?.captionController.viewModel }
@@ -672,10 +707,6 @@ final class Coordinator {
             vm.session.override = agent
         }
         if let text = prefilledText { vm.inputText += (vm.inputText.isEmpty ? "" : "\n") + text }
-        if completedInBackground == vm.session.chat.id {
-            completedInBackground = nil
-            attentionChanged?()
-        }
         configureNavigation(vm)
         if HistoryWriter.offline { vm.session.temporary = true }
         inputController.show(
@@ -683,6 +714,7 @@ final class Coordinator {
             onOpenHistory: { [weak self] in self?.openHistoryWindow() })
         if vm.session.temporary { vm.temporaryLastUse = .now }
         if leavingTemporary || vm.session.temporary { trimTemporaryChats() }
+        if !updateDetail || isViewing(vm.session.chat.id) { viewed(vm.session.chat.id) }
         events.emitEvent("Panel presented")
     }
 
@@ -751,6 +783,7 @@ final class Coordinator {
         let targets = liveSessions.filter { ids.contains($0.session.chat.id) && $0.canDiscardTemporary }
         guard !targets.isEmpty else { return }
         let removed = Set(targets.map { $0.session.chat.id })
+        for id in removed { notices.clear(id) }
         func matches(_ slot:TaskSlot) -> Bool {
             if case .draft(let vm) = slot { return removed.contains(vm.session.chat.id) }
             return false

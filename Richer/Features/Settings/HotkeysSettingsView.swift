@@ -26,6 +26,9 @@ struct HotkeysSettingsView: View {
                 group("Chat shortcuts") {
                     shortcut("Search actions or chats", "⌘K")
                     shortcut("Find in chat", "⌘F")
+                    shortcut("Increase chat text size", "⌘+")
+                    shortcut("Decrease chat text size", "⌘−")
+                    shortcut("Match interface size", "⌘0")
                     shortcut("Send message", "↩")
                     shortcut("Insert a new line", "⇧↩")
                     shortcut("Choose a plugin", "/  ·  $")
@@ -70,7 +73,7 @@ struct HotkeysSettingsView: View {
     private func group<Content:View>(_ title:LocalizedStringKey,
                                      @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment:.leading,spacing:8) {
-            Text(title).font(.headline).padding(.leading,4)
+            Text(title).interfaceFont(.headline).padding(.leading,4)
             VStack(spacing:8, content:content)
                 .padding(12).background(.quaternary.opacity(0.5),in:.rect(cornerRadius:10))
         }

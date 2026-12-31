@@ -79,7 +79,7 @@ struct SkillInstaller: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Install plugin", systemImage: "square.and.arrow.down").font(.title2.bold())
+            Label("Install plugin", systemImage: "square.and.arrow.down").interfaceFont(.title2).bold()
             HStack {
                 TextField("GitHub folder or SKILL.md URL", text: Binding(get: { link }, set: { link = $0; preview = nil; error = "" }))
                 Button("Preview") {
@@ -94,8 +94,8 @@ struct SkillInstaller: View {
             if job != nil { ProgressView().controlSize(.small) }
             if !error.isEmpty { Text(verbatim: error).foregroundStyle(.red) }
             if let preview {
-                Text(verbatim: preview.name).font(.headline)
-                Text(verbatim: preview.origin ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(verbatim: preview.name).interfaceFont(.headline)
+                Text(verbatim: preview.origin ?? "").interfaceFont(.caption).foregroundStyle(.secondary).lineLimit(2)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(verbatim: preview.summary ?? "")
@@ -106,7 +106,7 @@ struct SkillInstaller: View {
                 }.frame(height: 215).background(.quaternary, in: .rect(cornerRadius: 8))
             }
             Text("Only SKILL.md is imported. Review the instructions before installing. Scripts and linked files are not loaded. No tools are granted.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .interfaceFont(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)

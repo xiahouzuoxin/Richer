@@ -60,7 +60,7 @@ struct PluginImportView: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
-            Text("Import MCP connections").font(.headline)
+            Text("Import MCP connections").interfaceFont(.headline)
             HStack {
                 TextField("HTTPS link to mcp.json",text:$link)
                     .onChange(of:link) { entries = []; failure = "" }
@@ -86,7 +86,7 @@ struct PluginImportView: View {
                 }.frame(maxHeight:230)
             }
             Text("Review each address. Imported tools use your approval settings. Existing connections are preserved.")
-                .font(.callout).foregroundStyle(.secondary)
+                .interfaceFont(.callout).foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)

@@ -3,7 +3,9 @@ import SwiftData
 import SwiftUI
 
 struct PopupView: View {
-    @AppStorage(ChatText.sizeKey) private var answerSize = ChatText.defaultSize
+    @AppStorage(InterfaceSize.key) private var interface = InterfaceSize.standard
+    @AppStorage(ChatText.sizeKey) private var customSize: Int?
+    private var answerSize: Int { interface.chatSize(customSize) }
     @AppStorage("richer.markdown") private var automatic = true
     @Bindable var viewModel: PopupViewModel
     @Environment(\.modelContext) private var modelContext
@@ -56,7 +58,7 @@ struct PopupView: View {
                     }
                 }
             } label: {
-                Label(title(viewModel.intent), systemImage: symbol(viewModel.intent)).font(.headline)
+                Label(title(viewModel.intent), systemImage: symbol(viewModel.intent)).interfaceFont(.headline)
             }.menuStyle(.borderlessButton).fixedSize()
             if viewModel.isStreaming { ProgressView().controlSize(.small) }
             Spacer()
@@ -197,7 +199,7 @@ struct PopupView: View {
     private func errorSection(_ error: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(error, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
+                .interfaceFont(.caption)
                 .foregroundStyle(.orange)
             if error
                 == String(
@@ -218,7 +220,7 @@ struct PopupView: View {
     @ViewBuilder
     private var textResultSection: some View {
         Text(resultLabel)
-            .font(.caption)
+            .interfaceFont(.caption)
             .foregroundStyle(.secondary)
         ScrollView {
             AnswerContent(answer: viewModel.result.streamingText, images: viewModel.session.pictures,

@@ -173,10 +173,31 @@ import SwiftData
         let answer = "### 🎬 [打开加速度动态演示（点击查看）](加速度.html)"
         let parsed = MarkdownAnswer.parse(answer,size:16)!
         let url = parsed.runs.compactMap(\.link).first!
-        let expected = OutputLink.Target.browser(file.standardizedFileURL)
+        let expected = OutputLink.Target.document(file.standardizedFileURL)
         precondition(OutputLink.target(url,folder:folder) == expected)
         precondition(OutputLink.target(file,folder:folder) == expected)
         precondition(OutputLink.target(file,folder:nil) == .finder(file.standardizedFileURL))
+        let event = folder.appendingPathComponent("出游提醒.ics")
+        try Data("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".utf8).write(to:event)
+        for link in [event.lastPathComponent, "file://" + event.path, event.absoluteString] {
+            let calendar = MarkdownAnswer.parse("[Import](\(link))",size:16)!
+            let destination = calendar.runs.compactMap(\.link).first!
+            precondition(OutputLink.target(destination,folder:folder) == .document(event.standardizedFileURL))
+        }
+        precondition(OutputLink.target(event,folder:nil) == .finder(event.standardizedFileURL))
+        let shortcut = folder.appendingPathComponent("alias.ics")
+        try fm.createSymbolicLink(at:shortcut,withDestinationURL:event)
+        precondition(OutputLink.target(shortcut,folder:folder) == .unavailable)
+        for ext in ["PDF", "png", "docx", "csv", "command", "sh", "app", "pkg", "unknown"] {
+            let document = folder.appendingPathComponent("file." + ext)
+            try Data("fixture".utf8).write(to:document)
+            let verified = document.standardizedFileURL
+            let safe = ["PDF", "png", "docx", "csv"].contains(ext)
+            precondition(OutputLink.target(document,folder:folder) == (safe ? .document(verified) : .finder(verified)))
+            try fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:document.path)
+            precondition(OutputLink.target(document,folder:folder) == .finder(verified))
+        }
+        print("PASS: default document handler, Unicode paths, executable and unknown format fallback")
         let alias = folder.appendingPathComponent("alias.html")
         try fm.createSymbolicLink(at:alias,withDestinationURL:file)
         for path in ["alias.html","%2E%2E/escape.html","sub/%2e%2e/escape.html","//example.org/f","file://remote/f","missing.html","javascript:bad"] {
@@ -396,7 +417,7 @@ import SwiftData
                     WindowControls(viewModel:vm,dropping:false,onPinChanged:{ _ in }).equatable()
                 })
                 let size = bar.fittingSize
-                let buttons = standard ? 4 : 5
+                let buttons = standard ? 3 : 5
                 precondition(size.height == 26 && size.width >= CGFloat(buttons * 26), "Toolbar wrapped: \(size)")
             }
         }

@@ -54,10 +54,20 @@ extension NSWindow {
 
 final class ChatWindow: NSWindow, ChatEditorWindow {
     convenience init(contentRect: NSRect) {
-        self.init(contentRect: contentRect, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+        self.init(contentRect: contentRect, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                   backing: .buffered, defer: false)
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        titlebarSeparatorStyle = .none
         AppAppearance.applySolidBackground(to: self)
     }
+
+    // Match the center of the system controls without repositioning AppKit buttons.
+    lazy var toolbarInset: CGFloat = {
+        guard let button = standardWindowButton(.zoomButton), button.window === self else { return 3 }
+        let center = frame.height - button.convert(button.bounds, to: nil).midY
+        return max(0, center - InputView.toolbarHeight / 2)
+    }()
 
     weak var owner: InputWindowController?
     weak var commandAnchor: CommandAnchor?
@@ -65,7 +75,7 @@ final class ChatWindow: NSWindow, ChatEditorWindow {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased()
         if attachedSheet == nil {
-            if commandAnchor?.handle(event) == true { return true }
+            if ChatZoom.handle(event, in: self) || commandAnchor?.handle(event) == true { return true }
             if flags == .command && key == "n" { owner?.viewModel?.newTask?(); return true }
             if flags == .command && key == "w" { performClose(nil); return true }
             if flags == .command && key == "m" { miniaturize(nil); return true }
@@ -96,7 +106,28 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     let browser = SidebarState()
     private var afterFullScreen: (() -> Void)?
     private var placement: (point:NSPoint, frame:NSRect)?
-    private var floatingSize = NSSize(width: 660, height: 170)
+    private static let initialPanelSize = NSSize(width:660,height:170)
+    private var floatingSize = InputWindowController.initialPanelSize
+    private var floatingChat: UUID?
+
+    // Window reuse and conversation reuse are independent. Reset both axes
+    // before presentation, even when SwiftUI reuses an unchanged editor.
+    private func preparePanelSize(for vm:InputViewModel) {
+        let chat = vm.session.chat
+        guard floatingChat != chat.id else { return }
+        floatingChat = chat.id
+        guard chat.turns.isEmpty, chat.pending == nil, !vm.executing else { return }
+        floatingSize = Self.initialPanelSize
+        guard let shell = panel ?? retiredPanel, shell.frame.size != floatingSize else { return }
+        var rect = shell.frame
+        rect.origin.y = rect.maxY - floatingSize.height
+        rect.size = floatingSize
+        if let anchor = placement, shell.frame == anchor.frame, let screen = shell.screen {
+            rect = FloatingPlacement.frame(at:anchor.point,size:floatingSize,in:screen.visibleFrame)
+            placement = (anchor.point,rect)
+        }
+        shell.setFrame(rect,display:shell.isVisible)
+    }
     // Sample only on departure. No wheel listener or per-frame preferences.
     private var positions: [(id: UUID, fraction: CGFloat)] = []
     private func transcript(in view:NSView) -> NSScrollView? {
@@ -187,7 +218,10 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         relief?.cancel()
         relief = nil
         viewModel.session.presentationHidden = false
-        if host != nil && self.viewModel === viewModel { return }
+        if host != nil && self.viewModel === viewModel {
+            if panel != nil { preparePanelSize(for:viewModel) }
+            return
+        }
         if let previous = self.viewModel, previous !== viewModel {
             previous.session.presentationHidden = true
             previous.discardPresentationCache()
@@ -209,12 +243,13 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         }
         viewModel.resize = { [weak self] height in
             guard let self else { return }
-            self.floatingSize.height = height
-            guard let panel = self.panel, panel.frame.height != max(panel.minSize.height,height) else { return }
+            let target = max(Self.initialPanelSize.height, height)
+            self.floatingSize.height = target
+            guard let panel = self.panel, panel.frame.height != target else { return }
             guard let screen = panel.screen?.visibleFrame else { return }
             var frame = panel.frame
             let top = frame.maxY
-            frame.size.height = min(height,max(220,screen.height * 0.7),screen.height)
+            frame.size.height = min(target,max(220,screen.height * 0.7),screen.height)
             if let anchor = self.placement, anchor.frame == panel.frame {
                 frame = FloatingPlacement.frame(at:anchor.point,size:frame.size,in:screen)
                 if frame != panel.frame { panel.setFrame(frame,display:true) }
@@ -235,6 +270,8 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
 
         let hosting = NSHostingView(rootView: view)
         hosting.sizingOptions = []
+        if let window { viewModel.toolbarInset = window.toolbarInset }
+        viewModel.sidebarHidden = workspace != nil && sidebar?.superview == nil
         browser.current = viewModel
         if let workspace, let window {
             // A sidebar selection replaces only the detail. Never resign the
@@ -261,7 +298,8 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     }
 
     private func attachPanel() {
-        guard let host else { return }
+        guard let host, let viewModel else { return }
+        preparePanelSize(for:viewModel)
         let panel = panel ?? retiredPanel ?? InputPanel(contentRect: NSRect(origin:.zero, size:floatingSize))
         retiredPanel = nil
         panel.initialFirstResponder = nil
@@ -294,6 +332,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             if let editor = window?.initialFirstResponder { window?.makeFirstResponder(editor) }
             sidebar.removeFromSuperview()
         }
+        viewModel?.sidebarHidden = sidebar.superview == nil
         layoutPanes(workspace)
         workspace.needsDisplay = true
         workspace.window?.invalidateCursorRects(for:workspace)
@@ -385,6 +424,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     func attachWorkspace() {
         guard window == nil, panel == nil, let vm = viewModel, let host,
               let coordinator, let container = coordinator.modelContainer else { return }
+        vm.sidebarHidden = false
         vm.standard = true
         let win = ChatWindow(contentRect: NSRect(x:0,y:0,width:1000,height:720))
         win.level = .normal
@@ -400,6 +440,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         win.restoreVisibleFrame()
         let list = NSHostingView(rootView: SessionSidebar(state:browser).environment(coordinator).modelContainer(container))
         list.sizingOptions = []
+        list.safeAreaRegions = []
         let split = ChatSplitView(frame:win.contentView!.bounds)
         split.isVertical = true
         split.dividerStyle = .thin
@@ -407,6 +448,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         host.frame = split.bounds
         split.addSubview(host)
         win.contentView = split
+        vm.toolbarInset = win.toolbarInset
         workspace = split
         sidebar = list
         split.delegate = self
@@ -418,6 +460,8 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        if let key = notification.object as? NSWindow, key === window || key === panel,
+           let viewModel { coordinator?.viewed(viewModel.session.chat.id) }
         guard let window, window === notification.object as? NSWindow,
               let editor = window.firstResponder as? RicherInputTextView else { return }
         editor.inputContext?.invalidateCharacterCoordinates()

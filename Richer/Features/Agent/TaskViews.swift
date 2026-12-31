@@ -71,7 +71,7 @@ struct MaterialsBar: View {
             }
         if let problem = materials.items.first(where: { $0.error != nil || ($0.ready && !$0.usable) }) {
             Text(problem.name + " · " + (problem.error ?? String(localized: "No OCR text. Click to include image.")))
-                .font(.caption).foregroundStyle(.orange).lineLimit(1)
+                .interfaceFont(.caption).foregroundStyle(.orange).lineLimit(1)
         }
         if let notice = materials.notice {
             HStack {
@@ -96,7 +96,7 @@ struct MaterialPreview: View {
                 .title3.weight(.semibold))
             if let format = item.format {
                 Text(verbatim: format + " · " + ByteCountFormatter.string(fromByteCount: Int64(item.bytes), countStyle: .file))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .interfaceFont(.caption).foregroundStyle(.secondary)
             }
             if let error = item.error { Text(error).foregroundStyle(.orange) }
             if let jpeg = item.jpeg, let image = NSImage(data: jpeg) {
@@ -108,7 +108,7 @@ struct MaterialPreview: View {
                         set: { _ in materials.toggleImage(item.id) }))
             }
             if item.pages > 1 || item.type == "PDF" {
-                if !item.pageInfo.isEmpty { Text(verbatim:item.pageInfo).font(.caption).foregroundStyle(.secondary) }
+                if !item.pageInfo.isEmpty { Text(verbatim:item.pageInfo).interfaceFont(.caption).foregroundStyle(.secondary) }
                 HStack {
                     TextField("First page", value: $start, format: .number)
                     TextField("Last page", value: $end, format: .number)
@@ -364,6 +364,11 @@ struct TranscriptScroll: View, Equatable {
             }
             .onReceive(NotificationCenter.default.publisher(for: TranscriptLayout.pressure)) { _ in layout.purge() }
             .onDisappear { layout.purge() }
+            .onChange(of: session.reviewRequest) { _, id in
+                guard let id, session.grant?.id == id else { return }
+                nearEnd = true
+                scroll.scrollTo(end, anchor:.bottom)
+            }
             .onChange(of: session.chat.latestID) { _, id in
                 guard id != nil else { return }
                 nearEnd = true
@@ -417,13 +422,13 @@ private struct LiveExchange: View {
             if let error = session.error {
                 if error.utf8.count > 190 || error.contains("\n") {
                     DisclosureGroup {
-                        Text(verbatim:error).font(.callout).textSelection(.enabled)
+                        Text(verbatim:error).interfaceFont(.callout).textSelection(.enabled)
                     } label: {
                         Text(verbatim:String(error.prefix(190).prefix(while:{ !$0.isNewline }))).lineLimit(2)
                     }.foregroundStyle(.orange)
                 } else { Text(verbatim:error).foregroundStyle(.orange).textSelection(.enabled) }
             } else if session.status == "Stopped" {
-                Label("Stopped",systemImage:"stop.circle").font(.callout).foregroundStyle(.secondary)
+                Label("Stopped",systemImage:"stop.circle").interfaceFont(.callout).foregroundStyle(.secondary)
             }
             if let retry = session.retry, !session.running {
                 Button {
@@ -434,11 +439,11 @@ private struct LiveExchange: View {
             }
             if session.saveFailed {
                 Label("Chat not saved. Keep this window open or copy your answer.", systemImage:"exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
+                    .interfaceFont(.caption).foregroundStyle(.orange)
             }
             if session.needsReattachment && session.materials.items.isEmpty {
                 Label("Reattach files to use their original contents.",systemImage:"paperclip")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .interfaceFont(.caption).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth:.infinity,alignment:.leading)
@@ -521,7 +526,7 @@ struct SentAttachments: View {
         let groups = session.chat.turns.reversed().filter(\.hasSources)
         VStack(alignment:.leading,spacing:8) {
             HStack {
-                Text("Attachments").font(.headline)
+                Text("Attachments").interfaceFont(.headline)
                 Spacer()
                 Image(systemName:"info.circle").foregroundStyle(.secondary)
                     .help("Removing an attachment excludes it from future requests here. Original files and previous messages stay intact. External agents keep their own history.")
@@ -530,7 +535,7 @@ struct SentAttachments: View {
                 if groups.count > 1 {
                     Divider()
                     Text(verbatim:turn.question.isEmpty ? turn.attribution : turn.question)
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .interfaceFont(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 QuestionFiles(turn:turn,managing:true)
             }
@@ -567,16 +572,16 @@ private struct QuestionFiles: View {
             if managing {
                 Spacer()
                 if let source {
-                    if !content { Text("File name only").font(.caption).foregroundStyle(.secondary) }
+                    if !content { Text("File name only").interfaceFont(.caption).foregroundStyle(.secondary) }
                     RemoveAttachmentAction(turnID:turn.id,source:source)
                         .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
                         .frame(width:22,height:22).help("Remove from context")
                 } else {
-                    Text("Removed from context").font(.caption).foregroundStyle(.secondary)
+                    Text("Removed from context").interfaceFont(.caption).foregroundStyle(.secondary)
                 }
             }
         }
-        .font(managing ? .callout : .caption)
+        .interfaceFont(managing ? .callout : .caption)
         .contextMenu {
             if let source { RemoveAttachmentAction(turnID:turn.id,source:source) }
             if let path {
@@ -599,7 +604,7 @@ private struct QuestionFiles: View {
                 } else {
                     ConversationPicture(data:input.data,input:true,localPath:input.localPath,
                                         removal:RemoveAttachmentAction(turnID:turn.id,source:.image(i)))
-                    if input.ocrOnly { Text("OCR only").font(.caption).foregroundStyle(.secondary) }
+                    if input.ocrOnly { Text("OCR only").interfaceFont(.caption).foregroundStyle(.secondary) }
                 }
             }
         }
@@ -613,7 +618,7 @@ private struct QuestionFiles: View {
             ForEach(turn.references ?? []) { link in
                 Button { vm.openReference(link.id) } label: {
                     Label(link.title,systemImage:"bubble.left").lineLimit(1)
-                }.buttonStyle(.link).font(.caption)
+                }.buttonStyle(.link).interfaceFont(.caption)
             }
         }
         ForEach(0..<(turn.attachments.count - saved.count),id:\.self) { i in
@@ -684,7 +689,7 @@ struct AnswerActions: View {
     }
 
     var body: some View {
-        HStack(spacing:10) {
+        HStack(spacing:6) {
             if !answer.isEmpty {
                 Button {
                     copyAnswer()
@@ -710,10 +715,11 @@ struct AnswerActions: View {
                 ReplyMenu(turn:turn,answer:answer,copyAnswer:copyAnswer)
             }
             if let detail {
-                Text(verbatim: detail).font(.caption).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: detail).interfaceFont(.caption).lineLimit(1).truncationMode(.middle)
                     .help(detail + (usage.map { "\n" + $0.summary } ?? "")).accessibilityLabel(Text(verbatim: detail))
             }
-        }.labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
+        }.labelStyle(.iconOnly).buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
     }
 }
 
@@ -837,7 +843,7 @@ private struct RecordedTools: View {
                     }.frame(maxWidth:.infinity,alignment:.leading)
                 }
             }
-        }.font(.caption).foregroundStyle(.secondary)
+        }.interfaceFont(.caption).foregroundStyle(.secondary)
     }
 }
 
@@ -868,7 +874,7 @@ private struct ChatSources: View {
                 } label: { Text("More chats…") }
                 .menuStyle(.borderlessButton).fixedSize()
             }
-        }.font(.callout)
+        }.interfaceFont(.callout)
     }
 }
 
@@ -892,7 +898,7 @@ private struct ChatExchange: View {
                     NSWorkspace.shared.activateFileViewerSelecting([folder])
                 } label: {
                     Label("Show temporary folder in Finder",systemImage:"folder")
-                }.buttonStyle(.link).font(.callout)
+                }.buttonStyle(.link).interfaceFont(.callout)
             }
             AnswerActions(answer:turn.answer,turn:turn,showActions:latest || turn.skillID == "refine")
         }
@@ -931,7 +937,7 @@ struct SendReview: View {
     var send: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Request preview", systemImage: "doc.text.magnifyingglass").font(.title2.weight(.semibold))
+            Label("Request preview", systemImage: "doc.text.magnifyingglass").interfaceFont(.title2).fontWeight(.semibold)
             if plan.batches > 0 {
                 Text("This document needs multiple requests.")
             } else if session.requiresReview(plan) {
@@ -974,8 +980,8 @@ struct AgentProgress: View {
             ProgressView().controlSize(.small).accessibilityHidden(true)
             Text(verbatim:session.activityTitle).lineLimit(2)
                 .accessibilityIdentifier("turn.activity")
-            Text(session.startedAt,style:.timer).monospacedDigit().fixedSize().font(.caption)
-        }.font(.callout).foregroundStyle(.secondary)
+            Text(session.startedAt,style:.timer).monospacedDigit().fixedSize().interfaceFont(.caption)
+        }.interfaceFont(.callout).foregroundStyle(.secondary)
     }
 
     var body: some View {
@@ -993,12 +999,12 @@ struct AgentProgress: View {
                                 Text(verbatim:session.progressDetail)
                             }
                         }
-                        .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        .interfaceFont(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                         .frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6)
                     }
                 } label: { indicator }
                 if !expanded, let latest = session.steps.last, latest != session.activityTitle {
-                    Text(verbatim:latest).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim:latest).interfaceFont(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
             }
         }

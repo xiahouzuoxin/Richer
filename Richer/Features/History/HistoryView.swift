@@ -34,7 +34,7 @@ private struct TemporaryChatLimit: View {
                 Stepper("Temporary chat limit",value:Binding(
                     get:{ coordinator.temporaryLimit }, set:{ change($0) }
                 ),in:Coordinator.temporaryRange).labelsHidden()
-                Text("Max 20").font(.caption).foregroundStyle(.secondary).fixedSize().padding(.leading,3)
+                Text("Max 20").interfaceFont(.caption).foregroundStyle(.secondary).fixedSize().padding(.leading,3)
             }
         }
         .onAppear { text = String(coordinator.temporaryLimit) }
@@ -73,7 +73,7 @@ struct HistoryPreferences: View {
                 Toggle("Save chat history", isOn:$save)
                 Toggle("Start new chats in temporary mode", isOn: $temporaryByDefault).disabled(!save)
                 Text(save ? "Applies to both windows. Choose Save chat to keep a temporary chat." : "All new chats are temporary while history is off. Existing chats are kept.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .interfaceFont(.caption).foregroundStyle(.secondary)
                 TemporaryChatLimit(coordinator:coordinator)
                 Toggle("Save chats that use MCP tools", isOn:$tools).disabled(!save)
                 Toggle("Keep compressed copies of attached images", isOn:$images).disabled(!save)
@@ -194,6 +194,8 @@ struct SessionSummary: Identifiable, Sendable {
 }
 
 struct SessionSidebar: View {
+    @AppStorage(InterfaceSize.key) private var interface = InterfaceSize.standard
+    @AppStorage("richer.accent") private var accent = AccentChoice.automatic
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
     let state: SidebarState
     @Environment(Coordinator.self) private var coordinator
@@ -218,6 +220,8 @@ struct SessionSidebar: View {
     @State private var removing = Set<UUID>()
     @State private var rename: UUID?
     @State private var failure: String?
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var focused: Bool
     private struct Load: Equatable { let query: String; let limit, revision: Int; let submissions: Int }
     // Filter transient titles in memory only. Never index a temporary transcript.
@@ -241,31 +245,45 @@ struct SessionSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button { coordinator.openInputWindow() } label: { Label("New task",systemImage:"square.and.pencil") }
-                Spacer()
-                Button(choosing ? "Done" : "Select") { choosing.toggle(); marked.removeAll() }
-                    .disabled(!removing.isEmpty)
-                Menu {
-                    Picker("Group by",selection:$agents) {
-                        Text("Agent").tag(true)
-                        Text("Date").tag(false)
-                    }
-                } label: { Image(systemName:"line.3.horizontal.decrease.circle") }
-                .menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden).help("Group by")
-            }.buttonStyle(.borderless).padding(.horizontal,14).padding(.vertical,compact ? 8 : 12)
-            HStack(spacing:5) {
-                Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search chats",text:$query).textFieldStyle(.plain).focused($focused)
-                    .onSubmit {
-                        if loadedQuery == query {
-                            if let id = firstMatch { select(id) }
-                        } else { submittedQuery = query; submissions += 1 }
-                    }
-                if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain)
+            HStack(spacing:6) {
+                Spacer(minLength:78)
+                InputView.iconButton(systemName:"square.and.pencil",help:"New task") {
+                    coordinator.openInputWindow()
+                }.disabled(state.current?.isRecording == true)
+                InputView.iconButton(systemName:"sidebar.left",help:"Toggle sidebar") {
+                    coordinator.inputController.toggleSidebar()
                 }
-            }.padding(7).background(Color.primary.opacity(0.055),in:.rect(cornerRadius:8)).padding(.horizontal,10)
+            }.frame(height: InputView.toolbarHeight).padding(.horizontal,12)
+                .padding(.top,state.current?.toolbarInset ?? 3).padding(.bottom,compact ? 9 : 13)
+            HStack(spacing:6) {
+                HStack(spacing:5) {
+                    Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search chats",text:$query).textFieldStyle(.plain).focused($focused)
+                        .onSubmit {
+                            if loadedQuery == query {
+                                if let id = firstMatch { select(id) }
+                            } else { submittedQuery = query; submissions += 1 }
+                        }
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain)
+                    }
+                }.padding(6).background(palette.control,in:.rect(cornerRadius:8))
+                    .overlay(RoundedRectangle(cornerRadius:8).stroke(focused ? Color.accentColor : .clear,lineWidth:1))
+
+                if choosing {
+                    Button("Done") { choosing = false; marked.removeAll() }.buttonStyle(.borderless)
+                } else {
+                    Menu {
+                        Button("Select") { choosing = true; marked.removeAll() }.disabled(!removing.isEmpty)
+                        Divider()
+                        Picker("Group by",selection:$agents) {
+                            Text("Agent").tag(true)
+                            Text("Date").tag(false)
+                        }
+                    } label: { Image(systemName:"line.3.horizontal.decrease.circle") }
+                    .menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden).help("Group by")
+                }
+            }.padding(.horizontal,10).padding(.bottom,4)
             // Native single selection keeps arrows, type selection, and scrolling
             // in the sidebar even while a large transcript is being decoded.
             List(selection: Binding<UUID?>(
@@ -284,7 +302,7 @@ struct SessionSidebar: View {
                 ForEach(orderedGroups(groups),id:\.self) { key in
                     Section(isExpanded:expanded(key)) {
                         ForEach(groups[key] ?? []) { row in item(row) }
-                    } header: { Text(verbatim:key).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                    } header: { sectionHeading(Text(verbatim:key)) }
                 }
                 if loadedQuery == query && rows.count > limit {
                     Button("Load more chats") { limit += 30 }.buttonStyle(.link).selectionDisabled()
@@ -319,8 +337,8 @@ struct SessionSidebar: View {
         }
         .background(palette.sidebar)
         .overlay(alignment:.trailing) {
-            Color.primary.opacity(0.085).frame(width:1).allowsHitTesting(false)
-        }.richerTheme()
+            palette.rule.frame(width:1 / displayScale).allowsHitTesting(false)
+        }.richerTheme(palette,accent:accent,interface:interface)
         .task(id:removing) { [ids = removing] in
             guard !ids.isEmpty else { return }
             do {
@@ -466,6 +484,12 @@ struct SessionSidebar: View {
     private func orderedGroups(_ groups: [String:[SessionSummary]]) -> [String] {
         groups.keys.sorted { (groups[$0]?.first?.pinnedAtOrDate ?? .distantPast) > (groups[$1]?.first?.pinnedAtOrDate ?? .distantPast) }
     }
+    private func sectionHeading(_ title:Text) -> some View {
+        title.font(interface.sectionTitle).foregroundStyle(palette.heading)
+            .padding(.top,7).padding(.bottom,4).accessibilityAddTraits(.isHeader)
+            .background(HistorySelectionStyle(native:contrast == .increased).allowsHitTesting(false))
+    }
+
     @ViewBuilder private func liveGroup(_ title:LocalizedStringKey, _ chats:[InputViewModel]) -> some View {
         if !chats.isEmpty {
             Section {
@@ -473,9 +497,10 @@ struct SessionSidebar: View {
                     LiveChatLabel(vm:vm, savedTitle: rows.first { $0.id == vm.session.chat.id }?.title)
                         .frame(maxWidth:.infinity,minHeight:compact ? 25 : 31,alignment:.leading)
                         .contentShape(Rectangle())
+                        .modifier(HistoryHighlight(selected:(pendingID ?? state.selected) == vm.session.chat.id))
                         .tag(vm.session.chat.id)
                 }
-            } header: { Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+            } header: { sectionHeading(Text(title)) }
         }
     }
 
@@ -519,14 +544,16 @@ struct SessionSidebar: View {
                 })).toggleStyle(.checkbox).labelsHidden()
             }
             VStack(alignment:.leading,spacing:2) {
-                (query.isEmpty ? Text(verbatim:row.title) : Text(highlighted(row.title))).lineLimit(1)
+                (query.isEmpty ? Text(verbatim:row.title) : Text(highlighted(row.title))).interfaceFont(.body).lineLimit(1)
                 if !query.isEmpty, let snippet = row.snippet {
-                    Text(highlighted(snippet)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(highlighted(snippet)).interfaceFont(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
         }
         .frame(maxWidth:.infinity,minHeight:compact ? 25 : 31,alignment:.leading)
-        .contentShape(Rectangle()).tag(row.id)
+        .contentShape(Rectangle())
+        .modifier(HistoryHighlight(selected:(pendingID ?? state.selected) == row.id))
+        .tag(row.id)
         .help((AgentEngine(rawValue:row.agent)?.title ?? "Richer") + " · " + row.title)
     }
 
@@ -550,6 +577,58 @@ private extension View {
     @ViewBuilder func activateHistoryOnClick() -> some View {
         if #available(macOS 15, *) { allowsWindowActivationEvents(true) }
         else { self }
+    }
+}
+
+// Keep AppKit's selection, focus, type-ahead and scrolling. Only replace the
+// selection fill, and only in this list. High contrast uses native highlighting.
+private struct HistorySelectionStyle: NSViewRepresentable {
+    var native: Bool
+    final class Anchor: NSView {
+        var native = false
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+        }
+        func apply() {
+            var parent = superview
+            while let view = parent {
+                if let table = view as? NSTableView {
+                    let style: NSTableView.SelectionHighlightStyle = native ? .regular : .none
+                    if table.selectionHighlightStyle != style { table.selectionHighlightStyle = style }
+                    return
+                }
+                parent = view.superview
+            }
+        }
+    }
+    func makeNSView(context:Context) -> Anchor { Anchor() }
+    func updateNSView(_ view:Anchor,context:Context) {
+        view.native = native
+        view.apply()
+    }
+}
+
+private struct HistoryHighlight: ViewModifier {
+    let selected: Bool
+    @Environment(\.richerInk) private var ink
+    @Environment(\.controlActiveState) private var active
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var over = false
+    @ViewBuilder func body(content:Content) -> some View {
+        if contrast == .increased {
+            content
+        } else {
+            let fill = active == .inactive ? ink.opacity(0.09) : Color.accentColor.opacity(0.14)
+            content.foregroundStyle(ink)
+                .background {
+                    RoundedRectangle(cornerRadius:8,style:.continuous)
+                        .fill(selected ? fill : ink.opacity(over ? 0.05 : 0))
+                        .padding(.horizontal,-5).padding(.vertical,-3)
+                        .allowsHitTesting(false)
+                }
+                .onHover { over = $0 }
+        }
     }
 }
 

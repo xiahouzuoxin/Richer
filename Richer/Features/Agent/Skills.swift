@@ -224,24 +224,24 @@ struct SkillEditor: View {
                         Toggle("Allow agent access",isOn:dictionaryAccess).disabled(!item.enabled)
                     }
                     if let summary = item.summary { Text(verbatim: summary).foregroundStyle(.secondary) }
-                    if let origin = item.origin { Text(verbatim: origin).font(.caption).textSelection(.enabled) }
-                    if let hint = item.compatibility { Text(verbatim: hint).font(.caption) }
+                    if let origin = item.origin { Text(verbatim: origin).interfaceFont(.caption).textSelection(.enabled) }
+                    if let hint = item.compatibility { Text(verbatim: hint).interfaceFont(.caption) }
                 } header: {
                     Label(
                         item.name.isEmpty ? String(localized: "New plugin") : item.displayName,
                         systemImage: item.symbol
                     )
-                    .font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                    .interfaceFont(.title3).fontWeight(.semibold).foregroundStyle(.primary)
                 }
                 if item.id != "dictionary" {
                     Section("Prompt") {
                         if item.id == "translate" {
-                            Text("Use {{targetLanguage}} for the selected or detected target.").font(.caption)
+                            Text("Use {{targetLanguage}} for the selected or detected target.").interfaceFont(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        Text("Instructions · {{input}} and {{materials}}").font(.caption).foregroundStyle(
+                        Text("Instructions · {{input}} and {{materials}}").interfaceFont(.caption).foregroundStyle(
                             .secondary)
-                        TextEditor(text: $item.instruction).frame(minHeight: 88).font(.body)
+                        TextEditor(text: $item.instruction).frame(minHeight: 88).interfaceFont(.body)
                             .scrollContentBackground(.hidden)
                     }
                     if item.id == "translate" {
@@ -251,7 +251,7 @@ struct SkillEditor: View {
                             Text(
                                 "If detected source matches the primary, Richer translates to the secondary instead."
                             )
-                            .font(.caption).foregroundStyle(.secondary)
+                            .interfaceFont(.caption).foregroundStyle(.secondary)
                         }
                     }
                     if item.id == "refine" {

@@ -359,7 +359,7 @@ enum OutputLink {
         return URL(fileURLWithPath:root(token),isDirectory:true)
     }
 
-    enum Target: Equatable { case browser(URL), finder(URL), unavailable }
+    enum Target: Equatable { case document(URL), finder(URL), unavailable }
 
     static func target(_ url: URL, folder: URL?) -> Target {
         guard url.scheme == nil || url.isFileURL, url.host?.isEmpty != false,
@@ -386,8 +386,19 @@ enum OutputLink {
               let attrs = try? FileManager.default.attributesOfItem(atPath:resolved.path),
               attrs[.type] as? FileAttributeType == .typeRegular,
               attrs[.referenceCount] as? Int == 1 else { return .unavailable }
-        return ["html","htm"].contains(resolved.pathExtension.lowercased()) ? .browser(resolved) : .finder(resolved)
+        // Restrict automatic handoff to ordinary documents. Launch Services
+        // chooses the user's app. Unknown formats and runnable files stay in Finder.
+        guard let mode = attrs[.posixPermissions] as? NSNumber, mode.intValue & 0o111 == 0,
+              documentExtensions.contains(resolved.pathExtension.lowercased()) else { return .finder(resolved) }
+        return .document(resolved)
     }
+
+    private static let documentExtensions: Set<String> = [
+        "html", "htm", "ics", "pdf", "txt", "md", "rtf", "csv", "tsv", "json",
+        "docx", "xlsx", "pptx", "pages", "numbers", "key", "odt", "ods", "odp",
+        "png", "jpg", "jpeg", "heic", "webp", "gif", "tif", "tiff", "svg",
+        "m4a", "mp3", "wav", "aiff", "flac", "mp4", "m4v", "mov", "webm"
+    ]
 
     @MainActor private static let shared = makeAction(folder:nil,turn:nil)
 
@@ -402,12 +413,10 @@ enum OutputLink {
             guard url.scheme == nil || url.isFileURL else { return .discarded }
             let directory = folder ?? turn.flatMap(restored)
             switch target(url,folder:directory) {
-            case .browser(let file):
-                if let browser = NSWorkspace.shared.urlForApplication(toOpen:URL(string:"https://example.com")!) {
-                    NSWorkspace.shared.open([file],withApplicationAt:browser,configuration:.init()) { _, error in
-                        if error != nil { DispatchQueue.main.async { NSWorkspace.shared.activateFileViewerSelecting([file]) } }
-                    }
-                } else { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+            case .document(let file):
+                if !NSWorkspace.shared.open(file) {
+                    NSWorkspace.shared.activateFileViewerSelecting([file])
+                }
             case .finder(let file):
                 NSWorkspace.shared.activateFileViewerSelecting([file])
             case .unavailable:

@@ -24,7 +24,7 @@ struct ProvidersSettingsView: View {
                             VStack(alignment: .leading) {
                                 Text(p.label).lineLimit(1).truncationMode(.tail).help(p.label)
                                 Text(p.kind.displayName)
-                                    .font(.caption).lineLimit(1).truncationMode(.middle).foregroundStyle(selectedID == p.id ? Color.white.opacity(0.86) : .secondary)
+                                    .interfaceFont(.caption).lineLimit(1).truncationMode(.middle).foregroundStyle(selectedID == p.id ? Color.white.opacity(0.86) : .secondary)
                             }
                         }
                         .settingsSelection(selectedID == p.id)
@@ -268,34 +268,34 @@ struct ProviderForm: View {
                     if draft.kind.isLLMKind {
                         if draft.kind == .kimiCode || draft.kind == .qwenPlan || draft.kind == .miniMaxPlan {
                             Text("Use your plan API key for interactive tasks. A regular API key uses separate billing.")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .interfaceFont(.caption).foregroundStyle(.secondary)
                         }
                         if draft.kind == .chatgpt, isEditing || chatGPTConnected {
                             HStack {
                                 Button("Refresh models") { runChatGPTAction(signIn: false) }.disabled(authBusy)
                                 if authBusy { ProgressView().controlSize(.small) }
                                 else if let models = draft.availableModels {
-                                    Text("\(models.count) models").font(.caption).foregroundStyle(.secondary)
+                                    Text("\(models.count) models").interfaceFont(.caption).foregroundStyle(.secondary)
                                 }
                             }
                         }
                         if !chatGPTStatus.isEmpty, draft.kind == .chatgpt {
-                            Text(chatGPTStatus).font(.caption).textSelection(.enabled)
+                            Text(chatGPTStatus).interfaceFont(.caption).textSelection(.enabled)
                         }
                     }
                     if isEditing && draft.kind.isLLMKind && draft.replacement.isEmpty && draft.pendingRegistration == nil,
                        store?.providers.first(where:{ $0.id == draft.id }) == draft.toConfig() {
                         Button("Choose default model in Agents → Richer…") {
                             SettingsNavigator.shared.show(.init(pane:.agents,agent:.richer),using:openSettings)
-                        }.buttonStyle(.link).font(.caption)
+                        }.buttonStyle(.link).interfaceFont(.caption)
                     }
                     if draft.kind.isLLMKind && !isEditing {
                         Text("After saving, choose your default model in Agents → Richer.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .interfaceFont(.caption).foregroundStyle(.secondary)
                     }
                     if let note = draft.kind.freeTierNote {
                         Label(note, systemImage: "gift")
-                            .font(.caption)
+                            .interfaceFont(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -315,19 +315,19 @@ struct ProviderForm: View {
                                 Button("Connect OpenRouter…") { connectOpenRouter() }.disabled(checking)
                             }
                             Text("Use your OpenRouter credits. Connect in your browser or enter an API key.")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .interfaceFont(.caption).foregroundStyle(.secondary)
                         }
                         SecureField("API key", text: apiKey).disabled(authBusy)
                         if isEditing && draft.canReuseKey {
-                            Text("Leave blank to keep the saved key.").font(.caption).foregroundStyle(.secondary)
+                            Text("Leave blank to keep the saved key.").interfaceFont(.caption).foregroundStyle(.secondary)
                         } else {
-                            Text("Stored in macOS Keychain.").font(.caption).foregroundStyle(.secondary)
+                            Text("Stored in macOS Keychain.").interfaceFont(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
             }.formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
             if !checkStatus.isEmpty {
-                Text(checkStatus).font(.caption).lineLimit(2).help(checkStatus)
+                Text(checkStatus).interfaceFont(.caption).lineLimit(2).help(checkStatus)
                     .padding(.horizontal, 16).padding(.bottom, 6)
             }
             Divider()
@@ -456,7 +456,7 @@ struct ProviderForm: View {
             Text(
                 "Use your eligible ChatGPT plan. No API key required. Usage is subject to your plan and app limits."
             )
-            .font(.caption).foregroundStyle(.secondary)
+            .interfaceFont(.caption).foregroundStyle(.secondary)
             if !chatGPTEmail.isEmpty { Label(chatGPTEmail, systemImage: "person.crop.circle") }
             VStack(alignment: .leading, spacing: 8) {
                 Button {
@@ -467,7 +467,7 @@ struct ProviderForm: View {
                 }.disabled(authBusy)
                 if isEditing {
                     Text("Sign in through your browser. Save to use the new login without opening the old Keychain entry.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .interfaceFont(.caption).foregroundStyle(.secondary)
                 }
                 if authBusy {
                     ProgressView().controlSize(.small)
@@ -600,15 +600,15 @@ struct ProviderForm: View {
                 Text(
                     "Lookup works without a token. Sign in to enable wordbook sync with your Eudic account."
                 )
-                .font(.caption).foregroundStyle(.secondary)
+                .interfaceFont(.caption).foregroundStyle(.secondary)
                 Link(
                     "How to find your token (my.eudic.net/OpenAPI)",
                     destination: URL(string: "https://my.eudic.net/OpenAPI/")!
                 )
-                .font(.caption)
+                .interfaceFont(.caption)
             }
             if isEditing {
-                Text("Leave blank to keep the saved key.").font(.caption).foregroundStyle(.secondary)
+                Text("Leave blank to keep the saved key.").interfaceFont(.caption).foregroundStyle(.secondary)
             }
             if draft.canReuseKey || !draft.replacement.isEmpty {
                 HStack(spacing: 8) {
@@ -622,11 +622,11 @@ struct ProviderForm: View {
                         ProgressView().controlSize(.mini)
                     case .ok(let names):
                         Label("OK · \(names.count) categories", systemImage: "checkmark.circle.fill")
-                            .font(.caption)
+                            .interfaceFont(.caption)
                             .foregroundStyle(.green)
                     case .failed(let message):
                         Label(message, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
+                            .interfaceFont(.caption)
                             .foregroundStyle(.orange)
                             .lineLimit(2)
                     }

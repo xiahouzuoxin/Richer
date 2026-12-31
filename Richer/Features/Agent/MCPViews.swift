@@ -30,7 +30,7 @@ private struct AuthenticationBadge: View {
         let (label,symbol,color) = appearance
         HStack(spacing:5) {
             Image(systemName:symbol).foregroundStyle(color)
-            if !compact { Text(verbatim:label).font(.caption) }
+            if !compact { Text(verbatim:label).interfaceFont(.caption) }
         }.accessibilityElement(children:.ignore).accessibilityLabel(Text(verbatim:label)).help(label)
     }
 }
@@ -101,7 +101,7 @@ struct PluginSettings: View {
                     VStack(alignment:.leading,spacing:3) {
                         Text(verbatim:title).fontWeight(.medium).lineLimit(1)
                         if let summary, !summary.isEmpty {
-                            Text(verbatim:summary).font(.caption).foregroundStyle(.secondary)
+                            Text(verbatim:summary).interfaceFont(.caption).foregroundStyle(.secondary)
                                 .lineLimit(1).truncationMode(.middle).help(summary)
                         }
                     }
@@ -172,7 +172,7 @@ struct PluginSettings: View {
                         .foregroundStyle(.secondary).textSelection(.enabled)
                 } header: {
                     Label(server.displayName,systemImage:icon(server))
-                        .font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                        .interfaceFont(.title3).fontWeight(.semibold).foregroundStyle(.primary)
                 }
                 if server.plugin == .richer {
                     Section {
@@ -231,13 +231,13 @@ struct PluginSettings: View {
     @ViewBuilder private var catalog: some View {
         ForEach(PluginKind.allCases.filter { !$0.inProcess }) { plugin in
             HStack(spacing:12) {
-                Image(systemName:plugin.icon).font(.title2).frame(width:28).foregroundStyle(.tint)
+                Image(systemName:plugin.icon).interfaceFont(.title2).frame(width:28).foregroundStyle(.tint)
                 VStack(alignment:.leading,spacing:4) {
                     Text(verbatim:plugin.title).fontWeight(.medium)
-                    Text(verbatim:plugin.summary).font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim:plugin.summary).interfaceFont(.caption).foregroundStyle(.secondary)
                     if plugin == .browser {
                         Text(verbatim:"Vercel · agent-browser \(BrowserPackage.version) · 10 MB ↓")
-                            .font(.caption2).foregroundStyle(.secondary)
+                            .interfaceFont(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
@@ -279,7 +279,7 @@ struct PluginSettings: View {
         }
         .sheet(isPresented:$choosing,onDismiss:{ shortcuts = [] }) {
             VStack(alignment:.leading,spacing:12) {
-                Text("Apple Shortcuts").font(.headline)
+                Text("Apple Shortcuts").interfaceFont(.headline)
                 Text("Only the selected shortcut is shared. Review its actions in Shortcuts before enabling it.")
                     .foregroundStyle(.secondary)
                 List(shortcuts) { choice in
@@ -462,7 +462,7 @@ struct MCPServerEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("MCP server", systemImage: "server.rack").font(.title2.bold())
+            Label("MCP server", systemImage: "server.rack").interfaceFont(.title2).bold()
             Form {
                 TextField("Name", text: $server.name)
                 Toggle("Always ask before using this connection", isOn:Binding(
@@ -474,7 +474,7 @@ struct MCPServerEditor: View {
                 if server.local {
                     TextField("Executable", text: $server.endpoint, prompt: Text("/opt/homebrew/bin/node"))
                     VStack(alignment: .leading) {
-                        Text("Arguments · one per line").font(.caption)
+                        Text("Arguments · one per line").interfaceFont(.caption)
                         TextEditor(text: $server.arguments).font(.system(.body, design: .monospaced)).frame(height: 80)
                     }
                 } else {
@@ -486,7 +486,7 @@ struct MCPServerEditor: View {
                         TextField("Client ID (optional)",text:Binding(get:{ server.oauthClientID ?? "" },
                             set:{ server.oauthClientID = $0.isEmpty ? nil : $0 }))
                         Text("For pre-registered public clients, allow http://127.0.0.1:{port}/auth/callback with a dynamic port.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                            .interfaceFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
                     if server.hasToken { Toggle("Remove saved token", isOn: $forget) }
                 }
@@ -574,7 +574,7 @@ struct MCPTools: View {
     private var tool: MCPTool? { tools.first { $0.name == name } }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Plugin tools", systemImage: "wrench.and.screwdriver").font(.title2.bold())
+            Label("Plugin tools", systemImage: "wrench.and.screwdriver").interfaceFont(.title2).bold()
             if let current {
                 HStack {
                     Picker("Server", selection: Binding(get: { current.id }, set: { selected = $0 })) {
@@ -590,10 +590,10 @@ struct MCPTools: View {
                             .foregroundStyle(.secondary).help(login.issuer.absoluteString)
                     }
                     if let scope = login.scope, !scope.isEmpty {
-                        Text(verbatim:scope).font(.caption).lineLimit(2).help(scope)
+                        Text(verbatim:scope).interfaceFont(.caption).lineLimit(2).help(scope)
                     }
                 }
-                Text(verbatim: current.approvalSource).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
+                Text(verbatim: current.approvalSource).interfaceFont(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
                 if current.local && current.plugin == nil {
                     Text("Connect starts a local program. Check its path and arguments.")
                     ScrollView { Text(verbatim: current.arguments).textSelection(.enabled) }.frame(maxHeight: 52)
@@ -610,7 +610,7 @@ struct MCPTools: View {
                             }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                         }.frame(height: 105)
                         HStack {
-                            Text("Arguments (JSON)").font(.headline)
+                            Text("Arguments (JSON)").interfaceFont(.headline)
                             Spacer()
                         }.disabled(job != nil)
                         TextEditor(text: $args).font(.system(.body, design: .monospaced)).frame(height: 95)
@@ -737,7 +737,7 @@ private struct DesktopSetup: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
-            Label(kind.title,systemImage:kind.icon).font(.title2.bold())
+            Label(kind.title,systemImage:kind.icon).interfaceFont(.title2).bold()
             if kind == .cua {
                 if trusted {
                     Label("Accessibility enabled",systemImage:"checkmark.circle")
@@ -778,7 +778,7 @@ private struct DesktopSetup: View {
                         }
                         Text(verbatim:binary?.path ?? (original.deferredDriver ? String(localized:"Automatic") : original.endpoint)).lineLimit(1).truncationMode(.middle)
                     }
-                    Text("Only choose trusted programs. They run with your macOS user permissions.").font(.caption)
+                    Text("Only choose trusted programs. They run with your macOS user permissions.").interfaceFont(.caption)
                     Link("Official installation guide",destination:kind.documentation)
                 }.padding(.top,8)
             }

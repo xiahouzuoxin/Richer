@@ -3,6 +3,28 @@ import os
 
 @MainActor protocol ChatEditorWindow: AnyObject {}
 
+// Both chat windows use the same preference as Appearance. No global event monitor.
+enum ChatZoom {
+    static func handle(_ event: NSEvent, in window: NSWindow, defaults: UserDefaults = .standard) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard flags == .command || flags == [.command, .shift],
+              window.attachedSheet == nil, (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+        let delta: Int
+        switch event.charactersIgnoringModifiers {
+        case "+", "=": delta = 1
+        case "-" where flags == .command: delta = -1
+        case "0" where flags == .command:
+            defaults.removeObject(forKey: ChatText.sizeKey)
+            return true
+        default: return false
+        }
+        let interface = defaults.string(forKey: InterfaceSize.key).flatMap(InterfaceSize.init(rawValue:)) ?? .standard
+        let next = interface.chatSize(defaults.integer(forKey: ChatText.sizeKey)) + delta
+        if ChatText.range.contains(next) { defaults.set(next, forKey: ChatText.sizeKey) }
+        return true
+    }
+}
+
 final class InputPanel: NSPanel {
     // A nonactivating panel can take keyboard focus over another app, including
     // its full-screen Space. Keep it below the IME's candidate-window levels.
@@ -34,7 +56,7 @@ final class InputPanel: NSPanel {
 
     weak var commandAnchor: CommandAnchor?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if commandAnchor?.handle(event) == true { return true }
+        if ChatZoom.handle(event, in: self) || commandAnchor?.handle(event) == true { return true }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "v",
            attachedSheet == nil, let editor = initialFirstResponder as? RicherInputTextView {

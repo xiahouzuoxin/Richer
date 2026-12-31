@@ -78,6 +78,8 @@ final class InputViewModel {
     }
     var pinned: Bool = false
     var standard = false
+    var sidebarHidden = false
+    var toolbarInset: CGFloat = 3
     var switchWindow: () -> Void = {}
     var toggleSidebar: () -> Void = {}
     var newTemporary: () -> Void = {}

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 
 struct GeneralSettingsView: View {
     @AppStorage("richer.showDockIcon") private var showDockIcon: Bool = false
@@ -14,7 +15,7 @@ struct GeneralSettingsView: View {
     @AppStorage(DocumentPages.key) private var pageLimit = DocumentPages.standard
 
     private func hint(_ text: LocalizedStringKey) -> some View {
-        Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text(text).interfaceFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
     var body: some View {
@@ -56,6 +57,7 @@ struct GeneralSettingsView: View {
             HistoryPreferences()
             StoragePreferences()
             Section("General") {
+                NotificationPreferences()
                 Toggle("Keep Richer in the Dock", isOn: $showDockIcon)
                     .onChange(of: showDockIcon) { _, newValue in
                         if !NSApp.windows.contains(where: { $0 is ChatWindow }) { NSApp.setActivationPolicy(newValue ? .regular : .accessory) }
@@ -68,6 +70,42 @@ struct GeneralSettingsView: View {
             }
         }
         .formStyle(.grouped).toggleStyle(SettingsSwitch())
+    }
+}
+
+private struct NotificationPreferences: View {
+    @Environment(Coordinator.self) private var coordinator
+    @Environment(\.controlActiveState) private var active
+    @AppStorage(TaskNotices.key) private var enabled = false
+    @State private var blocked = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Toggle("Task notifications", isOn: $enabled)
+            Text("Notify me when a task finishes or needs approval while I’m away from the chat.")
+                .interfaceFont(.caption).foregroundStyle(.secondary)
+            if blocked && enabled {
+                Button("Allow notifications in System Settings…") {
+                    if let url = URL(string:"x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+        }
+        .onChange(of: enabled) { _, on in
+            coordinator.notices.settingsChanged()
+            if on {
+                Task { @MainActor in
+                    let allowed = try? await UNUserNotificationCenter.current().requestAuthorization(options:[.alert])
+                    blocked = allowed != true
+                }
+            }
+        }
+        .task(id: active) {
+            guard active != .inactive, enabled else { return }
+            let status = await UNUserNotificationCenter.current().notificationSettings()
+            if !Task.isCancelled { blocked = status.authorizationStatus == .denied }
+        }
     }
 }
 

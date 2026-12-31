@@ -111,17 +111,17 @@ struct PrivacySettingsView: View {
         Form {
             Section {
                 Label("Enable only the features you use", systemImage: "hand.raised.fill")
-                    .font(.headline).foregroundStyle(.tint)
+                    .interfaceFont(.headline).foregroundStyle(.tint)
                 Text("Typing, pasting and attaching files work without these permissions.")
                     .foregroundStyle(.secondary)
             }
             Section("Permissions") {
                 ForEach(PermissionKind.allCases) { kind in
                     HStack(spacing: 12) {
-                        Image(systemName: kind.symbol).font(.title2).foregroundStyle(.tint).frame(width: 26)
+                        Image(systemName: kind.symbol).interfaceFont(.title2).foregroundStyle(.tint).frame(width: 26)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(kind.title).fontWeight(.medium)
-                            Text(kind.detail).foregroundStyle(.secondary).font(.callout)
+                            Text(kind.detail).foregroundStyle(.secondary).interfaceFont(.callout)
                         }
                         Spacer()
                         PermissionButton(kind: kind).id(revision)
@@ -134,7 +134,7 @@ struct PrivacySettingsView: View {
             Section {
                 Button("Re-check") { revision += 1 }
                 Text("If macOS asks you to reopen Richer, save your draft first.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .interfaceFont(.callout).foregroundStyle(.secondary)
             }
         }.formStyle(.grouped)
     }
@@ -150,8 +150,8 @@ private struct SpeechCheck: View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
                 Label("On-device speech test", systemImage: "waveform").fontWeight(.medium)
-                Text(message).font(.callout).foregroundStyle(.secondary)
-                if let error = recognizer.lastError { Text(error).font(.caption).foregroundStyle(.orange) }
+                Text(message).interfaceFont(.callout).foregroundStyle(.secondary)
+                if let error = recognizer.lastError { Text(error).interfaceFont(.caption).foregroundStyle(.orange) }
             }
             Spacer()
             Button(check == nil ? "Test for 5 seconds" : "Stop") {

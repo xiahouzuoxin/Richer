@@ -332,7 +332,7 @@ private struct ActionList: View {
                             let matches = choices.items
                             if matches.indices.contains(choices.index) { run(matches[choices.index]) }
                         }
-                    Text("⌘K").font(.caption).foregroundStyle(.secondary)
+                    Text("⌘K").interfaceFont(.caption).foregroundStyle(.secondary)
                 }.padding(9)
                 Divider()
             }
@@ -344,7 +344,7 @@ private struct ActionList: View {
                         HStack {
                             Label(item.name,systemImage:item.icon).lineLimit(1)
                             Spacer()
-                            if search && index == i { Image(systemName:"return").font(.caption) }
+                            if search && index == i { Image(systemName:"return").interfaceFont(.caption) }
                         }
                     }.buttonStyle(ActionRowStyle(highlighted:search ? index == i : nil))
                         .onHover { inside in

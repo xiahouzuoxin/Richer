@@ -180,7 +180,7 @@ struct AgentsSettingsView: View {
                         Button { store.defaultAgent = engine } label: {
                             Image(systemName:engine == store.defaultAgent ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(engine == store.defaultAgent ? Color.accentColor : Color.secondary)
-                                .font(.title3).frame(width:26,height:32).contentShape(Rectangle())
+                                .interfaceFont(.title3).frame(width:26,height:32).contentShape(Rectangle())
                         }.buttonStyle(.plain).help("Use as default")
                             .accessibilityLabel(Text("Use as default") + Text(verbatim:" · " + engine.title))
                             .accessibilityAddTraits(engine == store.defaultAgent ? .isSelected : [])
@@ -188,13 +188,13 @@ struct AgentsSettingsView: View {
                             HStack(spacing:12) {
                                 AgentIcon(engine:engine)
                                 VStack(alignment:.leading,spacing:3) {
-                                    Text(verbatim:engine.title).font(.headline).foregroundStyle(.primary)
+                                    Text(verbatim:engine.title).interfaceFont(.headline).foregroundStyle(.primary)
                                     if engine == .richer { Text("Default model and response style") }
                                     else if let url {
                                         Text("Automatically detected").help(url.path)
                                         if !available { Text("CLI unavailable") }
                                     } else { Text("Not installed") }
-                                }.font(.callout).foregroundStyle(.secondary)
+                                }.interfaceFont(.callout).foregroundStyle(.secondary)
                                 Spacer()
                                 if available { Image(systemName:"chevron.right").foregroundStyle(.secondary) }
                             }.padding(.vertical,3).contentShape(Rectangle())
@@ -243,9 +243,9 @@ struct AgentSettingsDetail: View {
                     HStack(spacing:12) {
                         AgentIcon(engine:engine)
                         VStack(alignment:.leading,spacing:3) {
-                            Text(verbatim:engine.title).font(.headline)
+                            Text(verbatim:engine.title).interfaceFont(.headline)
                             if engine == .richer { Text("Built in").foregroundStyle(.secondary) }
-                            else if let url { Text(verbatim:url.path).font(.caption).textSelection(.enabled) }
+                            else if let url { Text(verbatim:url.path).interfaceFont(.caption).textSelection(.enabled) }
                             else { Text("CLI unavailable").foregroundStyle(.secondary) }
                         }
                         Spacer()
@@ -261,7 +261,7 @@ struct AgentSettingsDetail: View {
                     RicherModelSettings(store:store)
                     Section {
                         TextEditor(text:$responseStyle)
-                            .font(.body).frame(height:138)
+                            .interfaceFont(.body).frame(height:138)
                             .scrollContentBackground(.hidden)
                             .padding(6)
                             .background(Color(nsColor:.textBackgroundColor),in:.rect(cornerRadius:7))
@@ -279,7 +279,7 @@ struct AgentSettingsDetail: View {
                             Text("Response style")
                             Spacer()
                             Text(verbatim:"\(responseStyle.count)/\(InputViewModel.responseStyleLimit)")
-                                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                                .interfaceFont(.caption).monospacedDigit().foregroundStyle(.secondary)
                         }
                     } footer: {
                         VStack(alignment:.leading,spacing:4) {

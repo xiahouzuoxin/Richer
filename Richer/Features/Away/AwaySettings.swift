@@ -329,7 +329,15 @@ struct ScheduleEditor:View {
                             }
                         }
                     }
-                    Toggle("Catch up once (recurring runs within one hour)",isOn:$item.catchUp)
+                    Toggle(isOn:$item.catchUp) {
+                        VStack(alignment:.leading,spacing:2) {
+                            Text("Run once if missed")
+                            if item.rule != .once {
+                                Text("Recurring tasks only catch up within 1 hour.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                     Toggle("Send results to Telegram",isOn:$item.telegram)
                     if item.telegram && owner.telegram.recipient == nil { Text("Pair Telegram first.") }
                 }

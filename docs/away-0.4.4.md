@@ -77,3 +77,9 @@ The executable grew by 255,984 bytes. The small footprint differences are within
 If macOS denies access, Telegram settings offers **Retry Keychain access**. To pair again, enter a bot token in the secure field and choose **Save and pair again**. Richer saves the new token under a fresh Keychain account and retains the inaccessible item. A successful save resets the bot pairing, message links and remote permissions. Verify the new user ID and re-enable only the features you need. Disconnect removes only the active token. Old entries can still contain valid credentials. Revoke the old token in BotFather if needed.
 
 To enter the recovery screen without requesting the existing credential on startup, quit Richer and launch the signed app with `--repair-telegram`. Open Settings → Messaging → Telegram. No credential should ever be passed as a launch argument.
+
+### Natural language in Ask and Telegram
+
+With the built-in Richer plugin and its Scheduled access on, ask “每隔1小时返回一下本机时间” or “把刚才的任务改为每两小时一次”. A tool-capable model can discover schedule_list, schedule_create, schedule_update (including pause/resume), schedule_delete and schedule_run. Writes require one-time approval. Inspect the task, local time and delivery before allowing. No additional timing model is used. Model selection of tools may vary. Use /schedule for an explicit request.
+
+Intervals are 15–10080 minutes. New tasks use the active Richer connection. Telegram requests default to delivery to the current paired account and can only see or manage its Telegram schedules. Manage local-only tasks and turn off delivery from Mac. Scheduled runs cannot call schedule tools. Upgrading an existing task permission initializes the separate Scheduled switch once. You can disable it independently in Plugins → Richer.

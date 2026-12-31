@@ -5,7 +5,7 @@ extension MCPServer {
     // requests credentials or contacts a remote service.
     var localCatalog: [MCPTool]? {
         switch plugin {
-        case .richer: ResourceAccess.catalog(resourceAccess ?? [])
+        case .richer: ResourceAccess.catalog(resourceAccess ?? []) + (resourceAccess?.contains(.schedules) == true ? Schedule.tools : [])
         case .captions where resourceAccess?.isEmpty == true:
             PluginKind.captionControls
         case .capture, .captions, .dictionary: plugin?.nativeCatalog
@@ -59,6 +59,11 @@ extension MCPClient {
         if server.plugin?.inProcess == true {
             preparedNative = nil
             guard let host else { throw ToolFailure("Native plugin unavailable.") }
+            if server.plugin == .richer, name.hasPrefix("schedule_") {
+                let action = try host.schedules.prepare(host,server,callerID,name,args)
+                preparedNative = action
+                return action.target
+            }
             let action = try server.plugin == .richer
                 ? ResourceReader.prepare(host,server,callerID,name,args,materials)
                 : NativeAction.prepare(host,server,name,args,materials)

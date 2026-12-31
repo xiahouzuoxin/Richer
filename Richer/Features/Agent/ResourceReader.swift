@@ -2,11 +2,21 @@ import SwiftUI
 import SwiftData
 
 enum ResourceAccess: String, CaseIterable, Codable, Sendable {
-    case history, attachments, captions, tasks, plugins, models, usage
+    case schedules, history, attachments, captions, tasks, plugins, models, usage
     static let key = "resourceAccess.v1"
     static func load(_ defaults: UserDefaults) -> Set<Self> {
-        guard let values = defaults.stringArray(forKey:key) else { return [.history,.tasks,.plugins,.models,.usage] }
-        return Set(values.compactMap(Self.init(rawValue:)))
+        guard let values = defaults.stringArray(forKey:key) else { return [.history,.tasks,.plugins,.models,.usage,.schedules] }
+        var flags = Set(values.compactMap(Self.init(rawValue:)))
+        // Split scheduling from the previous task permission once, preserving opt-outs.
+        if !defaults.bool(forKey:key + ".hasSchedules") {
+            if flags.contains(.tasks) { flags.insert(.schedules) }
+            save(flags,defaults)
+        }
+        return flags
+    }
+    static func save(_ flags:Set<Self>,_ defaults:UserDefaults) {
+        defaults.set(flags.map(\.rawValue),forKey:key)
+        defaults.set(true,forKey:key + ".hasSchedules")
     }
     var title: LocalizedStringKey {
         switch self {
@@ -14,13 +24,14 @@ enum ResourceAccess: String, CaseIterable, Codable, Sendable {
         case .attachments: "Attachments"
         case .captions: "Live captions"
         case .tasks: "Running tasks"
+        case .schedules: "Scheduled"
         case .plugins: "Plugin information"
         case .models: "Agents and models"
         case .usage: "Usage"
         }
     }
     static func hint(_ flags:Set<Self>) -> String {
-        allCases.filter(flags.contains).map { $0 == .history ? "saved chats (read_session)" : $0.rawValue }.joined(separator:", ")
+        allCases.filter(flags.contains).map { $0 == .history ? "saved chats (read_session)" : $0 == .schedules ? "schedule reminders & recurring tasks (min 15m)" : $0.rawValue }.joined(separator:", ")
     }
     private struct Spec {
         let scope: ResourceAccess?

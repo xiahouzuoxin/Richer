@@ -40,7 +40,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     }
     var summary: String {
         switch self {
-        case .richer: String(localized:"Read saved chats and app information on demand. Temporary chats stay private.")
+        case .richer: String(localized:"Read saved chats and app information, and manage scheduled tasks. Temporary chats stay private.")
         case .capture: String(localized:"Capture an image or read text from a display, window or region. Recognize text in attachments.")
         case .captions: String(localized:"Control live captions, translate speech in segments and share recent text with permission.")
         case .dictionary: String(localized:"Look up words in the configured dictionary.")

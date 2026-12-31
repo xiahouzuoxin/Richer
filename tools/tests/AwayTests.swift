@@ -6,7 +6,17 @@ private struct LocalAnswer:LLMClient {
     var supportsTools:Bool { true }
     func stream(_ request:LLMRequest) -> AsyncThrowingStream<TextDelta,Error> {
         AsyncThrowingStream { stream in
-            stream.yield(TextDelta(text:"Offline answer"))
+            if request.messages.last?.content.contains("每隔1小时返回一下本机时间") == true,
+               request.exchanges.count < 2 {
+                if let tool = request.tools.first(where:{ $0.name.hasSuffix("_schedule_create") }) {
+                    stream.yield(.init(text:"",call:.init(id:"hourly",name:tool.name,
+                        arguments:#"{"prompt":"读取本机时间","rule":"interval","minutes":60}"#)))
+                } else if let menu = request.tools.first(where:{ $0.name == "discover" }),
+                          let row = menu.hint.split(separator:"\n").first(where:{ $0.contains("recurring tasks") }),
+                          let index = row.split(separator:" ").first {
+                    stream.yield(.init(text:"",call:.init(id:"inspect",name:"discover",arguments:"{\"service\":\(index)}")))
+                } else { fatalError("Missing Richer scheduling capability") }
+            } else { stream.yield(TextDelta(text:"Offline answer")) }
             stream.finish()
         }
     }
@@ -156,7 +166,12 @@ private final class BotFixture:URLProtocol {
         let model = ProviderConfig(id:UUID(),kind:.ollama,label:"Local",baseURL:"http://localhost:11434",defaultModel:"test",keychainKeyId:nil)
         let store = ProviderStore(defaults:prefs)
         store.add(model)
+        prefs.set(["tasks","history"],forKey:ResourceAccess.key)
         let host = Coordinator(providerStore:store,defaults:prefs)
+        precondition(host.resourceAccess.contains(.schedules))
+        host.resourceAccess.remove(.schedules)
+        precondition(!ResourceAccess.load(prefs).contains(.schedules))
+        host.resourceAccess.insert(.schedules)
         if CommandLine.arguments.contains("--repair-telegram") {
             prefs.set(true,forKey:"tg.enabled")
             prefs.set("27",forKey:"tg.user")
@@ -313,6 +328,89 @@ private final class BotFixture:URLProtocol {
             try await wait { resumed.chat.turns.count == n && !resumed.running }
             precondition(resumed.chat.id == id && resumed.chat.turns.last?.question == "Turn \(n)")
         }
+        let server = host.nativeServers.first { $0.plugin == .richer }!
+        let client = MCPClient(server)
+        client.callerID = id
+        client.host = host
+        let catalog = try ToolCatalog.prepare(server.localCatalog!,client:client,start:0)
+        precondition(catalog.filter { $0.1.name.hasPrefix("schedule_") }.count == 5)
+        precondition(Schedule.tools.allSatisfy { $0.readOnly == ($0.name == "schedule_list") && $0.requiresConfirmation != $0.readOnly })
+        func invoke(_ name:String,_ args:MCPClient.Object) async throws -> String {
+            _ = try client.prepareAction(name,args)
+            return try await client.performNative(name,args).text
+        }
+        for args:MCPClient.Object in [
+            ["prompt":"clock","rule":"interval","minutes":10],
+            ["prompt":"clock","rule":"interval","minutes":60,"recipient":8],
+            ["prompt":"clock","rule":"custom","days":[8],"start":"2039-01-01 09:00"],
+            ["prompt":"clock","rule":"once","start":"2001-01-01 09:00"]
+        ] { precondition((try? client.prepareAction("schedule_create",args)) == nil) }
+        _ = try await invoke("schedule_create",["prompt":"Local only","rule":"interval","minutes":60])
+        let local = host.schedules.items.first!
+        let key = local.id.uuidString
+        precondition(!local.telegram && local.next != nil)
+        let info = try await invoke("schedule_list",[:])
+        precondition(info.contains(key))
+        _ = try await invoke("schedule_update",["id":key,"enabled":false])
+        precondition(host.schedules.items.first?.next == nil)
+        _ = try await invoke("schedule_update",["id":key,"minutes":120,"enabled":true])
+        precondition(host.schedules.items.first?.minutes == 120 && host.schedules.items.first?.next != nil)
+        _ = try client.prepareAction("schedule_delete",["id":key])
+        host.schedules.update(local)
+        let stale = try? await client.performNative("schedule_delete",["id":key])
+        precondition(stale == nil && host.schedules.items.count == 1)
+        // No history container: a run must reach the existing host guard, never contact a provider.
+        let isolated = Coordinator(providerStore:store,defaults:prefs)
+        let isolatedServer = isolated.nativeServers.first { $0.plugin == .richer }!
+        let run = try isolated.schedules.prepare(isolated,isolatedServer,id,"schedule_run",["id":key])
+        let receipt = try await run.run()
+        precondition(receipt.text.contains("history") && isolated.schedules.items.first?.next == local.next)
+        isolated.schedules.stop()
+        host.schedules.update(local)
+        print("PASS: Mac Richer schedule catalog, list, create, pause, edit, resume, stale grant and invalid requests")
+        try await Task.sleep(for:.milliseconds(150))
+        var hourly = message(7)
+        hourly["text"] = "每隔1小时返回一下本机时间"
+        hourly["reply_to_message"] = ["message_id":4]
+        BotFixture.lock.withLock { BotFixture.updates = [["update_id":12,"message":hourly]] }
+        try await wait { resumed.grant != nil }
+        precondition(host.schedules.items.count == 1 && resumed.grant!.title.contains("schedule_create"))
+        let scoped = try await invoke("schedule_list",[:])
+        precondition(!scoped.contains(key))
+        precondition((try? client.prepareAction("schedule_delete",["id":key])) == nil)
+        try await wait { BotFixture.lock.withLock { (BotFixture.sent.last?["text"] as? String)?.contains("schedule_create") == true } }
+        let sent = BotFixture.lock.withLock { BotFixture.sent }
+        let markup = sent.last!["reply_markup"] as! [String:Any]
+        let token = (markup["inline_keyboard"] as! [[[String:String]]])[0][0]["callback_data"]!
+        var reply = message(7)
+        reply["message_id"] = sent.count
+        try await Task.sleep(for:.milliseconds(80))
+        BotFixture.lock.withLock { BotFixture.updates = [["update_id":13,"callback_query":["from":["id":7],"id":"13","message":reply,"data":token]]] }
+        try await wait { !resumed.running && host.schedules.items.count == 2 }
+        let remote = host.schedules.items.last!
+        precondition(remote.recipient == 7 && remote.telegram && remote.minutes == 60 && remote.prompt == "读取本机时间")
+        _ = try await invoke("schedule_delete",["id":key])
+        precondition(host.schedules.items.count == 1)
+        host.schedules.update(remote,delete:true)
+        print("PASS: Telegram natural language → discovery → Richer schedule_create → callback → paired schedule")
+        for allow in [false,true] {
+            let mac = TaskSession(clientFactory:{ _,_ in LocalAnswer() })
+            let window = InputViewModel(providerStore:store,library:host.skills,session:mac,toolDefaults:prefs)
+            window.pluginHost = host
+            host.inputController.browser.current = window
+            let plan = try mac.makePlan(window,submitted:"每隔1小时返回一下本机时间")
+            mac.run(plan,store:store,context:host.modelContainer!.mainContext)
+            try await wait { mac.grant != nil }
+            precondition(host.schedules.items.isEmpty && mac.grant!.title.contains("schedule_create"))
+            if allow { mac.allow(mac.grant!.id) } else { mac.skipPlugin(mac.grant!.id) }
+            try await wait { !mac.running }
+            precondition(host.schedules.items.count == (allow ? 1 : 0))
+            if let job = host.schedules.items.first {
+                precondition(!job.telegram && job.minutes == 60)
+                host.schedules.update(job,delete:true)
+            }
+        }
+        print("PASS: Mac natural language → Richer → denied / approved once")
         resumed.temporary = true
         precondition((try? host.runAway("blocked",continuing:restoredVM,destination:model.scheduleKey,telegram:true)) == nil)
         print("Away tests passed")

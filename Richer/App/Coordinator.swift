@@ -78,7 +78,7 @@ final class Coordinator {
     let nativeDefaults: UserDefaults
     var resourceAccess: Set<ResourceAccess> {
         didSet {
-            nativeDefaults.set(resourceAccess.map(\.rawValue),forKey:ResourceAccess.key)
+            ResourceAccess.save(resourceAccess,nativeDefaults)
             if let server = PluginKind.builtins.first(where:{ $0.plugin == .richer }) { PluginActivity.revoke(server.id) }
         }
     }

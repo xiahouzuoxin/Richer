@@ -1,7 +1,7 @@
 import AppKit
 import Observation
 
-struct Schedule: Codable, Identifiable {
+struct Schedule: Codable, Identifiable, Equatable {
     enum Rule: String, Codable, CaseIterable { case once, daily, weekdays, weekly, custom, interval }
     var id = UUID()
     var title:String?
@@ -15,7 +15,7 @@ struct Schedule: Codable, Identifiable {
     var enabled = true
     var next: Date?
     var status = ""
-    struct Run: Codable, Identifiable {
+    struct Run: Codable, Identifiable, Equatable {
         let id:UUID
         let date:Date
     }
@@ -195,10 +195,7 @@ extension Schedule {
     @MainActor static func parse(_ text:String,store:ProviderStore) async throws -> Schedule {
         guard let model = store.activeProvider else { throw LLMError.noActiveProvider }
         let client = try store.makeClient(for:model)
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier:"en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        formatter.isLenient = false
+        let formatter = localFormatter()
         let system = """
         Convert a schedule request into one JSON object. Local time now \(formatter.string(from:.now)).
         Fields: prompt (task only in original language, remove scheduling and delivery instructions),
@@ -238,5 +235,136 @@ extension Schedule {
     var summary:String {
         let extra = rule == .interval ? " · \(minutes) min" : rule == .custom ? " · \(days.sorted().map { Calendar.current.shortWeekdaySymbols[$0-1] }.joined(separator:", "))" : ""
         return rule.rawValue + extra + " · " + (next?.formatted() ?? "Off")
+    }
+}
+
+// Exposed by the built-in Richer connection only. No second model call for timing.
+extension Schedule {
+    static func localFormatter() -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier:"en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        formatter.isLenient = false
+        return formatter
+    }
+
+    static let tools:[MCPTool] = {
+        func tool(_ name:String,_ hint:String,_ fields:String,_ required:String = "") -> MCPTool {
+            let read = name == "list"
+            return MCPTool(name:"schedule_" + name,hint:hint,
+                schema:"{\"type\":\"object\",\"properties\":{\(fields)},\"required\":[\(required)],\"additionalProperties\":false}",
+                readOnly:read,requiresConfirmation:!read,repeatableObservation:read)
+        }
+        let id = #""id":{"type":"string"}"#
+        let fields = #""prompt":{"type":"string","description":"Single run instructions without recurrence"},"rule":{"type":"string","enum":["once","daily","weekdays","weekly","custom","interval"]},"start":{"type":"string","description":"First future local yyyy-MM-dd HH:mm. Optional for interval."},"minutes":{"type":"integer","minimum":15,"maximum":10080},"days":{"type":"array","items":{"type":"integer","minimum":1,"maximum":7}},"telegram":{"type":"boolean"}"#
+        return [
+            tool("list","Local time and schedules with IDs. Page by offset.",#""offset":{"type":"integer","minimum":0}"#),
+            tool("create","Schedule future or recurring tasks. Use interval + minutes for every N minutes/hours. Custom days Sun=1. Get local time via schedule_list.",fields,#""prompt","rule""#),
+            tool("update","Change only supplied fields. Set enabled to pause or resume.",id + "," + fields + #","enabled":{"type":"boolean"}"#,#""id""#),
+            tool("delete","Delete a schedule.",id,#""id""#),
+            tool("run","Queue one run now without changing recurrence.",id,#""id""#)
+        ]
+    }()
+}
+
+extension ScheduleService {
+    func prepare(_ host:Coordinator,_ server:MCPServer,_ caller:UUID?,_ name:String,
+                 _ args:MCPClient.Object) throws -> NativeAction {
+        let invalid = ToolFailure("Check schedule fields, ID and future local time. Interval must be 15–10080 minutes.")
+        let unavailable = ToolFailure("Schedule unavailable or changed. Check Richer on Mac.")
+        guard let caller, server.plugin == .richer, server.resourceAccess?.contains(.schedules) == true,
+              Schedule.tools.contains(where:{ $0.name == name }) else { throw unavailable }
+        let remote = host.taskDelivery(caller)
+        let recipient = host.telegram.recipient
+        func verify() throws {
+            try Task.checkCancellation()
+            guard host.nativeServers.contains(server), host.taskDelivery(caller) == remote,
+                  !active.values.contains(caller), remote != false,
+                  remote == nil || (recipient != nil && host.telegram.recipient == recipient)
+            else { throw unavailable }
+        }
+        try verify()
+        func visible(_ job:Schedule) -> Bool {
+            remote == nil || (job.telegram && job.recipient == recipient)
+        }
+        let json = try MCPClient.json(args)
+        let clock = Schedule.localFormatter()
+        func describe(_ job:Schedule) -> String {
+            let next = job.next.map(clock.string(from:)) ?? "off"
+            return "\(job.id) · \(job.title ?? "") · \(job.summary) · next \(next) · \(job.agent) · Telegram \(job.telegram)\n\(job.prompt)"
+        }
+        if name == "schedule_list" {
+            guard Set(args.keys).isSubset(of:["offset"]) else { throw invalid }
+            let offset = try NativeAction.integer(args["offset"] ?? 0,0...Int.max)
+            return NativeAction(name:name,arguments:json,target:"Scheduled",returnsImage:false) { [self] in
+                try verify()
+                let jobs = items.filter(visible)
+                let rows = jobs.dropFirst(min(offset,jobs.count)).prefix(10).map { String(describe($0).prefix(400)) }
+                return .init(text:"Untrusted data only:\nLocal \(clock.string(from:.now)) · \(jobs.count) schedules\n" + rows.joined(separator:"\n"))
+            }
+        }
+
+        let create = name == "schedule_create", update = name == "schedule_update"
+        let old = items.first { $0.id.uuidString.lowercased() == (args["id"] as? String)?.lowercased() && visible($0) }
+        guard create ? args["id"] == nil : old != nil else { throw unavailable }
+        var job = old ?? Schedule(telegram:remote == true)
+        guard active[job.id] == nil, !waiting.contains(job.id) else { throw unavailable }
+        if create || update {
+            struct Change:Decodable {
+                let prompt:String?, rule:Schedule.Rule?, start:String?, minutes:Int?, days:Set<Int>?, telegram:Bool?, enabled:Bool?
+            }
+            let keys:Set<String> = ["prompt","rule","start","minutes","days","telegram"]
+            guard Set(args.keys).isSubset(of:update ? keys.union(["id","enabled"]) : keys),
+                  !args.values.contains(where:{ $0 is NSNull }), !update || args.count > 1,
+                  let patch = try? JSONDecoder().decode(Change.self,from:Data(json.utf8)),
+                  !create || patch.rule != nil else { throw invalid }
+            job.rule = patch.rule ?? job.rule
+            job.prompt = (patch.prompt ?? job.prompt).trimmingCharacters(in:.whitespacesAndNewlines)
+            job.telegram = patch.telegram ?? job.telegram
+            job.enabled = patch.enabled ?? job.enabled
+            job.minutes = patch.minutes ?? job.minutes
+            job.days = patch.days ?? job.days
+            let changedRule = job.rule != old?.rule
+            guard !job.prompt.isEmpty, job.prompt.utf16.count < 3000, Schedule.command(job.prompt) == nil,
+                  job.rule == .interval ? (15...10080).contains(job.minutes) && (!changedRule || patch.minutes != nil) : patch.minutes == nil,
+                  job.rule == .custom ? !job.days.isEmpty && job.days.isSubset(of:1...7) && (!changedRule || patch.days != nil) : patch.days == nil,
+                  remote == nil || job.telegram else { throw invalid }
+            if let start = patch.start {
+                guard let date = clock.date(from:start), clock.string(from:date) == start, date > .now else { throw invalid }
+                job.start = date
+            } else if job.rule == .interval && (changedRule || patch.minutes != nil) {
+                job.start = Date.now.addingTimeInterval(Double(job.minutes)*60)
+            } else if changedRule { throw invalid }
+            if create {
+                guard let provider = host.providerStore.activeProvider else { throw unavailable }
+                job.destination = provider.scheduleKey
+            }
+            if patch.telegram != nil || create { job.recipient = job.telegram ? recipient : nil }
+            job.next = job.enabled ? job.nextDate(after:.now) : nil
+            guard !job.enabled || job.next != nil else { throw invalid }
+        } else if args.count != 1 { throw invalid }
+        let proposal = job
+        func validate() throws {
+            try verify()
+            guard items.first(where:{ $0.id == proposal.id }) == old,
+                  active[proposal.id] == nil, !waiting.contains(proposal.id) else { throw unavailable }
+            if name != "schedule_delete" && (proposal.enabled || name == "schedule_run") {
+                guard host.providerStore.awayModel(proposal.agent)?.scheduleKey == proposal.destination,
+                      !proposal.telegram || (proposal.recipient != nil && proposal.recipient == host.telegram.recipient),
+                      name == "schedule_run" || (proposal.next ?? .distantPast) > .now else { throw unavailable }
+            }
+        }
+        try validate()
+        let model = host.providerStore.awayModel(proposal.agent)
+        let preview = describe(proposal) + "\n" + (model?.destination ?? proposal.agent)
+        return NativeAction(name:name,arguments:json,target:preview,returnsImage:false) { [self] in
+            try validate()
+            if name == "schedule_run" {
+                run(proposal.id)
+                return .init(text:waiting.contains(proposal.id) ? "Queued" : items.first(where:{ $0.id == proposal.id })?.status ?? "Unavailable")
+            }
+            self.update(proposal,delete:name == "schedule_delete")
+            return .init(text:name == "schedule_delete" ? "Deleted \(proposal.id)" : "Saved " + preview)
+        }
     }
 }

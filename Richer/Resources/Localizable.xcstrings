@@ -131,7 +131,7 @@
     "Agents and models": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "智能体和模型"}}}},
     "Plugin information": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "插件信息"}}}},
     "Access": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "访问权限"}}}},
-    "Read saved chats and app information on demand. Temporary chats stay private.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "按需读取已保存的会话和应用信息。无法读取临时会话。"}}}},
+    "Read saved chats and app information, and manage scheduled tasks. Temporary chats stay private.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "按需读取已保存的会话和应用信息，管理定时任务。无法读取临时会话。"}}}},
     "References share only the selected chat’s messages. Attachments and live captions require separate permission.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "引用仅分享所选会话中的问答。附件和实时字幕需要单独授权。"}}}},
     "verified": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"已核实"}}}},
     "Quote and ask": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "引用并提问"}}}},

@@ -71,3 +71,9 @@ The table uses the median of three runs per build of the repository's optimized 
 | Stripped Release executable, bytes before signing | 7,764,168 | 8,020,152 |
 
 The executable grew by 255,984 bytes. The small footprint differences are within run-to-run variation. One Debug fixture sampled process CPU at 0.00378% with zero plans and 0.00181% with 100 future plans. These short samples are close to the measurement floor and cannot establish an improvement. The live network, device sleep, power usage and physical shortcut-to-screen latency remain unmeasured.
+
+### Recovering from a Keychain access failure
+
+If macOS denies access, Telegram settings offers **Retry Keychain access**. To pair again, enter a bot token in the secure field and choose **Save and pair again**. Richer saves the new token under a fresh Keychain account and retains the inaccessible item. A successful save resets the bot pairing, message links and remote permissions. Verify the new user ID and re-enable only the features you need. Disconnect removes only the active token. Old entries can still contain valid credentials. Revoke the old token in BotFather if needed.
+
+To enter the recovery screen without requesting the existing credential on startup, quit Richer and launch the signed app with `--repair-telegram`. Open Settings → Telegram. No credential should ever be passed as a launch argument.

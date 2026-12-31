@@ -140,7 +140,7 @@ final class Coordinator {
         }
         skills.onChange = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
-        if nativeDefaults.bool(forKey:"tg.enabled") { telegram.start() }
+        if nativeDefaults.bool(forKey:"tg.enabled"), !telegram.needsCredential { telegram.start() }
         if nativeDefaults.data(forKey:"richer.schedules.v1") != nil { schedules.tick(clockChanged:true) }
     }
 
@@ -993,8 +993,16 @@ extension Coordinator {
             session.override = config
         }
         let plan = try session.makePlan(vm,submitted:prompt)
+        // Richer also sets privateSession for prior tool records. Keep that
+        // execution flag intact. It does not make a saved chat temporary.
+        let savedToolFollowUp = existing != nil && plan.provider.kind.isRicherConnection &&
+            session.privateTools && !session.temporary && plan.batches == 0 &&
+            !session.needsReattachment && session.requestMaterials.items.isEmpty &&
+            UserDefaults.standard.object(forKey:HistoryWriter.toolsKey) as? Bool != false
         guard plan.provider.scheduleKey == destination, !session.requiresReview(plan),
-              !plan.privateSession else { throw TaskIssue("Review the model or private context on Mac.") }
+              !plan.privateSession || savedToolFollowUp else {
+            throw TaskIssue("Review the model or private context on Mac.")
+        }
         bindTaskEvents(vm)
         let id = session.chat.id
         session.run(plan,store:providerStore,context:context)

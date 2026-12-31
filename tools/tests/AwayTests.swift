@@ -103,6 +103,20 @@ private final class BotFixture:URLProtocol {
         let store = ProviderStore(defaults:prefs)
         store.add(model)
         let host = Coordinator(providerStore:store,defaults:prefs)
+        if CommandLine.arguments.contains("--repair-telegram") {
+            prefs.set(true,forKey:"tg.enabled")
+            prefs.set("27",forKey:"tg.user")
+            let old = UUID().uuidString
+            prefs.set(old,forKey:"tg.slot")
+            let repair = TelegramService(host,defaults:prefs)
+            precondition(repair.needsCredential && repair.recipient == 27)
+            repair.connect("invalid")
+            precondition(repair.needsCredential && repair.recipient == 27)
+            precondition(prefs.string(forKey:"tg.slot") == old)
+            prefs.removeObject(forKey:"tg.slot")
+            prefs.removeObject(forKey:"tg.user")
+            prefs.removeObject(forKey:"tg.enabled")
+        }
         host.modelContainer = try ModelContainer(for:HistoryEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
         item.next = now.addingTimeInterval(3600)
         host.schedules.update(item)
@@ -210,6 +224,27 @@ private final class BotFixture:URLProtocol {
         precondition(prefs.integer(forKey:"tg.offset") == 9)
         let results = BotFixture.lock.withLock { BotFixture.sent.compactMap { $0["text"] as? String } }
         precondition(results.filter { $0 == "Offline answer" }.count == 1)
+        // Restore a two-turn Richer chat whose last turn used a tool. The
+        // ephemeral execution flag must not prevent another saved text turn.
+        var transcript = session.chat.turns
+        transcript[1].tools = [.init(name:"shell",status:"complete"),.init(name:"read",status:"complete")]
+        let entry = try host.modelContainer!.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first { $0.id == id }!
+        let resumed = TaskSession(clientFactory:{ _,_ in LocalAnswer() })
+        let restoredVM = InputViewModel(providerStore:store,library:host.skills,session:resumed,toolDefaults:prefs)
+        resumed.restore(entry,turns:transcript,vm:restoredVM)
+        host.inputController.browser.current = restoredVM
+        let third = try resumed.makePlan(restoredVM,submitted:"Third")
+        precondition(third.privateSession && resumed.privateTools && !resumed.temporary)
+        for n in 3...5 {
+            var msg = message(7)
+            msg["text"] = "Turn \(n)"
+            if n == 3 { msg["reply_to_message"] = ["message_id":4] }
+            BotFixture.lock.withLock { BotFixture.updates = [["update_id":n+6,"message":msg]] }
+            try await wait { resumed.chat.turns.count == n && !resumed.running }
+            precondition(resumed.chat.id == id && resumed.chat.turns.last?.question == "Turn \(n)")
+        }
+        resumed.temporary = true
+        precondition((try? host.runAway("blocked",continuing:restoredVM,destination:model.scheduleKey,telegram:true)) == nil)
         print("Away tests passed")
     }
 }

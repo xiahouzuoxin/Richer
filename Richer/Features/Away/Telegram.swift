@@ -57,7 +57,13 @@ final class BotAPI {
 @Observable @MainActor final class TelegramService {
     private weak var owner:Coordinator?
     private let defaults:UserDefaults
-    private let account = "richer.telegram.bot"
+    private var account:String {
+        guard let slot = defaults.string(forKey:"tg.slot"), let id = UUID(uuidString:slot) else {
+            return "richer.telegram.bot"
+        }
+        return "richer.telegram.bot." + id.uuidString
+    }
+    private(set) var needsCredential = false
     private var api:BotAPI?
     @ObservationIgnored private var poll:Task<Void,Never>?
     private(set) var recipient:Int64?
@@ -84,6 +90,8 @@ final class BotAPI {
     init(_ owner:Coordinator,defaults:UserDefaults) {
         self.owner = owner
         self.defaults = defaults
+        needsCredential = CommandLine.arguments.contains("--repair-telegram") && defaults.bool(forKey:"tg.enabled")
+        if needsCredential { status = "Pair Telegram again" }
         recipient = defaults.string(forKey:"tg.user").flatMap(Int64.init)
         if recipient != nil, let data = defaults.data(forKey:"tg.links"),
            let saved = try? JSONDecoder().decode([Int:UUID].self,from:data) { links = saved }
@@ -91,9 +99,13 @@ final class BotAPI {
 
     func connect(_ token:String) {
         let value = token.trimmingCharacters(in:.whitespacesAndNewlines)
+        // Never overwrite a credential after a failed Keychain access. A new
+        // token requires a fresh pairing before the user can enable remote control.
+        let slot = UUID().uuidString
         guard value.range(of:"^[0-9]+:[a-zA-Z0-9_-]+$",options:.regularExpression) != nil,
-              KeychainStore.shared.save(value,account:account) else { status = "Invalid token or Keychain error"; return }
+              KeychainStore.shared.save(value,account:"richer.telegram.bot." + slot) else { status = "Invalid token or Keychain error"; return }
         reset()
+        defaults.set(slot,forKey:"tg.slot")
         defaults.set(true,forKey:"tg.enabled")
         start()
     }
@@ -105,8 +117,10 @@ final class BotAPI {
     func disconnect() {
         reset()
         if !KeychainStore.shared.delete(account:account) { status = "Remove bot token in Keychain" }
+        defaults.removeObject(forKey:"tg.slot")
     }
     func stop() {
+        needsCredential = false
         poll?.cancel()
         poll = nil
         api?.session.invalidateAndCancel()
@@ -136,16 +150,18 @@ final class BotAPI {
     }
     func start() {
         guard poll == nil, defaults.bool(forKey:"tg.enabled") else { return }
-        status = "Connecting…"
+        needsCredential = false
+        status = "Reading bot token from Keychain…"
         poll = Task { [weak self,account] in
             let token = await Task.detached { KeychainStore.shared.read(account:account) }.value
             guard let self, !Task.isCancelled else { return }
-            guard let token else { self.status = "Reconnect bot"; self.poll = nil; return }
+            guard let token else { self.status = "Could not read bot token"; self.needsCredential = true; self.poll = nil; return }
             await self.listen(BotAPI(token))
         }
     }
 
     func listen(_ bot:BotAPI) async {
+        self.status = "Connecting…"
         self.api = bot
         if self.recipient == nil { self.pair() }
         var delay = 2
@@ -300,6 +316,12 @@ final class BotAPI {
             let vm:InputViewModel?
             if let id { vm = try await owner.remoteSession(id) } else { vm = nil }
             guard api === bot, defaults.bool(forKey:"tg.remote") else { return }
+            if let vm {
+                if vm.session.running { result(id,text:"This chat is still running. Wait for the result or use /new."); return }
+                if !vm.inputText.isEmpty || !vm.session.materials.items.isEmpty {
+                    result(id,text:"There is a draft on Mac. Finish it there or use /new."); return
+                }
+            }
             guard let model = vm?.session.provider(owner.providerStore) ?? owner.providerStore.activeProvider else { throw LLMError.noActiveProvider }
             let chat = try owner.runAway(text,continuing:vm,destination:model.scheduleKey,telegram:true)
             current = chat

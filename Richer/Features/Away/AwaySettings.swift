@@ -12,7 +12,12 @@ struct TelegramSettings: View {
         Form {
             Section("Telegram bot") {
                 Text(bot.status)
-                if !enabled {
+                if bot.needsCredential {
+                    Button("Retry Keychain access") { bot.start() }
+                    Text("Or enter the bot token again. This keeps the old Keychain item and requires a new pairing. Remote control will be off until you enable it.")
+                    SecureField("Bot token",text:$token)
+                    Button("Save and pair again") { bot.connect(token); token = "" }.disabled(token.isEmpty)
+                } else if !enabled {
                     Link("Create a dedicated bot with BotFather",destination:URL(string:"https://t.me/BotFather")!)
                     SecureField("Bot token",text:$token)
                     Button("Connect") { bot.connect(token); token = "" }.disabled(token.isEmpty)

@@ -140,14 +140,16 @@ struct ChatAction {
     let agent: AgentEngine?
     let enabled: Bool
     let destructive: Bool
+    let checked: Bool
     let perform: () -> Void
-    init(_ name: String, _ icon: String, agent: AgentEngine? = nil, enabled: Bool = true, destructive: Bool = false,
+    init(_ name: String, _ icon: String, agent: AgentEngine? = nil, enabled: Bool = true, destructive: Bool = false, checked: Bool = false,
          perform: @escaping () -> Void) {
         self.name = name
         self.icon = icon
         self.agent = agent
         self.enabled = enabled
         self.destructive = destructive
+        self.checked = checked
         self.perform = perform
     }
 }
@@ -344,12 +346,14 @@ private struct ActionList: View {
                         HStack {
                             Label(item.name,systemImage:item.icon).lineLimit(1)
                             Spacer()
+                            if item.checked { Image(systemName:"checkmark").foregroundStyle(.secondary) }
                             if search && index == i { Image(systemName:"return").interfaceFont(.caption) }
                         }
                     }.buttonStyle(ActionRowStyle(highlighted:search ? index == i : nil))
                         .onHover { inside in
                             if search, inside, choices.index != i { choices.index = i }
                         }
+                        .accessibilityAddTraits(item.checked ? .isSelected : [])
                         .disabled(!item.enabled).id(i)
                 }
             }

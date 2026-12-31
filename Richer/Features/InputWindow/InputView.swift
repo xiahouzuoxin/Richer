@@ -699,9 +699,6 @@ struct InputView: View {
                 Text("New task").foregroundStyle(.secondary)
             }
             Spacer()
-            if !session.temporary, !HistoryWriter.offline, let owner = viewModel.pluginHost {
-                ChatDelivery(owner:owner,chat:session.chat.id,running:session.running)
-            }
             WindowControls(viewModel:viewModel,dropping:pendingDrops > 0,onPinChanged:onPinChanged).equatable()
             ActionButton(actions:chatActions).fixedSize()
         }
@@ -771,6 +768,17 @@ struct InputView: View {
         if hasResult && !session.running && !session.chat.turns.isEmpty {
             items.append(.init(markdown ? String(localized:"Show source") : String(localized:"Show formatted text"),
                                markdown ? "chevron.left.forwardslash.chevron.right" : "text.alignleft") { markdown.toggle() })
+        }
+        if !session.temporary, !HistoryWriter.offline, let owner = viewModel.pluginHost,
+           owner.nativeDefaults.bool(forKey:"tg.enabled"), let recipient = owner.telegram.recipient {
+            let chat = session.chat.id
+            let fixed = owner.taskDelivery(chat)
+            let on = fixed ?? owner.telegram.chatPreference(chat)
+            items.append(.init(String(localized:"Telegram notifications"),"bell",enabled:fixed == nil,checked:on) {
+                guard session.chat.id == chat, !session.temporary, owner.taskDelivery(chat) == nil,
+                      owner.telegram.recipient == recipient else { return }
+                owner.telegram.setPreference(!on,for:chat)
+            })
         }
         if !session.running && session.chat.turns.isEmpty && session.pending == nil && session.retry == nil && session.lastInput.isEmpty {
             items.append(.init(String(localized:"Temporary chat"),session.temporary ? "checkmark.circle.fill" : "eye.slash") { session.temporary.toggle() })

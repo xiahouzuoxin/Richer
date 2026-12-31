@@ -134,6 +134,9 @@ private final class BotFixture:URLProtocol {
     }
 
     @MainActor static func checkScheduleEditor(_ prefs:UserDefaults) async throws {
+        prefs.set(true,forKey:"tg.enabled")
+        prefs.set("7",forKey:"tg.user")
+        defer { for key in ["tg.enabled","tg.user","tg.chats"] { prefs.removeObject(forKey:key) } }
         let c = Coordinator(providerStore:ProviderStore(defaults:prefs),defaults:prefs)
         let db = try ModelContainer(for:HistoryEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
         c.modelContainer = db
@@ -149,6 +152,19 @@ private final class BotFixture:URLProtocol {
         }
         vm.inputText="draft"
         try await settle()
+        func notification(_ search:Bool = false) -> ChatAction? {
+            w.commandAnchor?.actions?(search).first { $0.name == String(localized:"Telegram notifications") }
+        }
+        guard let toggle = notification(), !toggle.checked else { throw TaskIssue("Missing notifications action") }
+        toggle.perform()
+        precondition(notification()?.checked == true && notification(true)?.checked == true)
+        precondition(c.shouldSend(vm.session) && vm.inputText == "draft")
+        notification(true)?.perform()
+        precondition(!c.shouldSend(vm.session) && notification()?.checked == false)
+        vm.session.temporary = true
+        precondition(notification() == nil)
+        vm.session.temporary = false
+        print("PASS: Telegram menu and command palette opt-in, checkmark, opt-out and temporary exclusion")
         ctrl.browser.scheduled = true
         try await settle()
         precondition(ctrl.browser.selected == nil && !c.isViewing(vm.session.chat.id))
@@ -309,22 +325,32 @@ private final class BotFixture:URLProtocol {
         bot.confirm()
         try await wait { BotFixture.lock.withLock { BotFixture.sent.count == 1 } }
         prefs.set(true,forKey:"tg.enabled")
-        prefs.set(2,forKey:"tg.mode")
         host.inputController.browser.current = vm
         let browser = host.inputController.browser
         browser.scheduled = true
         precondition(browser.selected == nil && browser.current === vm && !host.isViewing(id))
         browser.scheduled = false
         precondition(browser.selected == id)
+        // A legacy all-chats preference must never opt a chat into delivery.
+        for legacy in [1,2] {
+            prefs.set(legacy,forKey:"tg.mode")
+            browser.scheduled = true
+            precondition(!host.shouldSend(session))
+            browser.scheduled = false
+            precondition(!host.shouldSend(session))
+        }
         bot.setPreference(false,for:id)
         precondition(TelegramService(host,defaults:prefs).chatPreference(id) == false)
-        precondition(bot.chatPreference(UUID()) == nil)
+        precondition(!bot.chatPreference(UUID()))
         session.didFinish?(true)
         try await Task.sleep(for:.milliseconds(80))
         precondition(BotFixture.lock.withLock { BotFixture.sent.count == 1 })
         bot.setPreference(true,for:id)
-        precondition(TelegramService(host,defaults:prefs).chatPreference(id) == true)
-        prefs.set(0,forKey:"tg.mode")
+        precondition(TelegramService(host,defaults:prefs).chatPreference(id))
+        precondition(host.shouldSend(session))
+        session.temporary = true
+        precondition(!host.shouldSend(session))
+        session.temporary = false
         for (index,allow) in [true,false].enumerated() {
             let grant = Task { try await session.authorize("Fixture",detail:"Test",destination:"Local") }
             try await wait { BotFixture.lock.withLock { BotFixture.sent.count >= index+2 } }
@@ -346,8 +372,8 @@ private final class BotFixture:URLProtocol {
             precondition(session.grant == nil)
         }
         precondition(BotFixture.lock.withLock { BotFixture.callbacks == ["Approved once","Expired","Denied","Expired"] })
-        bot.setPreference(nil,for:id)
-        precondition(TelegramService(host,defaults:prefs).chatPreference(id) == nil)
+        bot.setPreference(false,for:id)
+        precondition(TelegramService(host,defaults:prefs).chatPreference(id) == false)
         // Reply to a mapped result while another chat could be active. Use the
         // injected offline client, then replay the same update to verify offset handling.
         bot.result(id,text:"Earlier answer")
@@ -489,20 +515,17 @@ private final class BotFixture:URLProtocol {
         bot.setPreference(false,for:trackedID)
         BotFixture.lock.withLock { BotFixture.updates = [["update_id":15,"message":tasks]] }
         try await wait { BotFixture.lock.withLock { (BotFixture.sent.last?["text"] as? String)?.hasPrefix("No Telegram tasks running.") == true } }
-        bot.setPreference(nil,for:trackedID)
-        prefs.set(2,forKey:"tg.mode")
+        bot.setPreference(true,for:trackedID)
         BotFixture.lock.withLock { BotFixture.updates = [["update_id":16,"message":tasks]] }
         try await wait { BotFixture.lock.withLock {
             (BotFixture.sent.last?["text"] as? String)?.hasPrefix(String(trackedID.uuidString.prefix(8))) == true
         } }
         tracked.session.running = false
-        bot.setPreference(true,for:trackedID)
         BotFixture.lock.withLock { BotFixture.updates = [["update_id":17,"message":tasks]] }
         try await wait { BotFixture.lock.withLock {
             (BotFixture.sent.last?["text"] as? String)?.contains("Finished tasks leave this list") == true
         } }
-        prefs.set(0,forKey:"tg.mode")
-        print("PASS: /tasks respects default delivery, explicit preferences and completion")
+        print("PASS: /tasks follows explicit selection only, including after re-enabling and completion")
         try await checkFixedLog(host,prefs,model)
         let png = Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
         bot.result(id,text:"Photo fixture",pictures:[png,Data([0])])

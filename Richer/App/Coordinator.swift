@@ -1034,10 +1034,7 @@ extension Coordinator {
     func shouldSend(_ session:TaskSession) -> Bool {
         guard !session.temporary, nativeDefaults.bool(forKey:"tg.enabled") else { return false }
         let id = session.chat.id
-        if let task = taskDelivery(id) { return task }
-        if let override = telegram.chatPreference(id) { return override }
-        let mode = nativeDefaults.integer(forKey:"tg.mode")
-        return mode == 2 || (mode == 1 && !isViewing(id))
+        return taskDelivery(id) ?? telegram.chatPreference(id)
     }
 
     private func awayFinished(_ vm:InputViewModel,_ completed:Bool) {

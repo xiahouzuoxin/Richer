@@ -89,11 +89,11 @@ final class BotAPI {
     private(set) var status = "Disconnected"
     private var current:UUID?
     private var preferences:[UUID:Bool] = [:]
-    func chatPreference(_ id:UUID) -> Bool? { preferences[id] }
-    func setPreference(_ value:Bool?,for id:UUID) {
+    func chatPreference(_ id:UUID) -> Bool { preferences[id] == true }
+    func setPreference(_ value:Bool,for id:UUID) {
         guard recipient != nil else { return }
-        preferences[id] = value
-        if value == false { clearGrant(id) }
+        preferences[id] = value ? true : nil
+        if !value { clearGrant(id) }
         defaults.set(try? JSONEncoder().encode(preferences),forKey:"tg.chats")
     }
     private var links:[Int:UUID] = [:]
@@ -113,7 +113,7 @@ final class BotAPI {
         if needsCredential { status = "Pair Telegram again" }
         recipient = defaults.string(forKey:"tg.user").flatMap(Int64.init)
         if recipient != nil, let data = defaults.data(forKey:"tg.chats") {
-            preferences = (try? JSONDecoder().decode([UUID:Bool].self,from:data)) ?? [:]
+            preferences = (try? JSONDecoder().decode([UUID:Bool].self,from:data))?.filter { $0.value } ?? [:]
         }
         if recipient != nil, let data = defaults.data(forKey:"tg.links"),
            let saved = try? JSONDecoder().decode([Int:UUID].self,from:data) { links = saved }
@@ -135,7 +135,7 @@ final class BotAPI {
         stop()
         recipient = nil
         preferences.removeAll()
-        for key in ["tg.chats","tg.links","tg.user","tg.offset","tg.enabled","tg.mode"] { defaults.removeObject(forKey:key) }
+        for key in ["tg.chats","tg.links","tg.user","tg.offset","tg.enabled"] { defaults.removeObject(forKey:key) }
     }
     func disconnect() {
         reset()

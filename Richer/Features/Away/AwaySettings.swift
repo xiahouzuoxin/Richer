@@ -1,43 +1,9 @@
 import SwiftUI
 
-/// A per-chat override takes precedence over the default delivery policy.
-struct ChatDelivery:View {
-    let owner:Coordinator
-    let chat:UUID
-    let running:Bool
-    @AppStorage("tg.enabled") private var enabled = false
-    @AppStorage("tg.mode") private var mode = 0
-    var body:some View {
-        if enabled, owner.telegram.recipient != nil {
-            let bot = owner.telegram
-            let fixed = running ? owner.taskDelivery(chat) : nil
-            let preference = fixed ?? bot.chatPreference(chat)
-            let background = preference == nil && mode == 1
-            let on = preference ?? (mode != 0)
-            Toggle(isOn:Binding(get:{ on },set:{ bot.setPreference($0,for:chat) })) {
-                HStack(spacing:4) {
-                    Image(systemName:on ? "paperplane.fill" : "paperplane")
-                        .foregroundStyle(on ? Color.accentColor : .secondary)
-                    Text(background ? "Auto" : "Telegram").font(.caption)
-                }
-            }.toggleStyle(SettingsSwitch()).controlSize(.small).fixedSize()
-                .disabled(fixed != nil)
-                .accessibilityLabel("Telegram updates for this chat")
-                .help(fixed != nil ? "This run uses its own delivery setting" : background ? "Telegram · Only when this chat is in the background" :
-                        on ? "Telegram · Send future approvals and results for this chat" : "Telegram · Updates off for this chat")
-                .contextMenu {
-                    Button("Use messaging default") { bot.setPreference(nil,for:chat) }
-                        .disabled(preference == nil || fixed != nil)
-                }
-        }
-    }
-}
-
 struct MessagingSettings:View {
     let bot:TelegramService
     @State private var token = ""
     @State private var disconnect = false
-    @AppStorage("tg.mode") private var mode = 0
     @AppStorage("tg.enabled") private var enabled = false
 
     var body:some View {
@@ -92,12 +58,6 @@ struct MessagingSettings:View {
                         Spacer()
                         Text(bot.code).font(.headline.monospacedDigit()).textSelection(.enabled)
                         Button("New code") { bot.pair() }
-                    }
-                } else {
-                    Picker("Default notifications",selection:$mode) {
-                        Text("Selected chats and tasks").tag(0)
-                        Text("Also background chats").tag(1)
-                        Text("All saved chats").tag(2)
                     }
                 }
             } header: { Text("Channels") } footer: {

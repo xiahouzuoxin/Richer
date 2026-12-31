@@ -66,8 +66,9 @@ Opening a visible page hands the URL to your own Google Chrome. Your existing br
 
 ### Richer resources
 
-Under **Settings → Plugins → Richer**, choose which local resources agents may read. The built-in agent uses these tools in process. Integrated CLI agents use the task’s private bridge. Richer does not expose a public MCP endpoint.
+Under **Settings → Plugins → Richer**, choose which local resources agents may access. The built-in agent uses these tools in process. Integrated CLI agents use the task’s private bridge. Richer does not expose a public MCP endpoint.
 
+- **Scheduled** allows listing schedules and proposing changes. Creating, editing, deleting or starting a run requires confirmation. [Schedules and Telegram](schedules-and-telegram.md) explains pairing and remote access.
 - Type **@** and select a saved chat to reference it. Search results can link back to their source. The current chat and unsaved temporary chats are excluded. Reading a conversation does not automatically follow nested references or open files.
 - **Usage** lets an agent request local totals for up to 365 days. The tool returns counts of saved tasks, active days, model requests and reported tokens. It does not return prompts, filenames or account details. Customized access lists keep their existing permissions after an upgrade.
 - The dashboard stores local daily counts separately from chat history. A stopped reply stays in context but does not count as a completed task. Reset the counts in **Settings → Usage**. The totals only reflect reported usage and may differ from provider billing.

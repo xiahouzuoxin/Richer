@@ -65,10 +65,9 @@ final class InputViewModel {
 
     // Automatic removal is stricter than an explicit user discard.
     var eligibleForTemporaryLimit: Bool {
-        guard session.temporary, !session.chat.turns.isEmpty,
-              canDiscardTemporary, !inProgress, session.error == nil,
-              session.agentInput.pending.isEmpty, session.agentInput.active == nil else { return false }
-        return session.notes.isEmpty || session.notes == session.chat.turns.last?.notes
+        session.temporary && !session.chat.turns.isEmpty && canDiscardTemporary &&
+            !inProgress && session.error == nil && session.agentInput.pending.isEmpty &&
+            session.agentInput.active == nil
     }
 
     var listedTemporary: Bool {
@@ -443,7 +442,6 @@ final class InputViewModel {
         session.codexOptions = CodexOptions()
         session.skill = .free
         session.override = nil
-        session.notes = ""
         session.options = .polish
         sourceOverride = nil
         targetOverride = nil

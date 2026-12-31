@@ -4,7 +4,7 @@
 
 <img src="image/floating-window.jpg" width="660" alt="Richer’s floating window with a temporary chat asking what’s new in the latest Swift release">
 
-**Stable release 0.4.3** · [Apple silicon](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.3/Richer-0.4.3-arm64.zip) · [Intel](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.3/Richer-0.4.3-x86_64.zip) · [Release notes and checksums](https://github.com/xiahouzuoxin/Richer/releases/tag/v0.4.3)
+**Stable release 0.4.4** · [Apple silicon](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.4/Richer-0.4.4-arm64.zip) · [Intel](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.4/Richer-0.4.4-x86_64.zip) · [Release notes and checksums](https://github.com/xiahouzuoxin/Richer/releases/tag/v0.4.4)
 
 ## Get started
 
@@ -12,7 +12,26 @@
 2. **Choose an agent.** In **Settings → Providers**, sign in with ChatGPT, add an API key or connect to Ollama. Choose your model in **Settings → Agents → Richer**. Or select an installed, signed-in CLI agent under **Agents**.
 3. **Try a selection.** Enable **Accessibility** in **Settings → Privacy**. Select part of an email, press **⌥A**, type *What do I need to do by Friday?* and press **Return**. Use **Shift-Return** for a new line.
 
-GitHub builds are ad hoc signed and not notarized by Apple. Check the archive against the SHA-256 checksum on the release page. If macOS blocks first launch, review the warning in **System Settings → Privacy & Security**.
+The 0.4.4 archives use an Apple Development signature and are not notarized by Apple. Check the archive against the SHA-256 checksum on the release page. If macOS blocks first launch, review the warning in **System Settings → Privacy & Security**.
+
+## Schedule a task
+
+Open **Scheduled → Add** in the standard window or type `/schedule` in a chat. With the Richer plugin’s **Scheduled** access enabled, try *Every weekday at 9 AM, summarize the latest Swift release notes.* Review the request, model, time and delivery setting before approving. Use the task card to edit the schedule or open its run history.
+
+Each schedule keeps one chat for its results. Each run starts with fresh context. Keep Richer running, saved history enabled and the Mac awake. **Run once if missed** catches up at most once. For recurring tasks the latest missed run must be within the past hour.
+
+## Check in from Telegram
+
+Create a dedicated bot with [BotFather](https://t.me/BotFather). Enter its token in **Settings → Messaging**, send the pairing code to the bot privately, then check the account ID on your Mac before confirming. **Pair only an account you trust.** It can read and continue saved chats, stop tasks and approve individual tool requests. Temporary chats stay private.
+
+| On your phone | What happens |
+| --- | --- |
+| Send a message | Start a task or continue the current conversation. Use `/new` to start fresh. |
+| `/chats` | Browse recent chats, read results or continue an earlier conversation. |
+| `/tasks` | Check running tasks, review an approval or stop a run. |
+| `/schedule` | List schedules shared with this account. Add a request to propose a new schedule. |
+
+Ordinary Mac chats send only approval requests still pending after 30 seconds. Telegram tasks send approvals immediately and return results. Each schedule has its own Telegram switch. [Pairing, notification rules and scheduling limits](docs/schedules-and-telegram.md)
 
 ## Work in the floating window
 
@@ -38,12 +57,12 @@ Answers stream into the chat. Read formatted text, tables, code, equations, imag
 
 ### Default plugins
 
-A fresh install includes the following plugins. Upgrades keep your existing choices.
+A fresh install includes the following plugins. In 0.4.4, prompt plugins are called **Skills**. The built-in Reply skill has been retired. Earlier conversations remain readable.
 
 | Plugin | What it does |
 | --- | --- |
 | Translate · Refine | Translate a selection or polish text. Edit your Skills in Settings → Plugins. |
-| Richer | Find saved chats and their sources, check running tasks and see usage totals, available plugins and models. Control access in **Settings → Plugins → Richer**. Stored images and live caption reads are off by default. |
+| Richer | Manage schedules, find saved chats and their sources, check running tasks and see usage totals, available plugins and models. Control access in **Settings → Plugins → Richer**. Stored images and live caption reads are off by default. |
 | Dictionary | Look up a word without leaving the current app. |
 | Capture | Take a screenshot or extract text from an image with OCR. |
 | Captions | Show live speech, translate segments and attach recent text to a message. |
@@ -80,7 +99,7 @@ Richer keeps the five most recent completed temporary chats in memory. Change **
 ### Appearance and usage
 
 - **Settings → Appearance** controls the theme, spacing and interface size. Chat text follows the interface size until you adjust it. Use **⌘+** or **⌘−** in either chat window to resize the text and **⌘0** to match the interface again.
-- **Settings → Usage** shows active days, completed tasks and reported tokens over the last 365 days. Switch the heatmap between tasks and tokens. Hover over a day for its totals. Each newly saved, completed reply counts once. Tracking starts with 0.4.3 and excludes temporary chats. Some providers and CLI agents omit token counts.
+- **Settings → Usage** shows active days, completed tasks and reported tokens over the last 365 days. Switch the heatmap between tasks and tokens. Hover over a day for its totals. Each newly saved, completed reply counts once. Tracking starts with 0.4.4 and excludes temporary chats. Some providers and CLI agents omit token counts.
 - To ask *How many tokens did I use this week?*, check **Settings → Plugins → Richer → Usage**. This permission gives agents access to aggregate counts. You can reset the counters in **Usage** without deleting chats.
 
 ## Global shortcuts
@@ -100,6 +119,7 @@ Customize these in **Settings → Hotkeys**. You can also assign a shortcut to t
 
 - **Input.** Type or paste without granting Accessibility. Selection shortcuts may use Copy. Disable **Automatically include selection** in **Settings → General** to open Ask with an empty draft.
 - **Actions.** **Approve for me** can approve lower-risk actions. Review other requests in chat and control agent access in **Settings → Plugins**.
+- **Telegram.** The bot token is kept in Keychain. Messages, results and approval details sent to Telegram pass through its infrastructure. Disconnecting does not remove messages already delivered.
 - **Sharing.** The chosen model and tools may receive your requests, attachments and tool results. Automatic approval can send relevant context and proposed actions to the reviewing model. Temporary chats skip Richer history. Providers and CLI agents may keep separate records.
 - **Storage.** Saved chats stay on your Mac indefinitely by default. **Settings → General** controls retention, compressed images, file paths, tool activity and storage location. You can export and import unencrypted `.richerhistory` backups. Import skips matching chat IDs.
 

@@ -29,7 +29,6 @@ struct TaskPlan: Identifiable {
     var requests: [LLMRequest]
     let target: String
     let options: RefineOptions
-    let notes: String
     var privateSession: Bool
     var codex: CodexExecution?
     var cli: CLIExecution?
@@ -221,7 +220,6 @@ final class TaskSession {
         return model.destination
     }
     var options = RefineOptions.polish
-    var notes = ""
     var output = ""
     var pictures: [Data] = []
     var textParts: [String]?
@@ -365,7 +363,6 @@ final class TaskSession {
         temporary = source.temporary || !prefix.turns.isEmpty
         privateTools = source.privateTools || prefix.turns.contains { $0.tools?.isEmpty == false }
         options = source.options
-        notes = ""
         lastProvider = prefix.provider
         lastInput = prefix.turns.last?.question ?? ""
         output = prefix.turns.last?.answer ?? ""
@@ -397,7 +394,6 @@ final class TaskSession {
         textParts = last.textParts
         output = last.answer
         lastInput = last.question
-        notes = ""
         options = entry.refineOptions
         status = entry.providerLabel
         privateTools = turns.contains { $0.tools?.isEmpty == false }
@@ -613,7 +609,7 @@ final class TaskSession {
             if batch {
                 let batches = Self.summaryBatches(items:items,model:provider.defaultModel,instruction:instruction,input:input)
                 return TaskPlan(provider:provider,revision:materials.revision,boundMaterials:snapshot == nil ? nil : materials,skill:skill,input:input,original:"",
-                                requests:batches,target:target,options:options,notes:notes,privateSession:true,
+                                requests:batches,target:target,options:options,privateSession:true,
                                 codex:codex,cli:cli,routing:routing,batches:batches.count-1)
             }
             messages = [ChatMessage(role: .system, content: instruction)]
@@ -649,7 +645,7 @@ final class TaskSession {
             ? try TaskRuntime(vm: vm, session: self, provider: provider, input: draft) : nil
         return TaskPlan(
             provider: provider, revision: materials.revision, boundMaterials: snapshot == nil ? nil : materials, skill: skill, input: input, original: original,
-            requests: steps, target: target, options: options, notes: notes, privateSession: ephemeral,
+            requests: steps, target: target, options: options, privateSession: ephemeral,
             codex: codex, cli:cli, runtime: runtime, routing: routing)
     }
 
@@ -907,7 +903,7 @@ final class TaskSession {
                         let saved = await HistoryWriter.record(
                             in: context, kind: kind, original: plan.input, result: self.output,
                             modeOrTargetLang: kind == .agent ? work.skill.id : work.target,
-                            provider: plan.provider, refineOptions: plan.options, replyContext: plan.notes,
+                            provider: plan.provider, refineOptions: plan.options,
                             chat: self.chat.turns.isEmpty ? nil : self.chat)
                         guard !Task.isCancelled, self.chat.id == key else { return }
                         if saved && !context.container.configurations.allSatisfy(\.isStoredInMemoryOnly) {

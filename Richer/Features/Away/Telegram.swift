@@ -106,7 +106,10 @@ final class BotAPI {
         needsCredential = CommandLine.arguments.contains("--repair-telegram") && defaults.bool(forKey:"tg.enabled")
         if needsCredential { status = "Pair Telegram again" }
         recipient = defaults.string(forKey:"tg.user").flatMap(Int64.init)
-        for key in ["tg.mode","tg.chats","tg.macUser"] where defaults.object(forKey:key) != nil { defaults.removeObject(forKey:key) }
+        for key in ["tg.mode","tg.chats","tg.macUser","tg.approve","tg.remote","tg.schedules"]
+            where defaults.object(forKey:key) != nil {
+            defaults.removeObject(forKey:key)
+        }
         if recipient != nil, let data = defaults.data(forKey:"tg.links"),
            let saved = try? JSONDecoder().decode([Int:UUID].self,from:data) { links = saved }
     }

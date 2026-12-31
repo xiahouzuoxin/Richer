@@ -1,4 +1,6 @@
-# Richer 0.4.4 preview
+# Scheduled tasks and Telegram
+
+[Back to Richer](../README.md)
 
 Richer must be running and the Mac awake. Closing the chat is fine. Neither feature installs a helper or keeps the Mac awake. Both require saved history. Start with a test account, a low-cost model and a harmless prompt.
 
@@ -31,9 +33,9 @@ Choose **Scheduled** above the chat search field in the standard window. Search 
 
 The host serializes scheduled jobs and skips overlapping runs of the same job. Each schedule reuses its latest run chat. Older individual chat links remain available in History. Each new turn has a local execution timestamp, and prior messages, images and CLI thread IDs are excluded from the next scheduled request. A deleted log starts fresh on the next run. A busy log with an unsent draft is left alone. History retention can remove the underlying chat. An edited schedule must be saved again if the configured model or connection changes. Each run starts without the active window's attachments, selection, captions or draft. Pause or delete affects future runs only.
 
-Recurring jobs catch up at most once within an hour. Missed one-time jobs can run later. With catch-up disabled a delay of at least a minute skips the occurrence. On clock or time zone change the host recalculates future dates. Intervals begin at the chosen start time, with a minimum of 15 minutes. Plans including prompt text and recent chat IDs are stored in local preferences. The bot token uses the existing Keychain store.
+With **Run once if missed** enabled, recurring jobs catch up once if the latest missed run is at most an hour late. Missed one-time jobs can run later. With catch-up disabled a delay of at least a minute skips the occurrence. On clock or time zone change the host recalculates future dates. Intervals begin at the chosen start time, with a minimum of 15 minutes. Plans including prompt text and recent chat IDs are stored in local preferences. The bot token uses the existing Keychain store.
 
-## Preview boundaries
+## Limits
 
 - Send text requests. Richer forwards text and up to four rendered PNG answer images (10 MB each), with a text fallback on failure. No inbound media, Markdown rendering, groups, voice, automatic bot setup or hosted relay.
 - The active Richer connection handles new Telegram prompts. Schedules created on Mac also support CLI agents. A task requiring a provider switch or draft review must be handled on Mac.
@@ -41,45 +43,13 @@ Recurring jobs catch up at most once within an hour. Missed one-time jobs can ru
 - Long polling backs off on failure. Delivery is best effort. There is no durable outgoing queue. Check local history after network loss. Schedule state is saved before dispatch to avoid silently repeating side effects. Interrupted work is not automatically replayed.
 - A change to Telegram access does not undo work already executed. Stop running tasks separately. Previews and results travel through Telegram infrastructure.
 
-## Verification
+## Recovering from a Keychain access failure
 
-After the Debug build in [development.md](development.md), run the following from the repository root.
-
-```sh
-tools/tests/run-away-tests.sh build/Build/Products/Debug --idle
-tools/tests/run-agent-tests.sh build/Build/Products/Debug
-RICHER_HEADLESS=1 tools/tests/run-local-state-tests.sh build/Build/Products/Debug
-RICHER_HEADLESS=1 tools/tests/run-settings-tests.sh build/Build/Products/Debug
-```
-
-The new suite uses an ephemeral URLProtocol fixture and a local stub model. It does not require Telegram credentials. The optional idle test samples process CPU over two ten-second windows. It does not measure system energy, network radio use or long-term wakeups.
-
-Before release, pair a real private bot, verify local-first and phone-first approval races, revoke access, interrupt networking, sleep across a one-time job and test a time zone transition. Verify each CLI independently with harmless operations. Test Intel separately.
-
-## Local results · Apple silicon, Xcode 26.4.1
-
-Both Debug and Release built on arm64. The agent, headless settings and headless local state scripts exited successfully with 66, 16 and 86 PASS lines. The separate Away suite passed, including a real one-shot deadline, an in-memory chat, simulated private pairing, mismatched sender rejection, one-time grant acceptance, denial, stale callback rejection, threaded follow-up and duplicate update handling.
-
-The table uses the median of three runs per build of the repository's optimized NativeBench with `--prepare-only`, alternated after compilation finished. Each run includes 100 warm and 111 first-character samples. This measures hidden editor readiness without a real Telegram connection. A preliminary 0.4.3 run under concurrent build load exceeded the 8 ms gate at 10.61 ms. All six comparison runs passed.
-
-| Metric | 0.4.3 · 34814ef | 0.4.4 preview |
-|---|---:|---:|
-| Initial preparation, ms | 93.71 | 97.45 |
-| Warm preparation P95, ms | 4.07 | 4.07 |
-| First character P95, ms | 2.78 | 2.84 |
-| Initial physical footprint, KiB | 14,288 | 14,080 |
-| Released footprint, KiB | 15,264 | 14,960 |
-| Stripped Release executable, bytes before signing | 7,764,168 | 8,020,152 |
-
-The executable grew by 255,984 bytes. The small footprint differences are within run-to-run variation. One Debug fixture sampled process CPU at 0.00378% with zero plans and 0.00181% with 100 future plans. These short samples are close to the measurement floor and cannot establish an improvement. The live network, device sleep, power usage and physical shortcut-to-screen latency remain unmeasured.
-
-### Recovering from a Keychain access failure
-
-If macOS denies access, Telegram settings offers **Retry Keychain access**. To pair again, enter a bot token in the secure field and choose **Save and pair again**. Richer saves the new token under a fresh Keychain account and retains the inaccessible item. A successful save resets the bot pairing, message links and remote permissions. Verify the new user ID and re-enable only the features you need. Disconnect removes only the active token. Old entries can still contain valid credentials. Revoke the old token in BotFather if needed.
+If macOS denies access, Telegram settings offers **Retry Keychain access**. To pair again, enter a bot token in the secure field and choose **Save and pair again**. Richer saves the new token under a fresh Keychain account and retains the inaccessible item. A successful save resets the bot pairing, message links and remote permissions. Verify the new user ID and review each schedule’s delivery setting. Disconnect removes only the active token. Old entries can still contain valid credentials. Revoke the old token in BotFather if needed.
 
 To enter the recovery screen without requesting the existing credential on startup, quit Richer and launch the signed app with `--repair-telegram`. Open Settings → Messaging → Telegram. No credential should ever be passed as a launch argument.
 
-### Natural language in Ask and Telegram
+## Natural language in Ask and Telegram
 
 With the built-in Richer plugin and its Scheduled access on, ask “每隔1小时返回一下本机时间” or “把刚才的任务改为每两小时一次”. A tool-capable model can discover schedule_list, schedule_create, schedule_update (including pause/resume), schedule_delete and schedule_run. Writes require one-time approval. Inspect the task, local time and delivery before allowing. No additional timing model is used. Model selection of tools may vary. Use /schedule for an explicit request.
 

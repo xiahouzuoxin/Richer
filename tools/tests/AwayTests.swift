@@ -156,8 +156,9 @@ private final class BotFixture:URLProtocol {
             w.commandAnchor?.actions?(search).first { $0.name == String(localized:"Telegram notifications") }
         }
         precondition(notification() == nil && notification(true) == nil)
-        prefs.set(Data(),forKey:"tg.chats")
-        precondition(c.canMonitor(vm.session) && prefs.data(forKey:"tg.chats") == nil)
+        let obsolete = ["tg.mode","tg.chats","tg.macUser","tg.approve","tg.remote","tg.schedules"]
+        for key in obsolete { prefs.set(false,forKey:key) }
+        precondition(c.canMonitor(vm.session) && obsolete.allSatisfy { prefs.object(forKey:$0) == nil })
         print("PASS: existing pair works without another prompt, no chat actions")
         ctrl.browser.scheduled = true
         try await settle()

@@ -361,8 +361,7 @@ final class Coordinator {
         let session = vm.session
         let unsent = !session.materials.items.isEmpty
         if vm.awaitingApproval || !session.agentInput.pending.isEmpty || session.agentInput.active != nil || (session.error != nil && !session.lastInput.isEmpty) || session.savingTemporary || session.saveFailed || !session.agentInput.unconfirmed.isEmpty || !vm.followUps.isEmpty || !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
-            || (session.temporary && !session.chat.turns.isEmpty) || unsent || vm.isRecording
-            || (session.output.isEmpty && !session.notes.isEmpty) { return .draft(vm) }
+            || (session.temporary && !session.chat.turns.isEmpty) || unsent || vm.isRecording { return .draft(vm) }
         if !session.chat.turns.isEmpty { return .saved(session.chat.id) }
         return session.output.isEmpty ? .blank : .draft(vm)
     }
@@ -944,7 +943,6 @@ final class Coordinator {
                 openInputWindow(skill: skill, prefilledText: last.question)
                 guard let vm = inputController.viewModel else { return }
                 vm.session.options = entry.refineOptions
-                vm.session.notes = last.notes
                 if var provider = providerStore.providers.first(where: { HistoryWriter.destination($0) == entry.destinationID }) {
                     provider.defaultModel = last.model
                     vm.session.override = provider

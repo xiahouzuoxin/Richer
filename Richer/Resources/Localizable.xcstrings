@@ -843,22 +843,6 @@
     }
   }
 },
-"For example: politely decline, or say Friday works for me.": {
-  "localizations": {
-    "en": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "For example: politely decline, or say Friday works for me."
-      }
-    },
-    "zh-Hans": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "例如：礼貌拒绝，或告诉对方周五可以。"
-      }
-    }
-  }
-},
 "Adjust": {
   "localizations": {
     "en": {

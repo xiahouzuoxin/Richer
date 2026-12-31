@@ -29,6 +29,8 @@ open build/Build/Products/Release/Richer.app
 
 Keep the app and the embedded RicherOCR executable together. Debug uses `com.zuoxin.Richer.debug` and Release uses `com.zuoxin.Richer`. They share a single-instance lock. Quit other copies before launching. Switching signing identities can require a new authorization in **Settings → Privacy** or a provider reconnect. Local development signing is separate from Developer ID distribution and notarization.
 
+For a signed archive, run `tools/package-local.sh build arm64` or `tools/package-local.sh build x86_64`. The script verifies both executables against the pinned certificate and requested architecture after extracting the ZIP. Keep the local signing file out of version control.
+
 ## Offline tests
 
 Run from the repository root after building Debug. If you set `-clonedSourcePackagesDirPath`, export `RICHER_PACKAGES` as that directory’s absolute path.
@@ -36,6 +38,8 @@ Run from the repository root after building Debug. If you set `-clonedSourcePack
 ```sh
 products="$PWD/build/Build/Products/Debug"
 tools/tests/run-refine-tests.sh "$products"
+tools/tests/run-away-tests.sh "$products"
+tools/tests/run-agent-tests.sh "$products"
 tools/tests/run-chatgpt-tests.sh
 tools/tests/run-local-state-tests.sh "$products"
 RICHER_SNAPSHOT="$TMPDIR/Richer.png" python3 tools/tests/run-loopback-tests.py "$products"
@@ -52,6 +56,8 @@ tools/tests/run-settings-tests.sh "$products"
 swiftc -parse-as-library tools/tests/SpeechOutputTests.swift -o build/SpeechOutputTests
 build/SpeechOutputTests
 ```
+
+The Away suite uses a simulated Telegram API and a local model fixture. It exercises the actual 30-second Mac approval delay twice. Pass `--idle` after the products path for a separate short CPU sample with zero and 100 schedules. It does not measure network or whole-system power.
 
 ## Native benchmarks
 
@@ -90,6 +96,7 @@ Run each pipeline mode in a separate process for a fresh peak RSS counter. The r
 | `Richer/Core` | Model transports, authentication, Keychain, capture, OCR and speech |
 | `Richer/Features/Agent` | Skills, attachments, tool execution, chat turns and answer rendering |
 | `Richer/Features/InputWindow` | Floating and standard windows, composer, follow-ups and parallel runs |
+| `Richer/Features/Away` | Local schedules, Telegram pairing, delivery and chat commands |
 | `Richer/Features/Codex` | Codex app-server integration and workspace controls |
 | `Richer/Features/History` | SwiftData storage, search, retention and sidebar |
 | `OCRWorker` | On-demand Vision helper |

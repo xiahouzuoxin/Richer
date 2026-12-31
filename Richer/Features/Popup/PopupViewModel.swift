@@ -67,7 +67,7 @@ final class PopupViewModel {
     }
 
     func cancel() {
-        if !transferred { session.stop() }
+        if !transferred { session.stop(discard:true) }
     }
 
     func selectOptions(_ options: RefineOptions, modelContext: ModelContext) {

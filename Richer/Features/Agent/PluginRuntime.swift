@@ -442,7 +442,7 @@ struct ShortcutChoice: Identifiable {
     }
     static func revoke(_ id:UUID) {
         for handle in active.allObjects where handle.serverID == id {
-            if let session = handle.session, session.running { session.stop() }
+            if let session = handle.session, session.running { session.stop(discard:true) }
         }
     }
 }

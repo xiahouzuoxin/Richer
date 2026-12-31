@@ -1440,6 +1440,19 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await snapshot("privacy", PrivacySettingsView())
             try await snapshot("general", GeneralSettingsView())
             try await snapshot("settings", SettingsScene(), 930, 640)
+            uiDefaults.removeObject(forKey:UsageLedger.key)
+            try await snapshot("usageEmpty", SettingsScene(initial:.usage).defaultAppStorage(uiDefaults), 830, 460)
+            let today = UsageLedger.index(.now)
+            var ledger = UsageLedger()
+            for i in 0..<365 where i % 4 != 2 {
+                for _ in 0...(i % 5) {
+                    ledger.add(RunUsage(requests:3, reported:2, input:150+i, output:80), today:today-i)
+                }
+            }
+            uiDefaults.set(try JSONEncoder().encode(ledger),forKey:UsageLedger.key)
+            try await snapshot("usage", SettingsScene(initial:.usage).defaultAppStorage(uiDefaults), 930, 640)
+            try await snapshot("darkUsage", SettingsScene(initial:.usage).defaultAppStorage(uiDefaults), 830, 640, dark:true)
+            uiDefaults.removeObject(forKey:UsageLedger.key)
             precondition(SettingsScene.Pane.allCases.last == .about)
             for key in ["CFBundleShortVersionString", "CFBundleVersion"] {
                 guard let value = Bundle.main.object(forInfoDictionaryKey:key) as? String,

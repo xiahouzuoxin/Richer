@@ -112,6 +112,7 @@ struct ChatSession {
         }
         var agentSession: String?
         var elapsedSeconds: Int?
+        var stopped: Bool?
         var usage: RunUsage?
         var tools: [ToolRecord]?
         var sources: Sources?
@@ -401,6 +402,27 @@ struct ChatSession {
 
     mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil, thread: String? = nil, lane: String? = nil, tools: [ToolRecord] = [], files: [Material] = [], elapsed: Int? = nil, usage: RunUsage? = nil) {
         guard var turn = pending, turn.id == plan.id else { return }
+        if thread != nil { turn.bindingOwner = id }
+        if let engine = plan.cli?.engine {
+            turn.agentID = engine.rawValue
+            turn.agentSession = thread
+        } else { turn.codexThread = thread }
+        finish(turn, provider:plan.provider, answer:answer, pictures:pictures, textParts:textParts,
+               lane:lane, tools:tools, files:files, elapsed:elapsed, usage:usage)
+    }
+
+    mutating func interrupt(provider:ProviderConfig, answer:String, pictures:[Data], textParts:[String]?,
+                            tools:[ToolRecord], files:[Material], elapsed:Int) {
+        guard var turn = pending else { return }
+        turn.stopped = true
+        finish(turn, provider:provider, answer:answer, pictures:pictures, textParts:textParts,
+               lane:nil, tools:tools, files:files, elapsed:elapsed, usage:nil)
+    }
+
+    private mutating func finish(_ pendingTurn:Turn, provider:ProviderConfig, answer:String,
+                                 pictures:[Data], textParts:[String]?, lane:String?, tools:[ToolRecord],
+                                 files:[Material], elapsed:Int?, usage:RunUsage?) {
+        var turn = pendingTurn
         turn.elapsedSeconds = elapsed
         turn.usage = usage
         turn.chatEfforts = efforts.isEmpty ? nil : efforts
@@ -416,11 +438,6 @@ struct ChatSession {
         turn.retainExcerpts(files)
         turn.lane = lane ?? turns.last?.lane
         turn.textParts = textParts
-        if thread != nil { turn.bindingOwner = id }
-        if let engine = plan.cli?.engine {
-            turn.agentID = engine.rawValue
-            turn.agentSession = thread
-        } else { turn.codexThread = thread }
         turn.answer = answer
         turn.pictures = pictures.isEmpty ? nil : pictures
         if turn.lane != nil, let index = turns.lastIndex(where: { $0.id == turn.id }) { turns.remove(at: index) }
@@ -428,7 +445,7 @@ struct ChatSession {
         turns.append(turn)
         bind(turn)
         pending = nil
-        provider = plan.provider
+        self.provider = provider
     }
 }
 

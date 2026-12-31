@@ -2,10 +2,10 @@ import SwiftUI
 import SwiftData
 
 enum ResourceAccess: String, CaseIterable, Codable, Sendable {
-    case history, attachments, captions, tasks, plugins, models
+    case history, attachments, captions, tasks, plugins, models, usage
     static let key = "resourceAccess.v1"
     static func load(_ defaults: UserDefaults) -> Set<Self> {
-        guard let values = defaults.stringArray(forKey:key) else { return [.history,.tasks,.plugins,.models] }
+        guard let values = defaults.stringArray(forKey:key) else { return [.history,.tasks,.plugins,.models,.usage] }
         return Set(values.compactMap(Self.init(rawValue:)))
     }
     var title: LocalizedStringKey {
@@ -16,6 +16,7 @@ enum ResourceAccess: String, CaseIterable, Codable, Sendable {
         case .tasks: "Running tasks"
         case .plugins: "Plugin information"
         case .models: "Agents and models"
+        case .usage: "Usage"
         }
     }
     static func hint(_ flags:Set<Self>) -> String {
@@ -30,7 +31,7 @@ enum ResourceAccess: String, CaseIterable, Codable, Sendable {
             let keys = fields.split(separator:" ").map(String.init)
             self.keys = Set(keys)
             let properties = keys.map { key in
-                let type = ["offset","limit","tail"].contains(key) ? "integer" : "string"
+                let type = ["offset","limit","tail","days"].contains(key) ? "integer" : "string"
                 return "\"\(key)\":{\"type\":\"\(type)\"}"
             }.joined(separator:",")
             let needs = required.split(separator:" ").map { "\"\($0)\"" }.joined(separator:",")
@@ -48,6 +49,7 @@ enum ResourceAccess: String, CaseIterable, Codable, Sendable {
         Spec(.tasks,"get_task","Running task status by ID.","task_id","task_id"),
         Spec(.plugins,"list_plugins","Enabled plugin names.","offset"),
         Spec(.models,"list_agents","Supported agents and configured model IDs.","offset"),
+        Spec(.usage,"get_usage","Local saved task, active day and reported token totals. days=1…365 (default 30), offset=days back from today.","days offset"),
         Spec(nil,"get_app_info","Richer version and build.")
     ]
     static func catalog(_ flags:Set<Self>) -> [MCPTool] {
@@ -142,6 +144,26 @@ extension Coordinator {
                 let title = row.customTitle ?? row.displayTitle ?? HistoryEntry.initialTitle(nil,original:row.originalText,fallback:"Richer")
                 let link = ChatSession.Link(id:id,title:String(title.prefix(100)))
                 return .init(text:page.joined(),sources:.init(opened:[link]))
+            }
+        case "get_usage":
+            let days = try number("days",30,1...UsageLedger.span)
+            guard offset <= UsageLedger.span - days else { throw invalid }
+            read = {
+                let defaults = host.nativeDefaults
+                let ledger = UsageLedger.combined(archive:defaults.data(forKey:UsageLedger.key),
+                                                  current:defaults.data(forKey:UsageLedger.currentKey))
+                let end = UsageLedger.index(.now) - offset
+                let rows = ledger.days.filter { $0.key > end - days && $0.key <= end }.values
+                var totals = ["days":days, "offset":offset, "active_days":rows.count,
+                              "saved_tasks":rows.reduce(0){ $0 + $1.tasks },
+                              "model_requests":rows.reduce(0){ $0 + $1.requests },
+                              "requests_reporting_tokens":rows.reduce(0){ $0 + $1.reported }]
+                if rows.contains(where:{ $0.reported > 0 }) {
+                    totals["input_tokens"] = rows.reduce(0){ $0 + $1.input }
+                    totals["output_tokens"] = rows.reduce(0){ $0 + $1.output }
+                    totals["reported_tokens"] = rows.reduce(0){ $0 + $1.tokens }
+                }
+                return .init(text:try MCPClient.json(totals,compact:true))
             }
         case "list_tasks","get_task":
             let task = UUID(uuidString:try field("task_id"))

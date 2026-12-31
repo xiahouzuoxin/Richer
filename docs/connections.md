@@ -64,6 +64,14 @@ Approval diagnostics record elapsed time and scoped reuse. ChatGPT also reports 
 
 Opening a visible page hands the URL to your own Google Chrome. Your existing browser profile and normal history apply. Richer does not read the resulting tab. Background automation uses a separate profile that closes after the turn.
 
+### Richer resources
+
+Under **Settings → Plugins → Richer**, choose which local resources agents may read. The built-in agent uses these tools in process. Integrated CLI agents use the task’s private bridge. Richer does not expose a public MCP endpoint.
+
+- Type **@** and select a saved chat to reference it. Search results can link back to their source. The current chat and unsaved temporary chats are excluded. Reading a conversation does not automatically follow nested references or open files.
+- **Usage** lets an agent request local totals for up to 365 days. The tool returns counts of saved tasks, active days, model requests and reported tokens. It does not return prompts, filenames or account details. Customized access lists keep their existing permissions after an upgrade.
+- The dashboard stores local daily counts separately from chat history. A stopped reply stays in context but does not count as a completed task. Reset the counts in **Settings → Usage**. The totals only reflect reported usage and may differ from provider billing.
+
 ### Local Shell and documents
 
 Fresh installs include **Local Shell**. System queries need no user folder. Attach a folder or review the proposed path in chat. Pick a narrow scope such as Desktop or a project, since commands can read files in it and return output to the selected model. Whole-home access and network access are unavailable. Use a task like “Find the receipt PDFs in this folder and total the amounts.”

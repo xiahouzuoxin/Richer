@@ -4,7 +4,7 @@
 
 <img src="image/floating-window.jpg" width="660" alt="Richer’s floating window with a temporary chat asking what’s new in the latest Swift release">
 
-**Stable release 0.4.2** · [Apple silicon](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.2/Richer-0.4.2-arm64.zip) · [Intel](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.2/Richer-0.4.2-x86_64.zip) · [Release notes and checksums](https://github.com/xiahouzuoxin/Richer/releases/tag/v0.4.2)
+**Stable release 0.4.3** · [Apple silicon](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.3/Richer-0.4.3-arm64.zip) · [Intel](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.3/Richer-0.4.3-x86_64.zip) · [Release notes and checksums](https://github.com/xiahouzuoxin/Richer/releases/tag/v0.4.3)
 
 ## Get started
 
@@ -43,7 +43,7 @@ A fresh install includes the following plugins. Upgrades keep your existing choi
 | Plugin | What it does |
 | --- | --- |
 | Translate · Refine · Reply | Translate a selection, polish text or draft a response. Edit the prompts in Settings. |
-| Richer | Read saved chats, running task status, plugin names and agent information. Control access in **Settings → Plugins → Richer**. Stored images and live caption reads are off by default. |
+| Richer | Find saved chats and their sources, check running tasks and see usage totals, available plugins and models. Control access in **Settings → Plugins → Richer**. Stored images and live caption reads are off by default. |
 | Dictionary | Look up a word without leaving the current app. |
 | Capture | Take a screenshot or extract text from an image with OCR. |
 | Captions | Show live speech, translate segments and attach recent text to a message. |
@@ -62,11 +62,26 @@ Press **⌥⇧C** or choose **+ → Start live captions**. Drag the handle to fl
 
 ## Keep a conversation going
 
-Both windows save new chats by default. Enable **Start new chats in temporary mode** in **Settings → General** to change this. In the standard sidebar, open **Temporary chats** to resume a chat or right-click to save or discard it. Richer keeps the five most recently used completed temporary chats in memory. Set **Temporary chat limit** in **Settings → General → History** to any number from 1 to 20. Running tasks, pending approvals, queued messages and drafts are exempt. The open chat is protected. All unsaved temporary chats disappear when Richer quits. Expand into the standard window for more room. Your draft, attachments and running task come with you, and expanding alone does not save a temporary chat.
+Expand the floating chat into the standard window to work with the sidebar. Your draft, attachments and running task come with you.
+
+- **Pick up where you left off.** Search saved chats, pin important ones and use **↑ / ↓** to move through the sidebar. **⌘K** finds actions and chats in either window. **⌘F** searches the current chat.
+- **Change direction.** Press **Stop**, then add your next message. Richer keeps your question and any partial reply in the conversation. Stopping cannot undo actions a tool has already taken.
+- **Manage attachments.** Open the paperclip beside the chat title, or right-click a sent attachment and choose **Remove from context**. This excludes it from future Richer requests. The original file and previous messages stay intact. CLI agents may retain their own history.
+- **Step away.** Enable **Task notifications** in **Settings → General** for completed tasks and approval requests in chats you aren’t viewing. Click a notification to return to the chat. You still review any pending action there.
 
 ![Richer’s standard window showing a weekly traffic chart from visits.csv and sample chats in the sidebar](image/standard-window.png)
 
-Search saved chats, pin important conversations and use **↑ / ↓** to move through the sidebar. **⌘K** finds actions and chats in either window. Use **⌘F** to find text in the current chat. Compact layout is on by default. Adjust spacing, theme and text size in **Settings → Appearance**.
+### Temporary chats
+
+Both windows save new chats by default. Enable **Start new chats in temporary mode** in **Settings → General** to change this. Reopen a chat under **Temporary chats** in the standard sidebar, or right-click to save or discard it. Expanding a floating window keeps its temporary status.
+
+Richer keeps the five most recent completed temporary chats in memory. Change **Temporary chat limit** under **Settings → General → History** (1–20). The open chat, running tasks, pending approvals, queued messages and unsent drafts are protected. Quitting Richer clears all unsaved temporary chats.
+
+### Appearance and usage
+
+- **Settings → Appearance** controls the theme, spacing and interface size. Chat text follows the interface size until you adjust it. Use **⌘+** or **⌘−** in either chat window to resize the text and **⌘0** to match the interface again.
+- **Settings → Usage** shows active days, completed tasks and reported tokens over the last 365 days. Switch the heatmap between tasks and tokens. Hover over a day for its totals. Each newly saved, completed reply counts once. Tracking starts with 0.4.3 and excludes temporary chats. Some providers and CLI agents omit token counts.
+- To ask *How many tokens did I use this week?*, check **Settings → Plugins → Richer → Usage**. This permission gives agents access to aggregate counts. You can reset the counters in **Usage** without deleting chats.
 
 ## Global shortcuts
 
@@ -88,7 +103,7 @@ Customize these in **Settings → Hotkeys**. You can also assign shortcuts to Re
 - **Sharing.** The chosen model and tools may receive your requests, attachments and tool results. Automatic approval can send relevant context and proposed actions to the reviewing model. Temporary chats skip Richer history. Providers and CLI agents may keep separate records.
 - **Storage.** Saved chats stay on your Mac indefinitely by default. **Settings → General** controls retention, compressed images, file paths, tool activity and storage location. You can export and import unencrypted `.richerhistory` backups. Import skips matching chat IDs.
 
-[Connections, permissions and file limits](docs/connections.md) · [Build and test](docs/development.md) · [Performance measurements](docs/performance-0.4.2.md)
+[Connections, permissions and file limits](docs/connections.md) · [Build and test](docs/development.md) · [0.4.2 performance baseline](docs/performance-0.4.2.md)
 
 ## Thanks
 

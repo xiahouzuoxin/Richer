@@ -31,10 +31,12 @@ enum AgentContext {
         var omittedOrigin = false
         for turn in active.reversed() {
             let question = turn.contextQuestion
-            let cost = estimate(question) + estimate(turn.answer)
+            // Stop preserves the question, even before the first response chunk.
+            let hasAnswer = turn.stopped != true || !turn.answer.isEmpty
+            let cost = estimate(question) + (hasAnswer ? estimate(turn.answer) : 0)
             if !notes.isEmpty || (!result.isEmpty && left < cost + 800) {
                 notes.append("user: " + excerpt(question, bytes: 220) +
-                             "\nassistant: " + excerpt(turn.answer, bytes: 220))
+                             (hasAnswer ? "\nassistant: " + excerpt(turn.answer, bytes: 220) : ""))
                 if notes.count == 4 {
                     omittedOrigin = turn.id != origin?.id
                     break
@@ -42,7 +44,7 @@ enum AgentContext {
                 continue
             }
             left -= cost
-            result.append(.init(role: .assistant, content: turn.answer))
+            if hasAnswer { result.append(.init(role: .assistant, content: turn.answer)) }
             result.append(.init(role: .user, content: question))
         }
         if omittedOrigin, let origin {

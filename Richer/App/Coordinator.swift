@@ -362,7 +362,7 @@ final class Coordinator {
         presentation = UUID()
         restoreRequest = UUID()
         for case .draft(let vm) in back + forward {
-            vm.session.stop()
+            vm.session.stop(discard:true)
             vm.session.materials.clear()
             vm.stopDictation()
         }

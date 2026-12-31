@@ -66,12 +66,35 @@ enum HistoryWriter {
         refineOptions: RefineOptions? = nil,
         replyContext: String? = nil, chat: ChatSession? = nil, promoteTemporary: Bool = false
     ) async -> Bool {
-        guard !offline else { return false }
+        await enqueue(in:context, kind:kind, original:original, result:result,
+                      modeOrTargetLang:modeOrTargetLang, provider:provider, refineOptions:refineOptions,
+                      replyContext:replyContext, chat:chat, promoteTemporary:promoteTemporary).value
+    }
+
+    // Reserve the writer synchronously before a stopped run can hand off to
+    // another submission. The next save must never overtake the first.
+    @discardableResult static func enqueue(
+        in context: ModelContext,
+        kind: HistoryKind,
+        original: String,
+        result: String,
+        modeOrTargetLang: String,
+        provider: ProviderConfig,
+        refineOptions: RefineOptions? = nil,
+        replyContext: String? = nil, chat: ChatSession? = nil, promoteTemporary: Bool = false
+    ) -> Task<Bool,Never> {
+        guard !offline else { return Task { false } }
         let id = chat?.id ?? UUID()
         let token = UUID()
         let generation = clearing
         let previous = writes[id]?.1
-        let task = Task { @MainActor () -> Bool in
+        // A non-blocking stop may outlive its window. SwiftData needs the
+        // container, not just the context, to survive through the final save.
+        let task = Task { @MainActor [container = context.container] () -> Bool in
+            defer {
+                withExtendedLifetime(container) {}
+                if writes[id]?.0 == token { writes[id] = nil }
+            }
             _ = await previous?.value
             let query = FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.id == id })
             do {
@@ -133,9 +156,7 @@ enum HistoryWriter {
             }
         }
         writes[id] = (token, task)
-        let stored = await task.value
-        if writes[id]?.0 == token { writes[id] = nil }
-        return stored
+        return task
     }
 
     private nonisolated static func encode(_ turns:[ChatSession.Turn], previous:Data?, digest:SHA256.Digest?, title:String?, provider:String,

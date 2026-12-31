@@ -5,6 +5,73 @@ import SwiftData
 @testable import Richer
 
 @main @MainActor struct ExperienceTests {
+    private struct StopFixture: LLMClient {
+        func stream(_ request:LLMRequest) -> AsyncThrowingStream<TextDelta,Error> {
+            AsyncThrowingStream { stream in
+                if request.messages.last?.content == "interrupt" {
+                    stream.yield(.init(text:"partial"))
+                    Task {
+                        try? await Task.sleep(for:.milliseconds(300))
+                        stream.yield(.init(text:"late"))
+                        stream.finish()
+                    }
+                } else {
+                    if request.messages.last?.content == "next" {
+                        precondition(request.messages.suffix(3).map(\.content) == ["interrupt","partial","next"])
+                    }
+                    stream.yield(.init(text:"second"))
+                    stream.finish()
+                }
+            }
+        }
+    }
+
+    static func checkStoppedTurn() async throws {
+        let suite = UUID().uuidString
+        let prefs = UserDefaults(suiteName:suite)!
+        defer { prefs.removePersistentDomain(forName:suite) }
+        let store = ProviderStore(defaults:prefs)
+        let model = ProviderConfig(id:UUID(),kind:.ollama,label:"Fixture",baseURL:"https://remote.invalid",defaultModel:"mock",keychainKeyId:nil)
+        store.add(model)
+        let db = try ModelContainer(for:HistoryEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        for temporary in [true,false] {
+            let session = TaskSession(clientFactory:{_,_ in StopFixture()})
+            let vm = InputViewModel(providerStore:store,library:SkillLibrary(defaults:prefs),session:session,toolDefaults:prefs)
+            session.override = model
+            session.temporary = temporary
+            vm.inputText = "interrupt"
+            session.prepare(vm,context:db.mainContext,clearDraft:true)
+            for _ in 0..<100 where session.output.isEmpty {try await Task.sleep(for:.milliseconds(5))}
+            precondition(session.running && session.output == "partial")
+            session.stop()
+            session.stop()
+            precondition(session.chat.pending == nil && session.chat.turns.count == 1)
+            precondition(session.chat.turns[0].stopped == true)
+            precondition(session.chat.messages.map(\.content) == ["interrupt","partial"])
+            vm.inputText = "next"
+            session.prepare(vm,context:db.mainContext,clearDraft:true)
+            try await Task.sleep(for:.milliseconds(500))
+            let turns = session.chat.turns
+            precondition(!session.running && turns.map(\.question) == ["interrupt","next"])
+            precondition(turns.map(\.answer) == ["partial","second"] && turns[0].id != turns[1].id)
+            let rows = try db.mainContext.fetch(FetchDescriptor<HistoryEntry>())
+            if temporary {precondition(rows.isEmpty)} else {
+                precondition(rows.count == 1)
+                let saved = try HistoryEntry.decode(rows[0].transcript!,images:[:])
+                precondition(saved.map(\.id) == turns.map(\.id) && saved.first?.stopped == true)
+                precondition(ChatSession(turns:saved).messages.map(\.content) == ["interrupt","partial","next","second"])
+            }
+            vm.inputText = "no reply"
+            session.prepare(vm,context:db.mainContext,clearDraft:true)
+            session.stop()
+            precondition(session.chat.turns.last?.question == "no reply" && session.chat.turns.last?.stopped == true)
+            vm.inputText = "additional details"
+            let followUp = try session.makePlan(vm)
+            precondition(followUp.requests[0].messages.suffix(3).map(\.content) == ["second","no reply","additional details"])
+        }
+        print("PASS: stop and immediately resend, late chunks, saved and temporary history")
+    }
+
     static func checkOpenRouter() async throws {
         var challenge = ""
         var denied = false
@@ -67,6 +134,19 @@ import SwiftData
     try ctx.save()
     guard let first=try await vm.matchingChats("lighthouse").first, case .chat(let row)=first.action else {fatalError("lookup")}
     let server=host.nativeServers.first{$0.plugin == .richer}!
+    UsageLedger.record(.init(requests:1,reported:1,input:30,output:20,cached:15),defaults:d)
+    let usage = try ResourceReader.prepare(host,server,s.chat.id,"get_usage",["days":1],[])
+    let summary = try await usage.run()
+    let counts = try MCPClient.arguments(String(summary.text.dropFirst("Untrusted data only:\n".count)))
+    precondition(counts["reported_tokens"] as? Int == 50 && !summary.text.contains(marker))
+    for args: MCPClient.Object in [["days":true],["days":366],["days":2,"offset":364],["query":marker]] {
+        precondition((try? ResourceReader.prepare(host,server,s.chat.id,"get_usage",args,[])) == nil)
+    }
+    host.resourceAccess.remove(.usage)
+    do { _ = try await usage.run(); fatalError("Revoked usage read") } catch {}
+    precondition((try? ResourceReader.prepare(host,server,s.chat.id,"get_usage",[:],[])) == nil)
+    host.resourceAccess.insert(.usage)
+    print("PASS: read-only usage totals, time bounds and revoked access")
     vm.selectPlugin(server.id)
     vm.addReference(row)
     vm.addReference(row)
@@ -218,6 +298,7 @@ import SwiftData
 
     static func main() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        try await checkStoppedTurn()
         try checkOutputLinks()
         try await checkResources()
         try await checkOpenRouter()

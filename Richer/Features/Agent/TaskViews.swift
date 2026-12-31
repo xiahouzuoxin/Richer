@@ -484,7 +484,7 @@ private struct LiveExchange: View {
                         Text(verbatim:String(error.prefix(190).prefix(while:{ !$0.isNewline }))).lineLimit(2)
                     }.foregroundStyle(.orange)
                 } else { Text(verbatim:error).foregroundStyle(.orange).textSelection(.enabled) }
-            } else if session.status == "Stopped" {
+            } else if session.status == "Stopped" && session.chat.turns.last?.stopped != true {
                 Label("Stopped",systemImage:"stop.circle").interfaceFont(.callout).foregroundStyle(.secondary)
             }
             if let retry = session.retry, !session.running {
@@ -946,9 +946,14 @@ private struct ChatExchange: View {
             if let records = turn.tools, !records.isEmpty {
                 RecordedTools(records:records,elapsed:turn.elapsedSeconds,usage:turn.usage)
             }
-            AnswerContent(answer:turn.answer, images:turn.pictures ?? [],
-                          parts:turn.textParts, streaming:false).lineSpacing(4)
-                .environment(\.answerLink, OutputLink.action(folder:turn.outputDirectory, turn:turn))
+            if !turn.answer.isEmpty || turn.pictures?.isEmpty == false {
+                AnswerContent(answer:turn.answer, images:turn.pictures ?? [],
+                              parts:turn.textParts, streaming:false).lineSpacing(4)
+                    .environment(\.answerLink, OutputLink.action(folder:turn.outputDirectory, turn:turn))
+            }
+            if turn.stopped == true {
+                Label("Stopped",systemImage:"stop.circle").interfaceFont(.callout).foregroundStyle(.secondary)
+            }
             if let sources = turn.sources { ChatSources(sources:sources) }
             if let folder = turn.outputDirectory {
                 Button {
@@ -957,7 +962,9 @@ private struct ChatExchange: View {
                     Label("Show temporary folder in Finder",systemImage:"folder")
                 }.buttonStyle(.link).interfaceFont(.callout)
             }
-            AnswerActions(answer:turn.answer,turn:turn,showActions:latest || turn.skillID == "refine")
+            if turn.stopped != true || !turn.answer.isEmpty || turn.pictures?.isEmpty == false {
+                AnswerActions(answer:turn.answer,turn:turn,showActions:latest || turn.skillID == "refine")
+            }
         }
     }
 }

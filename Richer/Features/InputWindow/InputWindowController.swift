@@ -578,7 +578,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         removeOutsideMonitor()
         onCloseTasks()
         isPinned = false
-        viewModel?.session.stop()
+        viewModel?.session.stop(discard:true)
         viewModel?.session.materials.clear()
         viewModel?.stopDictation()
         if window != nil { releaseWindow() }

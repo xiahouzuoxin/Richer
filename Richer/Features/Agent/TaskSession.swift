@@ -256,7 +256,7 @@ final class TaskSession {
 
     func selectContextForSkill() {
         contextSelection = nil
-        guard let last = chat.turns.last, last.skill != skill.displayName,
+        guard let last = chat.turns.last, last.stopped != true || !last.answer.isEmpty, last.skill != skill.displayName,
               !skill.isLookup,
               materials.items.isEmpty else { return }
         contextSelection = (last.id, skill.id, materials.revision)
@@ -293,6 +293,7 @@ final class TaskSession {
     var lastSkill: Skill?
     var entry: DictionaryEntry?
     var review = false
+    @ObservationIgnored private weak var runContext: ModelContext?
     private var task: Task<Void, Never>?
 
     func setChatEffort(_ level: ReasoningEffort?, for model: ProviderConfig, store: ProviderStore) {
@@ -333,7 +334,7 @@ final class TaskSession {
     func invalidate() {
         finding = false
         findQuery = ""
-        stop()
+        stop(discard:true)
         pending = nil
         retry = nil
         contextSelection = nil
@@ -400,13 +401,32 @@ final class TaskSession {
         needsReattachment = turns.contains { $0.attachments.count > ($0.inputs?.count ?? 0) }
     }
 
-    func stop() {
+    private func preserveInterruptedTurn() {
+        guard runContext != nil, let turn = chat.pending, let provider = lastProvider else { return }
+        chat.interrupt(provider:provider, answer:output, pictures:pictures, textParts:textParts,
+                       tools:toolRecords, files:requestMaterials.items, elapsed:max(0,Int(Date().timeIntervalSince(startedAt))))
+        guard let context = runContext, !temporary, HistoryWriter.savesChats, !HistoryWriter.offline else { return }
+        let kind = HistoryKind(rawValue:turn.skillID) ?? .agent
+        let save = HistoryWriter.enqueue(in:context,kind:kind,original:turn.question,result:output,
+            modeOrTargetLang:kind == .agent ? turn.skillID : turn.target,provider:provider,
+            refineOptions:options,replyContext:turn.notes,chat:chat)
+        let revision = chat.revision
+        Task { [weak self] in
+            let saved = await save.value
+            guard let self, self.chat.revision == revision, !self.running else { return }
+            self.saveFailed = !saved
+        }
+    }
+
+    func stop(discard:Bool = false) {
         agentInput.close()
         task?.cancel()
         consent?.resume(throwing: CancellationError())
         consent = nil
         grant = nil
         task = nil
+        if running && !discard { preserveInterruptedTurn() }
+        runContext = nil
         releaseSubmittedFiles()
         let interrupted = running
         if interrupted { status = "Stopped" }
@@ -556,7 +576,7 @@ final class TaskSession {
             guard items.isEmpty else { throw TaskIssue(String(localized: "Enter a word without files.")) }
             messages = []
         } else {
-            let priorTarget = items.isEmpty && followup && chat.turns.last?.skillID == skill.id ? chat.turns.last?.target : nil
+            let priorTarget = items.isEmpty && followup && chat.contextTurns.last?.skillID == skill.id ? chat.contextTurns.last?.target : nil
             var instruction = skill.prompt(sample: items.isEmpty ? original : Self.languageSample(items),
                                            preferred: vm.targetOverride, prior: priorTarget,
                                            source: vm.sourceOverride, options: options, target: &target)
@@ -710,6 +730,7 @@ final class TaskSession {
             agentInput.begin(plan.id)
         }
         needsReattachment = false
+        runContext = context
         submittedFiles = submitted
         beginNextDraft()
         running = true
@@ -872,7 +893,9 @@ final class TaskSession {
                             work.step += 1
                         }
                     }
-                    self.chat.commit(work, answer: self.output, pictures: self.pictures, textParts: self.textParts, thread: thread, tools: self.toolRecords, files: fresh, elapsed: max(0,Int(Date().timeIntervalSince(self.startedAt))), usage: meter.snapshot)
+                    try Task.checkCancellation()
+                    let usage = meter.snapshot
+                    self.chat.commit(work, answer: self.output, pictures: self.pictures, textParts: self.textParts, thread: thread, tools: self.toolRecords, files: fresh, elapsed: max(0,Int(Date().timeIntervalSince(self.startedAt))), usage: usage)
                     if !self.temporary &&
                         UserDefaults.standard.object(forKey: HistoryWriter.enabledKey) as? Bool != false {
                         let kind = HistoryKind(rawValue: work.skill.id) ?? .agent
@@ -883,6 +906,9 @@ final class TaskSession {
                             provider: plan.provider, refineOptions: plan.options, replyContext: plan.notes,
                             chat: self.chat.turns.isEmpty ? nil : self.chat)
                         guard !Task.isCancelled, self.chat.id == key else { return }
+                        if saved && !context.container.configurations.allSatisfy(\.isStoredInMemoryOnly) {
+                            UsageLedger.record(usage)
+                        }
                         self.saveFailed = !saved
                     }
                     if !self.temporary && !HistoryWriter.savesChats { self.temporary = true }
@@ -924,6 +950,8 @@ final class TaskSession {
                         self.retry?.boundMaterials = submitted
                     } else { self.retry = nil }
                 }
+                guard !Task.isCancelled else { return }
+                self.runContext = nil
                 self.releaseSubmittedFiles()
                 self.agentInput.close()
                 self.running = false

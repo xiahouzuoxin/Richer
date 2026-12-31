@@ -36,6 +36,30 @@ import KeyboardShortcuts
         precondition(!AppStorage(wrappedValue: AppAppearance.compactByDefault, AppAppearance.compactKey, store: prefs).wrappedValue)
         prefs.removeObject(forKey: AppAppearance.compactKey)
         print("PASS: compact chat default and persisted opt-out")
+        let now = Date(timeIntervalSince1970: 1_740_000_000)
+        let today = UsageLedger.index(now)
+        let sample = RunUsage(requests:3, reported:2, input:100, output:30, cached:60, reviewTokens:20)
+        for offset in [-365,-364,0] {
+            UsageLedger.record(sample, defaults:prefs, now:Calendar.current.date(byAdding:.day,value:offset,to:now)!)
+        }
+        UsageLedger.record(nil, defaults:prefs,now:now)
+        let archive = prefs.data(forKey:UsageLedger.key)
+        let ledger = UsageLedger.combined(archive:archive,current:prefs.data(forKey:UsageLedger.currentKey))
+        precondition(ledger.days.count == 2 && ledger.days[today-364]?.tasks == 1)
+        let day = ledger.days[today]!
+        precondition(day.tasks == 2 && day.tokens == 130 && day.requests == 3 && day.reported == 2)
+        UsageLedger.record(nil, defaults:prefs,now:now)
+        precondition(prefs.data(forKey:UsageLedger.key) == archive)
+        for offset in [1,0] {
+            UsageLedger.record(nil, defaults:prefs, now:Calendar.current.date(byAdding:.day,value:offset,to:now)!)
+        }
+        let merged = UsageLedger.combined(archive:prefs.data(forKey:UsageLedger.key),current:prefs.data(forKey:UsageLedger.currentKey))
+        precondition(merged.days[today]?.tasks == 4 && merged.days[today+1]?.tasks == 1)
+        precondition(UsageLedger.load(Data("invalid".utf8)).days.isEmpty)
+        let zone = TimeZone(identifier:"America/Los_Angeles")!
+        let start = ISO8601DateFormatter().date(from:"2026-03-08T08:00:00Z")!
+        precondition(UsageLedger.index(start.addingTimeInterval(23*3600),zone:zone) == UsageLedger.index(start,zone:zone)+1)
+        print("PASS: daily totals, partial usage, cached and review tokens, retention and DST")
         try await checkAgentEditors(prefs)
         let coordinator = Coordinator(providerStore:ProviderStore(defaults:prefs),defaults:prefs)
         coordinator.skills.onChange = nil

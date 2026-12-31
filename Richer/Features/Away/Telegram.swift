@@ -84,8 +84,8 @@ final class BotAPI {
     private var api:BotAPI?
     @ObservationIgnored private var poll:Task<Void,Never>?
     private(set) var recipient:Int64?
-    private(set) var botName:String?
-    private var pairingCommand:String?
+    private(set) var candidate:Int64?
+    private(set) var code = ""
     private var expiry = Date.distantPast
     private(set) var status = "Disconnected"
     private var current:UUID?
@@ -142,21 +142,24 @@ final class BotAPI {
         links.removeAll()
         current = nil
         proposal = nil
-        pairingCommand = nil
-        botName = nil
+        code = ""
+        candidate = nil
         status = "Disconnected"
     }
-
-    // A token identifies the bot. Only a private /start from this Mac's
-    // single-use link identifies the user's Telegram account.
-    func pairingLink() -> URL? {
-        guard recipient == nil, let botName else { return nil }
-        let nonce = UUID().uuidString
-        pairingCommand = "/start " + nonce
+    func pair() {
+        guard recipient == nil else { return }
+        code = String(Int.random(in:10000000...99999999))
         expiry = .now.addingTimeInterval(300)
-        return URL(string:"https://t.me/" + botName + "?start=" + nonce)
+        candidate = nil
     }
-
+    func confirm() {
+        guard let candidate, expiry > .now, recipient == nil else { pair(); return }
+        recipient = candidate
+        defaults.set(String(candidate),forKey:"tg.user")
+        self.candidate = nil
+        code = ""
+        test()
+    }
     func start() {
         guard poll == nil, defaults.bool(forKey:"tg.enabled") else { return }
         needsCredential = false
@@ -172,15 +175,10 @@ final class BotAPI {
     func listen(_ bot:BotAPI) async {
         self.status = "Connecting…"
         self.api = bot
+        if self.recipient == nil { self.pair() }
         var delay = 2
         while !Task.isCancelled {
             do {
-                if recipient == nil && botName == nil {
-                    struct Identity:Decodable { let username:String }
-                    let identity:Identity = try await bot.call("getMe",[:])
-                    guard api === bot else { return }
-                    botName = identity.username
-                }
                 let batch:[TelegramUpdate] = try await bot.call("getUpdates",[
                     "offset":self.defaults.integer(forKey:"tg.offset"),"timeout":50,"limit":20,
                     "allowed_updates":["message","callback_query"]])
@@ -291,12 +289,7 @@ final class BotAPI {
     private func receive(_ update:TelegramUpdate,_ bot:BotAPI) async {
         guard let owner, let user = update.sender(now:.now) else { return }
         if recipient == nil {
-            guard let pairingCommand, expiry > .now, update.message?.text == pairingCommand else { return }
-            self.pairingCommand = nil
-            botName = nil
-            recipient = user
-            defaults.set(String(user),forKey:"tg.user")
-            test()
+            if !code.isEmpty, expiry > .now, update.message?.text == code { candidate = user; code = "" }
             return
         }
         guard user == recipient else { return }
@@ -307,7 +300,6 @@ final class BotAPI {
         }
         guard let message = update.message, let text = message.text?.trimmingCharacters(in:.whitespacesAndNewlines),
               !text.isEmpty else { return }
-        if text.hasPrefix("/start ") { return }
         if text == "/new" { current = nil; result(nil,text:"Next message starts a new chat."); return }
         if text == "/chats" { await chats(owner,bot,offset:0); return }
         if text == "/tasks" { await tasks(owner,offset:0); return }

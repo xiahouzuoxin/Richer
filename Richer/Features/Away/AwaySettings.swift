@@ -45,13 +45,19 @@ struct MessagingSettings:View {
                             token = ""
                         }.disabled(token.isEmpty)
                     }
-                } else if bot.recipient == nil, bot.botName != nil {
+                } else if let user = bot.candidate {
                     HStack {
-                        Text("Tap Start in Telegram to finish pairing.")
+                        Text("Pair with " + String(user) + "?")
                         Spacer()
-                        Button("Open Telegram") {
-                            if let url = bot.pairingLink() { NSWorkspace.shared.open(url) }
-                        }
+                        Button("Reject") { bot.pair() }
+                        Button("Confirm") { bot.confirm() }
+                    }
+                } else if bot.recipient == nil {
+                    HStack {
+                        Text("Send this code privately to your bot within five minutes.")
+                        Spacer()
+                        Text(bot.code).font(.headline.monospacedDigit()).textSelection(.enabled)
+                        Button("New code") { bot.pair() }
                     }
                 }
             } header: { Text("Channels") } footer: {

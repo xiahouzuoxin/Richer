@@ -6,6 +6,14 @@ struct MessagingSettings:View {
     @State private var disconnect = false
     @AppStorage("tg.enabled") private var enabled = false
 
+    private func deliveryRow(_ source:LocalizedStringKey, _ approval:LocalizedStringKey, _ result:LocalizedStringKey) -> some View {
+        GridRow {
+            Text(source)
+            Text(approval)
+            Text(result)
+        }
+    }
+
     var body:some View {
         Form {
             Section {
@@ -62,6 +70,21 @@ struct MessagingSettings:View {
                 }
             } header: { Text("Channels") } footer: {
                 Text("Allow this account to submit tasks, read and continue saved chats, stop tasks, and see and approve tool requests. Temporary chats are excluded.")
+            }
+            Section("Telegram notifications") {
+                Grid(alignment:.leading, horizontalSpacing:20, verticalSpacing:9) {
+                    GridRow {
+                        Text("Task source").frame(maxWidth:.infinity, alignment:.leading)
+                        Text("Approval requests").frame(maxWidth:.infinity, alignment:.leading)
+                        Text("Task results")
+                    }.fontWeight(.medium).foregroundStyle(.secondary)
+                    Divider().gridCellUnsizedAxes(.horizontal)
+                    deliveryRow("Mac chat", "If pending after 30s", "Not sent")
+                    deliveryRow("Telegram task", "Immediately", "On completion")
+                    deliveryRow("Schedule · Telegram on", "Immediately", "On completion")
+                    deliveryRow("Schedule · Telegram off", "Not sent", "Not sent")
+                    deliveryRow("Temporary chat", "Not sent", "Not sent")
+                }.font(.callout).padding(.vertical, 4)
             }
         }.formStyle(.grouped)
         .confirmationDialog("Disconnect Telegram and forget this token?",isPresented:$disconnect) {

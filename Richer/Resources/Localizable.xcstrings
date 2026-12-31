@@ -1,6 +1,18 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Telegram notifications": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Telegram 推送规则"}}}},
+    "Task source": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "任务来源"}}}},
+    "Approval requests": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "授权请求推送"}}}},
+    "Task results": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "完成结果推送"}}}},
+    "Mac chat": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Mac 普通会话"}}}},
+    "If pending after 30s": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "30 秒后仍未处理时推送"}}}},
+    "Not sent": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "不推送"}}}},
+    "Telegram task": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Telegram 提交的任务"}}}},
+    "Immediately": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "立即推送"}}}},
+    "On completion": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "完成后推送"}}}},
+    "Schedule \u00b7 Telegram on": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "定时任务 · 已开启推送"}}}},
+    "Schedule \u00b7 Telegram off": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "定时任务 · 已关闭推送"}}}},
     "Allow this account to submit tasks, read and continue saved chats, stop tasks, and see and approve tool requests. Temporary chats are excluded.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "允许此账号提交任务、读取和继续已保存的会话、停止任务，以及查看和逐次批准工具请求。临时会话除外。"}}}},
     "Run history": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "运行记录"}}}},
     "Schedule deleted": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"定时任务已删除"}}}},

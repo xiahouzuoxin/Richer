@@ -136,13 +136,14 @@ struct SessionSummary: Identifiable, Sendable {
         let agent:String
     }
 
-    static func page(_ db: ModelContainer, query: String, limit: Int, offset:Int = 0,scope:Scope? = nil) async throws -> [Self] {
+    static func page(_ db: ModelContainer, query: String, limit: Int, offset:Int = 0,scope:Scope? = nil,recent:Bool = false) async throws -> [Self] {
         let context = ModelContext(db)
         context.autosaveEnabled = false
         let term = query.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
         var request = FetchDescriptor<HistoryEntry>(sortBy: [
             SortDescriptor(\.pinnedAt,order:.reverse), SortDescriptor(\.timestamp,order:.reverse)
         ])
+        if recent { request.sortBy = [SortDescriptor(\.timestamp,order:.reverse)] }
         if let scope {
             let caller = scope.caller, start = scope.start, end = scope.end, agent = scope.agent
             let allAgents = agent.isEmpty, allText = term.isEmpty

@@ -1031,16 +1031,16 @@ extension Coordinator {
         return delivery[id] != nil && delivery[id] == telegram.recipient
     }
 
-    func shouldSend(_ session:TaskSession) -> Bool {
-        guard !session.temporary, nativeDefaults.bool(forKey:"tg.enabled") else { return false }
-        let id = session.chat.id
-        return taskDelivery(id) ?? telegram.chatPreference(id)
+    func canMonitor(_ session:TaskSession) -> Bool {
+        guard nativeDefaults.bool(forKey:"tg.enabled"), !session.temporary,
+              telegram.visible(session.chat.id) else { return false }
+        return taskDelivery(session.chat.id) ?? telegram.macAccess
     }
 
     private func awayFinished(_ vm:InputViewModel,_ completed:Bool) {
         let session = vm.session
         let id = session.chat.id
-        if shouldSend(session) {
+        if taskDelivery(id) == true && canMonitor(session) {
             telegram.result(id, text:completed ? session.output : "Task stopped or failed. Check Richer on Mac.",
                             pictures:completed ? session.pictures : [])
         }
@@ -1055,7 +1055,7 @@ extension Coordinator {
         deadlines.removeValue(forKey:id)?.cancel()
         if nativeDefaults.bool(forKey:"tg.enabled") { telegram.clearGrant(id) }
         guard let grant = vm.session.grant else { return }
-        if shouldSend(vm.session) { telegram.approval(id,grant) }
+        if canMonitor(vm.session) { telegram.approval(id,grant) }
         if away[id] != nil {
             deadlines[id] = Task { [weak vm] in
                 do { try await Task.sleep(for:.seconds(600)) } catch { return }

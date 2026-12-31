@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftData
 
 struct TelegramUpdate: Decodable {
     struct User: Decodable { let id:Int64 }
@@ -88,13 +89,11 @@ final class BotAPI {
     private var expiry = Date.distantPast
     private(set) var status = "Disconnected"
     private var current:UUID?
-    private var preferences:[UUID:Bool] = [:]
-    func chatPreference(_ id:UUID) -> Bool { preferences[id] == true }
-    func setPreference(_ value:Bool,for id:UUID) {
-        guard recipient != nil else { return }
-        preferences[id] = value ? true : nil
-        if !value { clearGrant(id) }
-        defaults.set(try? JSONEncoder().encode(preferences),forKey:"tg.chats")
+    private(set) var macAccess = false
+    func allowMac(_ user:Int64) {
+        guard recipient == user else { return }
+        defaults.set(String(user),forKey:"tg.macUser")
+        macAccess = true
     }
     private var links:[Int:UUID] = [:]
     private struct Ticket {
@@ -112,10 +111,10 @@ final class BotAPI {
         needsCredential = CommandLine.arguments.contains("--repair-telegram") && defaults.bool(forKey:"tg.enabled")
         if needsCredential { status = "Pair Telegram again" }
         recipient = defaults.string(forKey:"tg.user").flatMap(Int64.init)
-        if recipient != nil, let data = defaults.data(forKey:"tg.chats") {
-            preferences = (try? JSONDecoder().decode([UUID:Bool].self,from:data))?.filter { $0.value } ?? [:]
-        }
-        if recipient != nil, let data = defaults.data(forKey:"tg.links"),
+        macAccess = recipient != nil && defaults.string(forKey:"tg.macUser") == defaults.string(forKey:"tg.user")
+        for key in ["tg.mode","tg.chats"] where defaults.object(forKey:key) != nil { defaults.removeObject(forKey:key) }
+        if !macAccess { defaults.removeObject(forKey:"tg.links") }
+        if macAccess, let data = defaults.data(forKey:"tg.links"),
            let saved = try? JSONDecoder().decode([Int:UUID].self,from:data) { links = saved }
     }
 
@@ -134,8 +133,8 @@ final class BotAPI {
     private func reset() {
         stop()
         recipient = nil
-        preferences.removeAll()
-        for key in ["tg.chats","tg.links","tg.user","tg.offset","tg.enabled"] { defaults.removeObject(forKey:key) }
+        macAccess = false
+        for key in ["tg.macUser","tg.links","tg.user","tg.offset","tg.enabled"] { defaults.removeObject(forKey:key) }
     }
     func disconnect() {
         reset()
@@ -166,6 +165,7 @@ final class BotAPI {
         guard let candidate, expiry > .now, recipient == nil else { pair(); return }
         recipient = candidate
         defaults.set(String(candidate),forKey:"tg.user")
+        allowMac(candidate)
         self.candidate = nil
         code = ""
         test()
@@ -213,14 +213,14 @@ final class BotAPI {
     private func send(_ text:String, chat:UUID? = nil, buttons:[[String:String]] = [], photo:Data? = nil) async -> Int? {
         guard let api, let recipient else { return nil }
         var body:[String:Any] = ["chat_id":recipient,"text":text,"link_preview_options":["is_disabled":true]]
-        if !buttons.isEmpty { body["reply_markup"] = ["inline_keyboard":[buttons]] }
+        if !buttons.isEmpty { body["reply_markup"] = ["inline_keyboard":stride(from:0,to:buttons.count,by:5).map { Array(buttons[$0..<min($0+5,buttons.count)]) }] }
         do {
             let result:TelegramUpdate.Reply = try await api.call(photo == nil ? "sendMessage" : "sendPhoto",body,photo:photo)
             guard self.api === api else { return nil }
             if let chat {
                 if links.count >= 256, let first = links.keys.min() { links[first] = nil }
                 links[result.message_id] = chat
-                if let data = try? JSONEncoder().encode(links) { defaults.set(data,forKey:"tg.links") }
+                if macAccess, let data = try? JSONEncoder().encode(links) { defaults.set(data,forKey:"tg.links") }
             }
             return result.message_id
         } catch { if self.api === api { status = "Delivery failed" }; return nil }
@@ -288,7 +288,7 @@ final class BotAPI {
               let (chat,ticket) = tickets.first(where:{ $0.value.nonce == data.dropFirst() }),
               ticket.message != nil, ticket.message == cb.message?.message_id, ticket.expires > .now,
               let session = owner.liveSessions.first(where:{ $0.session.chat.id == chat })?.session,
-              session.grant?.id == ticket.grant else { return "Expired" }
+              owner.canMonitor(session), session.grant?.id == ticket.grant else { return "Expired" }
         tickets[chat] = nil
         if action == "a" { session.allow(ticket.grant,remember:false) }
         else { session.stop() }
@@ -304,20 +304,15 @@ final class BotAPI {
         }
         guard user == recipient else { return }
         if let cb = update.callback_query {
-            let answer = callback(cb)
+            let answer = await browse(cb,owner,bot) ?? callback(cb)
             let _:Bool? = try? await bot.call("answerCallbackQuery",["callback_query_id":cb.id,"text":answer])
             return
         }
         guard let message = update.message, let text = message.text?.trimmingCharacters(in:.whitespacesAndNewlines),
               !text.isEmpty else { return }
         if text == "/new" { current = nil; result(nil,text:"Next message starts a new chat."); return }
-        if text == "/tasks" {
-            let tasks = owner.liveSessions.filter { $0.session.running && owner.shouldSend($0.session) }
-            result(nil,text:tasks.isEmpty ? "No Telegram tasks running. Finished tasks leave this list. Use /schedule for scheduled tasks." : tasks.map {
-                "\($0.session.chat.id.uuidString.prefix(8)) · \($0.session.grant == nil ? "Running" : "Needs approval")"
-            }.joined(separator:"\n"))
-            return
-        }
+        if text == "/chats" { await chats(owner,bot,offset:0); return }
+        if text == "/tasks" { await tasks(owner,offset:0); return }
         if text == "/schedule" || text.hasPrefix("/schedule ") || text.hasPrefix("/pause ") {
             await scheduleCommand(text,owner,bot)
             return
@@ -329,17 +324,21 @@ final class BotAPI {
             let prefix = String(text.dropFirst(6)).uppercased()
             let matches = owner.liveSessions.filter {
                 let key = $0.session.chat.id
-                return $0.session.running && !$0.session.temporary && links.values.contains(key) &&
+                return $0.session.running && owner.canMonitor($0.session) &&
                     (prefix.isEmpty ? key == id : prefix.count == 8 && key.uuidString.hasPrefix(prefix))
             }
             if matches.count == 1 { matches[0].session.stop() }
             else { result(nil,text:"Reply /stop to a running task or use /stop ID.") }
             return
         }
-        if text.hasPrefix("/") { result(nil,text:"/new · /tasks · /stop · /schedule [request] · /pause ID\nReply to a result to continue."); return }
+        if text.hasPrefix("/") { result(nil,text:"/new · /chats · /tasks · /stop · /schedule [request] · /pause ID\nReply to a result to continue."); return }
         do {
             let vm:InputViewModel?
-            if let id { vm = try await owner.remoteSession(id) } else { vm = nil }
+            if let id {
+                guard visible(id) else { throw TaskIssue("Unavailable") }
+                vm = try await owner.remoteSession(id)
+                guard visible(id), vm?.session.running == true || entry(id) != nil else { throw TaskIssue("Unavailable") }
+            } else { vm = nil }
             guard api === bot, recipient == user else { return }
             if let vm {
                 if vm.session.running { result(id,text:"This chat is still running. Wait for the result or use /new."); return }
@@ -389,5 +388,145 @@ extension TelegramService {
                 } catch { if api === bot { result(nil,text:"Could not parse. Include a time and a task.") } }
             }
         }
+    }
+}
+
+extension TelegramService {
+    private var accessHint:String { "On Mac, open Settings → Channels → Allow Mac chat access." }
+
+    func visible(_ id:UUID) -> Bool {
+        guard let owner, let recipient, !owner.schedules.retiredLogs.contains(id), !HistoryWriter.offline, HistoryWriter.savesChats,
+              !owner.pendingDeletion.contains(id),
+              !owner.liveSessions.contains(where:{ $0.session.chat.id == id && $0.session.temporary })
+        else { return false }
+        return !owner.schedules.items.contains { job in
+            (!job.telegram || job.recipient != recipient) && job.history.contains { $0.id == id }
+        }
+    }
+
+    private var cutoff:Date {
+        let days = UserDefaults.standard.integer(forKey:HistoryWriter.retentionKey)
+        return days > 0 ? Calendar.current.date(byAdding:.day,value:-days,to:.now) ?? .now : .distantPast
+    }
+
+    private func entry(_ id:UUID) -> HistoryEntry? {
+        guard visible(id), let context = owner?.modelContainer?.mainContext else { return nil }
+        var query = FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == id })
+        query.fetchLimit = 1
+        guard let row = try? context.fetch(query).first, !row.isDeleted, row.timestamp > cutoff else { return nil }
+        return row
+    }
+
+    private func button(_ label:String,_ data:String) -> [String:String] {
+        ["text":label,"callback_data":data]
+    }
+
+    private func title(_ text:String) -> String {
+        let line = String(text.prefix(60)).replacingOccurrences(of:"\n",with:" ")
+        return line.isEmpty ? "Richer" : line
+    }
+
+    private func state(_ session:TaskSession) -> String {
+        if session.grant != nil { return "Needs approval" }
+        return "Running · \(Int(-session.startedAt.timeIntervalSinceNow))s · \(title(session.activityTitle))"
+    }
+
+    private func tasks(_ owner:Coordinator,offset:Int) async {
+        let active = owner.liveSessions.map(\.session).filter { $0.running && owner.canMonitor($0) }
+            .sorted { $0.startedAt > $1.startedAt }
+        var lines = [String](), buttons = [[String:String]]()
+        for (index,session) in active.dropFirst(offset).prefix(10).enumerated() {
+            let id = session.chat.id.uuidString
+            lines.append("\(index+1). \(title(session.chat.pending?.question ?? session.chat.turns.last?.question ?? "")) · \(id.prefix(8))\n\(state(session))")
+            buttons.append(button(String(index+1),"task:"+id))
+        }
+        if active.count > offset+10 { buttons.append(button("Next →","tasks:\(offset+10)")) }
+        if lines.isEmpty { lines.append("No active tasks. Finished tasks leave this list. Use /chats for saved results.") }
+        if !macAccess { lines.append(accessHint) }
+        _ = await send(lines.joined(separator:"\n\n"),buttons:buttons)
+    }
+
+    private func chats(_ owner:Coordinator,_ bot:BotAPI,offset:Int) async {
+        guard macAccess else { result(nil,text:accessHint); return }
+        guard let db = owner.modelContainer, HistoryWriter.savesChats, !HistoryWriter.offline else {
+            result(nil,text:"Saved history unavailable."); return
+        }
+        do {
+            let rows = try await SessionSummary.page(db,query:"",limit:11,offset:offset,recent:true)
+            guard api === bot, macAccess, owner.modelContainer === db else { return }
+            let live = owner.liveSessions.map(\.session)
+            let oldest = cutoff
+            var lines = ["Recent chats"], buttons = [[String:String]]()
+            for row in rows.prefix(10) where row.date > oldest && visible(row.id) {
+                let n = buttons.count+1
+                let active = live.first { $0.chat.id == row.id && $0.running && owner.canMonitor($0) }
+                let status = active.map(state) ?? "Saved"
+                lines.append("\(n). \(title(row.title))\n\(status) · \(row.date.formatted(date:.abbreviated,time:.shortened))")
+                buttons.append(button(String(n),"chat:"+row.id.uuidString))
+            }
+            if buttons.isEmpty { lines.append("No available chats on this page.") }
+            if offset >= 10 { buttons.append(button("← Previous","chats:\(offset-10)")) }
+            if rows.count > 10 && rows[10].date > oldest { buttons.append(button("Next →","chats:\(offset+10)")) }
+            _ = await send(lines.joined(separator:"\n\n"),buttons:buttons)
+        } catch { if api === bot { result(nil,text:"History unavailable.") } }
+    }
+
+    // Navigation is read-only. Only an explicit reply or Continue selects a destination.
+    private func browse(_ cb:TelegramUpdate.Callback,_ owner:Coordinator,_ bot:BotAPI) async -> String? {
+        guard let data = cb.data, data.contains(":") else { return nil }
+        let parts = data.components(separatedBy:":")
+        let action = parts[0], key = parts[1]
+        if let offset = Int(key), (0...1_000_000).contains(offset) {
+            if action == "chats" { await chats(owner,bot,offset:offset); return "" }
+            if action == "tasks" { await tasks(owner,offset:offset); return "" }
+        }
+        guard let id = UUID(uuidString:key), visible(id) else { return "Unavailable" }
+        if let run = owner.liveSessions.first(where:{ $0.session.chat.id == id && $0.session.running })?.session {
+            guard owner.canMonitor(run) else { return "Unavailable" }
+            let stamp = String(Int64(run.startedAt.timeIntervalSince1970 * 1000000))
+            if action == "stop" {
+                guard parts.last == stamp else { return "Expired" }
+                run.stop()
+                return "Stopped"
+            }
+            guard action == "task" || action == "chat" || action == "review" else { return "Running" }
+            if let grant = run.grant, action == "review" {
+                clearGrant(id)
+                approval(id,grant)
+                return "Review the new approval request."
+            }
+            _ = await send("\(title(run.chat.pending?.question ?? run.chat.turns.last?.question ?? ""))\n\(state(run))",
+                buttons:[run.grant == nil ? button("Refresh","task:"+key) : button("Review","review:"+key),
+                         button("Stop","stop:"+key+":"+stamp)])
+            return ""
+        }
+        guard macAccess, let row = entry(id) else { return "Unavailable" }
+        if action == "continue" { current = id; return "Next message continues this chat." }
+        var body = row.resultText
+        var buttons = [button("Continue","continue:"+key),button("Chats","chats:0")]
+        if action == "history" {
+            guard let index = Int(parts.last ?? ""), let bytes = row.transcript,
+                  let turns = try? await Self.readTurn(bytes,index:index),
+                  api === bot, macAccess, entry(id) === row else { return "Unavailable" }
+            body = turns
+            if index > 0 { buttons.insert(button("Earlier","history:"+key+":\(index-1)"),at:0) }
+        } else if action == "chat" || action == "task" {
+            if let count = row.turnCount, count > 0 {
+                buttons.insert(button("History","history:"+key+":\(count-1)"),at:0)
+            }
+        } else { return "Expired" }
+        let header = title(row.customTitle ?? row.displayTitle ?? row.originalText)
+        if body.isEmpty { body = "No saved text. Open Richer on Mac for attachments." }
+        let excerpt = String(body.prefix(1750))
+        let suffix = body.utf8.count > excerpt.utf8.count ? "\n… Open Richer for more." : ""
+        _ = await send(header+"\n\n"+excerpt+suffix,chat:id,buttons:buttons)
+        return ""
+    }
+
+    private nonisolated static func readTurn(_ data:Data,index:Int) async throws -> String? {
+        struct TextTurn:Decodable { let question:String; let answer:String }
+        let turns = try JSONDecoder().decode([TextTurn].self,from:data)
+        guard turns.indices.contains(index) else { return nil }
+        return turns[index].question+"\n\n"+turns[index].answer
     }
 }

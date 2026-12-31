@@ -74,6 +74,8 @@ struct Schedule: Codable, Identifiable, Equatable {
     private let defaults: UserDefaults
     private let key = "richer.schedules.v1"
     private(set) var items: [Schedule]
+    // Removing a schedule must not turn its retained runs into ordinary remote chats.
+    private(set) var retiredLogs:Set<UUID>
     @ObservationIgnored private var timer: DispatchSourceTimer?
     @ObservationIgnored private var observers: [(NotificationCenter,NSObjectProtocol)] = []
     private var active: [UUID:UUID] = [:]
@@ -82,6 +84,7 @@ struct Schedule: Codable, Identifiable, Equatable {
     init(_ owner:Coordinator, defaults:UserDefaults = .standard) {
         self.owner = owner
         self.defaults = defaults
+        retiredLogs = Set((defaults.stringArray(forKey:"richer.retiredLogs") ?? []).compactMap(UUID.init(uuidString:)))
         items = defaults.data(forKey:key).flatMap { try? JSONDecoder().decode([Schedule].self,from:$0) } ?? []
         for i in items.indices where ["Running","Queued"].contains(items[i].status) { items[i].status = "Interrupted" }
     }
@@ -94,6 +97,10 @@ struct Schedule: Codable, Identifiable, Equatable {
     }
 
     func update(_ item:Schedule, delete:Bool = false) {
+        if delete, let old = items.first(where:{ $0.id == item.id }), !old.history.isEmpty {
+            retiredLogs.formUnion(old.history.map(\.id))
+            defaults.set(retiredLogs.map(\.uuidString),forKey:"richer.retiredLogs")
+        }
         waiting.removeAll { $0 == item.id }
         items.removeAll { $0.id == item.id }
         if !delete { items.append(item) }

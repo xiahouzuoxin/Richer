@@ -699,34 +699,8 @@ struct InputView: View {
                 Text("New task").foregroundStyle(.secondary)
             }
             Spacer()
-            if let action = telegramAction {
-                let on = action.checked
-                let hint:LocalizedStringKey = !action.enabled ? "This run uses its own delivery setting" :
-                    on ? "Telegram on · Stop sending approvals and results for this chat" :
-                         "Telegram off · Send future approvals and results for this chat"
-                Button(action:action.perform) {
-                    TelegramMark(active:on)
-                        .frame(width:26,height:26).contentShape(Rectangle())
-                }.buttonStyle(.plain).fixedSize().disabled(!action.enabled)
-                    .help(hint).accessibilityLabel(action.name)
-                    .accessibilityAddTraits(on ? .isSelected : [])
-            }
             WindowControls(viewModel:viewModel,dropping:pendingDrops > 0,onPinChanged:onPinChanged).equatable()
             ActionButton(actions:chatActions).fixedSize()
-        }
-    }
-
-    private var telegramAction:ChatAction? {
-        let session = viewModel.session
-        guard !session.temporary, !HistoryWriter.offline, let owner = viewModel.pluginHost,
-              let recipient = owner.telegram.recipient, owner.nativeDefaults.bool(forKey:"tg.enabled") else { return nil }
-        let chat = session.chat.id
-        let fixed = session.running ? owner.taskDelivery(chat) : nil
-        let on = fixed ?? owner.telegram.chatPreference(chat)
-        return ChatAction(String(localized:"Telegram notifications"),"bell",enabled:fixed == nil,checked:on) {
-            guard session.chat.id == chat, !session.temporary, owner.taskDelivery(chat) == nil,
-                  owner.telegram.recipient == recipient else { return }
-            owner.telegram.setPreference(!on,for:chat)
         }
     }
 
@@ -795,7 +769,6 @@ struct InputView: View {
             items.append(.init(markdown ? String(localized:"Show source") : String(localized:"Show formatted text"),
                                markdown ? "chevron.left.forwardslash.chevron.right" : "text.alignleft") { markdown.toggle() })
         }
-        if let telegramAction { items.append(telegramAction) }
         if !session.running && session.chat.turns.isEmpty && session.pending == nil && session.retry == nil && session.lastInput.isEmpty {
             items.append(.init(String(localized:"Temporary chat"),session.temporary ? "checkmark.circle.fill" : "eye.slash") { session.temporary.toggle() })
         } else {
@@ -1308,32 +1281,5 @@ private struct ChatStart: View {
             .frame(maxWidth:560)
             .frame(width:proxy.size.width,height:proxy.size.height)
         }.frame(minHeight:0).clipped()
-    }
-}
-
-/// The Telegram badge is drawn directly at toolbar size.
-private struct TelegramMark: View {
-    let active:Bool
-    private static let plane:Path = {
-        var p = Path()
-        p.move(to:.init(x:3.5,y:8.45))
-        p.addLine(to:.init(x:14.2,y:4.1))
-        p.addCurve(to:.init(x:15.05,y:4.95),control1:.init(x:14.9,y:3.84),control2:.init(x:15.2,y:4.18))
-        p.addLine(to:.init(x:13.35,y:13.27))
-        p.addQuadCurve(to:.init(x:12.04,y:13.8),control:.init(x:13.15,y:14.55))
-        p.addLine(to:.init(x:8.52,y:11.25))
-        p.addQuadCurve(to:.init(x:8.53,y:10.24),control:.init(x:7.83,y:10.8))
-        p.addLine(to:.init(x:12.31,y:6.79))
-        p.addQuadCurve(to:.init(x:12.05,y:6.51),control:.init(x:12.6,y:6.28))
-        p.addLine(to:.init(x:6.87,y:9.92))
-        p.addQuadCurve(to:.init(x:5.86,y:10),control:.init(x:6.4,y:10.22))
-        p.addLine(to:.init(x:3.5,y:9.24))
-        p.addQuadCurve(to:.init(x:3.5,y:8.45),control:.init(x:2.5,y:8.93))
-        p.closeSubpath()
-        return p
-    }()
-    var body:some View {
-        Circle().fill(active ? Color(red:0.13,green:0.61,blue:0.86) : Color.secondary.opacity(0.74))
-            .overlay { Self.plane.fill(.white) }.frame(width:18,height:18)
     }
 }

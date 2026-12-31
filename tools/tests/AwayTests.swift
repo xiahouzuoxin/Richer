@@ -155,16 +155,15 @@ private final class BotFixture:URLProtocol {
         func notification(_ search:Bool = false) -> ChatAction? {
             w.commandAnchor?.actions?(search).first { $0.name == String(localized:"Telegram notifications") }
         }
-        guard let toggle = notification(), !toggle.checked else { throw TaskIssue("Missing notifications action") }
-        toggle.perform()
-        precondition(notification()?.checked == true && notification(true)?.checked == true)
-        precondition(c.shouldSend(vm.session) && vm.inputText == "draft")
-        notification(true)?.perform()
-        precondition(!c.shouldSend(vm.session) && notification()?.checked == false)
-        vm.session.temporary = true
-        precondition(notification() == nil)
-        vm.session.temporary = false
-        print("PASS: Telegram menu and command palette opt-in, checkmark, opt-out and temporary exclusion")
+        precondition(notification() == nil && notification(true) == nil)
+        precondition(!c.telegram.macAccess && !c.canMonitor(vm.session))
+        c.telegram.allowMac(8)
+        precondition(!c.telegram.macAccess)
+        prefs.set(Data(),forKey:"tg.chats")
+        c.telegram.allowMac(7)
+        precondition(TelegramService(c,defaults:prefs).macAccess && prefs.data(forKey:"tg.chats") == nil)
+        prefs.removeObject(forKey:"tg.macUser")
+        print("PASS: old pairing requires Mac consent, no chat actions")
         ctrl.browser.scheduled = true
         try await settle()
         precondition(ctrl.browser.selected == nil && !c.isViewing(vm.session.chat.id))
@@ -331,25 +330,12 @@ private final class BotFixture:URLProtocol {
         precondition(browser.selected == nil && browser.current === vm && !host.isViewing(id))
         browser.scheduled = false
         precondition(browser.selected == id)
-        // A legacy all-chats preference must never opt a chat into delivery.
-        for legacy in [1,2] {
-            prefs.set(legacy,forKey:"tg.mode")
-            browser.scheduled = true
-            precondition(!host.shouldSend(session))
-            browser.scheduled = false
-            precondition(!host.shouldSend(session))
-        }
-        bot.setPreference(false,for:id)
-        precondition(TelegramService(host,defaults:prefs).chatPreference(id) == false)
-        precondition(!bot.chatPreference(UUID()))
+        precondition(bot.macAccess && host.canMonitor(session))
         session.didFinish?(true)
         try await Task.sleep(for:.milliseconds(80))
         precondition(BotFixture.lock.withLock { BotFixture.sent.count == 1 })
-        bot.setPreference(true,for:id)
-        precondition(TelegramService(host,defaults:prefs).chatPreference(id))
-        precondition(host.shouldSend(session))
         session.temporary = true
-        precondition(!host.shouldSend(session))
+        precondition(!host.canMonitor(session))
         session.temporary = false
         for (index,allow) in [true,false].enumerated() {
             let grant = Task { try await session.authorize("Fixture",detail:"Test",destination:"Local") }
@@ -372,8 +358,6 @@ private final class BotFixture:URLProtocol {
             precondition(session.grant == nil)
         }
         precondition(BotFixture.lock.withLock { BotFixture.callbacks == ["Approved once","Expired","Denied","Expired"] })
-        bot.setPreference(false,for:id)
-        precondition(TelegramService(host,defaults:prefs).chatPreference(id) == false)
         // Reply to a mapped result while another chat could be active. Use the
         // injected offline client, then replay the same update to verify offset handling.
         bot.result(id,text:"Earlier answer")
@@ -505,27 +489,92 @@ private final class BotFixture:URLProtocol {
         host.inputController.browser.current = tracked
         tracked.session.running = true
         let trackedID = tracked.session.chat.id
-        var tasks = message(7)
-        tasks["text"] = "/tasks"
-        bot.setPreference(true,for:trackedID)
-        BotFixture.lock.withLock { BotFixture.updates = [["update_id":14,"message":tasks]] }
-        try await wait { BotFixture.lock.withLock {
-            (BotFixture.sent.last?["text"] as? String)?.hasPrefix(String(trackedID.uuidString.prefix(8))) == true
-        } }
-        bot.setPreference(false,for:trackedID)
-        BotFixture.lock.withLock { BotFixture.updates = [["update_id":15,"message":tasks]] }
-        try await wait { BotFixture.lock.withLock { (BotFixture.sent.last?["text"] as? String)?.hasPrefix("No Telegram tasks running.") == true } }
-        bot.setPreference(true,for:trackedID)
-        BotFixture.lock.withLock { BotFixture.updates = [["update_id":16,"message":tasks]] }
-        try await wait { BotFixture.lock.withLock {
-            (BotFixture.sent.last?["text"] as? String)?.hasPrefix(String(trackedID.uuidString.prefix(8))) == true
-        } }
+        func command(_ number:Int,_ text:String) async throws -> [String:Any] {
+            var m = message(7)
+            m["text"] = text
+            let count = BotFixture.lock.withLock { BotFixture.sent.count }
+            BotFixture.lock.withLock { BotFixture.updates = [["update_id":number,"message":m]] }
+            try await wait { BotFixture.lock.withLock { BotFixture.sent.count > count } }
+            return BotFixture.lock.withLock { BotFixture.sent.last! }
+        }
+        let active = try await command(14,"/tasks")
+        precondition((active["text"] as! String).contains(String(trackedID.uuidString.prefix(8))))
+        tracked.session.temporary = true
+        let hidden = try await command(15,"/tasks")
+        precondition((hidden["text"] as! String).contains("No active tasks"))
+        tracked.session.temporary = false
         tracked.session.running = false
-        BotFixture.lock.withLock { BotFixture.updates = [["update_id":17,"message":tasks]] }
-        try await wait { BotFixture.lock.withLock {
-            (BotFixture.sent.last?["text"] as? String)?.contains("Finished tasks leave this list") == true
-        } }
-        print("PASS: /tasks follows explicit selection only, including after re-enabling and completion")
+        let done = try await command(16,"/tasks")
+        precondition((done["text"] as! String).contains("Finished tasks"))
+        let context = host.modelContainer!.mainContext
+        let row = HistoryEntry(id:UUID(),kind:.agent,originalText:"Query fixture",resultText:"Result fixture",modeOrTargetLang:"",providerLabel:"Local",modelID:"test")
+        context.insert(row)
+        try context.save()
+        let list = try await command(17,"/chats")
+        let content = list["text"] as! String
+        precondition(content.contains("Query fixture") && !content.contains("Result fixture"))
+        let keyboard = list["reply_markup"] as! [String:Any]
+        let data = (keyboard["inline_keyboard"] as! [[[String:String]]])[0][0]["callback_data"]!
+        precondition(data == "chat:"+row.id.uuidString)
+        func tap(_ number:Int,_ action:String) async throws {
+            let n = BotFixture.lock.withLock { BotFixture.callbacks.count }
+            BotFixture.lock.withLock { BotFixture.updates = [["update_id":number,"callback_query":["from":["id":7],"id":String(number),"message":message(7),"data":action]]] }
+            try await wait { BotFixture.lock.withLock { BotFixture.callbacks.count > n } }
+        }
+        try await tap(18,data)
+        precondition(BotFixture.lock.withLock { (BotFixture.sent.last!["text"] as! String).contains("Result fixture") })
+        var privateJob = Schedule(prompt:"private")
+        privateJob.history = [.init(id:row.id,date:.now)]
+        host.schedules.update(privateJob)
+        let filtered = try await command(19,"/chats")
+        precondition(!(filtered["text"] as! String).contains("Query fixture"))
+        try await tap(20,data)
+        precondition(BotFixture.lock.withLock { BotFixture.callbacks.last == "Unavailable" })
+        host.schedules.update(privateJob,delete:true)
+        precondition(!bot.visible(row.id) && ScheduleService(host,defaults:prefs).retiredLogs.contains(row.id))
+        context.delete(row)
+        try context.save()
+        try await tap(21,data)
+        precondition(BotFixture.lock.withLock { BotFixture.callbacks.last == "Unavailable" })
+        try await tap(22,"history:"+id.uuidString+":0")
+        precondition(BotFixture.lock.withLock { (BotFixture.sent.last!["text"] as! String).contains("Offline answer") })
+        try await tap(23,"continue:"+id.uuidString)
+        precondition(BotFixture.lock.withLock { BotFixture.callbacks.last == "Next message continues this chat." })
+        tracked.session.running = true
+        try await tap(24,"task:"+trackedID.uuidString)
+        let actions = BotFixture.lock.withLock { BotFixture.sent.last!["reply_markup"] as! [String:Any] }
+        let stop = (actions["inline_keyboard"] as! [[[String:String]]])[0][1]["callback_data"]!
+        precondition(stop.utf8.count <= 64)
+        tracked.session.running = false
+        tracked.session.running = true
+        try await tap(25,stop)
+        precondition(tracked.session.running && BotFixture.lock.withLock { BotFixture.callbacks.last == "Expired" })
+        tracked.session.running = false
+        var newest:HistoryEntry?
+        for i in 0..<100 {
+            let r = HistoryEntry(id:UUID(),kind:.agent,originalText:"Row \(i)",resultText:"answer",modeOrTargetLang:"",providerLabel:"Local",modelID:"test")
+            r.displayTitle = r.originalText
+            r.timestamp = .now.addingTimeInterval(Double(i+1))
+            context.insert(r)
+            newest = r
+        }
+        try context.save()
+        let page = try await command(26,"/chats")
+        precondition((page["text"] as! String).contains("Row 99") && !(page["text"] as! String).contains("Row 89"))
+        try await tap(27,"chats:10")
+        precondition(BotFixture.lock.withLock { (BotFixture.sent.last!["text"] as! String).contains("Row 89") })
+        let deleted = newest!.id
+        context.delete(newest!)
+        try context.save()
+        try await tap(28,"chat:"+deleted.uuidString)
+        precondition(BotFixture.lock.withLock { BotFixture.callbacks.last == "Unavailable" })
+        let pageStart = ContinuousClock.now
+        for _ in 0..<100 {
+            let rows = try await SessionSummary.page(host.modelContainer!,query:"",limit:11,recent:true)
+            precondition(rows.count == 11)
+        }
+        print("100 recent chat pages (11 metadata rows each)",pageStart.duration(to:.now))
+        print("PASS: tasks, stale stop, temporary exclusion, saved chat, history, paging, private schedule and deleted callback")
         try await checkFixedLog(host,prefs,model)
         let png = Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
         bot.result(id,text:"Photo fixture",pictures:[png,Data([0])])

@@ -6,8 +6,8 @@ Richer must be running and the Mac awake. Closing the chat is fine. Neither feat
 
 1. Create a dedicated bot with [BotFather](https://t.me/BotFather). Use a bot with no webhook or other polling client.
 2. In **Settings → Messaging → Telegram**, enter its token. Send the eight-digit code to the bot in a private conversation within five minutes. Verify the numeric user ID on the Mac before confirming. The test message confirms pairing.
-3. Choose which results to forward. Once paired, new Mac schedules default to Telegram delivery. Set delivery individually in each schedule. Existing per-task choices are preserved. Ordinary saved chats start with delivery off. Click the Telegram icon in the top-right toolbar (gray for off, blue for on), choose **… → Telegram notifications**, or find it with ⌘K. A checkmark indicates that delivery is on. It persists across launches for the current pairing. It sends future approval requests and results without backfilling old answers. A running remote or scheduled task follows its own delivery setting. Temporary chats are excluded.
-4. Pairing allows the account to submit tasks and approve individual actions. Each approval still requires an explicit decision. Tool arguments may contain sensitive details. Pair only a trusted private account.
+3. Confirming a new pairing grants access to saved chats, running tasks and individual tool approvals. For an existing pairing choose **Allow Mac chat access** once under Channels. Until then, older message links are unavailable and Mac history and local tasks stay private.
+4. Ordinary Mac chats only push approval requests. Use /tasks for active work and /chats for saved answers. Phone requests still send results. New schedules default to sending results when paired. Each schedule controls its own delivery. Temporary chats, local-only schedule logs and logs retired when a schedule is removed are excluded.
 5. Use **Disconnect and forget token** to unpair. Revoke a compromised token in BotFather too. Messages already delivered remain in Telegram.
 
 Send a normal text request to start a saved Richer chat. Reply to a bot result to continue that chat. An explicit reply to an unknown message fails closed. The most recent 256 outgoing chat message mappings survive restart. An unthreaded message after restart starts a new chat. Avoid concurrent edits to a chat on Mac.
@@ -15,7 +15,8 @@ Send a normal text request to start a saved Richer chat. Reply to a bot result t
 | Command | Action |
 |---|---|
 | /new | Start fresh on the next message |
-| /tasks | List running tasks eligible for Telegram delivery, including pending approvals. Completed tasks drop off this list. |
+| /chats | Browse recent saved chats, ten rows per page. Pick a number for the latest text preview, History for earlier turns, or Continue to direct the next message there. Reply also works. |
+| /tasks | List accessible running tasks. Select a number to refresh, review a pending grant or stop that run. Finished tasks leave the list. |
 | /stop ID | Stop the running task with the displayed eight-character ID |
 | /schedule | List schedules for this Telegram user |
 | /schedule Every weekday at 09:00 summarize my open PRs | Generate a proposal, then confirm it with the button |

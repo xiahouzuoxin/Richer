@@ -60,8 +60,11 @@ struct MessagingSettings:View {
                         Button("New code") { bot.pair() }
                     }
                 }
+                if enabled, let user = bot.recipient, !bot.macAccess, !bot.needsCredential {
+                    Button("Allow Mac chat access") { bot.allowMac(user) }
+                }
             } header: { Text("Channels") } footer: {
-                Text("Pairing lets this account submit tasks, see tool details and approve individual actions on this Mac.")
+                Text("Allow this account to submit tasks, read and continue saved chats, stop tasks, and see and approve tool requests. Temporary chats are excluded.")
             }
         }.formStyle(.grouped)
         .confirmationDialog("Disconnect Telegram and forget this token?",isPresented:$disconnect) {

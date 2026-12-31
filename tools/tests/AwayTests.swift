@@ -332,10 +332,25 @@ private final class BotFixture:URLProtocol {
         session.temporary = true
         precondition(!host.canMonitor(session))
         session.temporary = false
+        // A quick Mac decision, including cancellation, must never reach the phone.
+        for allow in [true,false] {
+            let local = Task { try await session.authorize("Handled on Mac",detail:"Test",destination:"Local") }
+            try await wait { session.grant != nil }
+            if allow { session.allow(session.grant!.id) } else { session.stop() }
+            _ = try? await local.value
+        }
         for (index,allow) in [true,false].enumerated() {
+            let start = ContinuousClock.now
             let grant = Task { try await session.authorize("Fixture",detail:"Test",destination:"Local") }
+            try await wait { session.grant != nil }
+            try await Task.sleep(for:.seconds(29))
+            precondition(BotFixture.lock.withLock { BotFixture.sent.count == index+1 })
             try await wait { BotFixture.lock.withLock { BotFixture.sent.count >= index+2 } }
+            let elapsed = start.duration(to:.now)
+            precondition(elapsed >= .seconds(30))
+            print("Mac approval delay",elapsed)
             let sent = BotFixture.lock.withLock { BotFixture.sent[index+1] }
+            precondition((sent["text"] as! String).contains("Fixture"))
             let markup = sent["reply_markup"] as! [String:Any]
             let buttons = markup["inline_keyboard"] as! [[[String:String]]]
             let token = buttons[0][allow ? 0 : 1]["callback_data"]!

@@ -1055,7 +1055,14 @@ extension Coordinator {
         deadlines.removeValue(forKey:id)?.cancel()
         if nativeDefaults.bool(forKey:"tg.enabled") { telegram.clearGrant(id) }
         guard let grant = vm.session.grant else { return }
-        if canMonitor(vm.session) { telegram.approval(id,grant) }
+        if canMonitor(vm.session) {
+            let grantID = grant.id
+            telegram.approvalNotices.notify(id,origin:away[id] == nil ? .local : .remoteOrScheduled) { [weak self, weak vm] in
+                guard let self, let session = vm?.session, session.chat.id == id,
+                      let current = session.grant, current.id == grantID, self.canMonitor(session) else { return }
+                self.telegram.approval(id,current)
+            }
+        }
         if away[id] != nil {
             deadlines[id] = Task { [weak vm] in
                 do { try await Task.sleep(for:.seconds(600)) } catch { return }

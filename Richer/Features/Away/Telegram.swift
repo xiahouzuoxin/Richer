@@ -97,6 +97,7 @@ final class BotAPI {
         var message:Int?
     }
     private var tickets:[UUID:Ticket] = [:]
+    let approvalNotices = ApprovalNotifications()
     private var interpreting = false
     private var proposal:(item:Schedule,until:Date)?
     init(_ owner:Coordinator,defaults:UserDefaults) {
@@ -138,6 +139,7 @@ final class BotAPI {
         poll = nil
         api?.session.invalidateAndCancel()
         api = nil
+        approvalNotices.stop()
         tickets.removeAll()
         links.removeAll()
         current = nil
@@ -238,6 +240,7 @@ final class BotAPI {
         }
     }
     func clearGrant(_ chat:UUID) {
+        approvalNotices.cancel(chat)
         guard let ticket = tickets.removeValue(forKey:chat), let message = ticket.message else { return }
         retire(message)
     }

@@ -293,11 +293,14 @@ final class CaptionViewModel {
         let since = now.addingTimeInterval(-Double(seconds ?? 300))
         var result = currentPartial.hasPrefix(committed) ? String(currentPartial.dropFirst(committed.count)) : currentPartial
         if partialTime < since { result = "" }
+        var parts = result.isEmpty ? [] : [result]
+        var count = result.count
         for (time,line) in recent.reversed() where time >= since {
-            if result.count >= limit { break }
-            result = result.isEmpty ? line : line + " " + result
+            if count >= limit { break }
+            count += line.count + (parts.isEmpty ? 0 : 1)
+            parts.append(line)
         }
-        return String(result.suffix(limit))
+        return String(parts.reversed().joined(separator:" ").suffix(limit))
     }
 
     @ObservationIgnored private var confirmedTranslation = ""

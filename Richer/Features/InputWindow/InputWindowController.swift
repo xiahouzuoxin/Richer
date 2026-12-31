@@ -79,6 +79,8 @@ final class ChatWindow: NSWindow, ChatEditorWindow {
 @MainActor
 final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     private(set) var panel: InputPanel?
+    // At most one empty shell. Never pool a hosting view, responder or its undo history.
+    private var retiredPanel: InputPanel?
     private(set) var window: ChatWindow?
     weak var coordinator: Coordinator?
     private var sidebar: NSView?
@@ -152,6 +154,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     }
 
     private func present() {
+        viewModel?.session.presentationHidden = false
         if let window {
             if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
             if window.isMiniaturized { window.deminiaturize(nil) }
@@ -183,7 +186,12 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         retirement = nil
         relief?.cancel()
         relief = nil
+        viewModel.session.presentationHidden = false
         if host != nil && self.viewModel === viewModel { return }
+        if let previous = self.viewModel, previous !== viewModel {
+            previous.session.presentationHidden = true
+            previous.discardPresentationCache()
+        }
         rememberPosition()
         viewModel.standard = openingStandard || window != nil
         viewModel.switchWindow = { [weak self] in self?.toggleMode() }
@@ -254,7 +262,8 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
 
     private func attachPanel() {
         guard let host else { return }
-        let panel = panel ?? InputPanel(contentRect: NSRect(origin:.zero, size:floatingSize))
+        let panel = panel ?? retiredPanel ?? InputPanel(contentRect: NSRect(origin:.zero, size:floatingSize))
+        retiredPanel = nil
         panel.initialFirstResponder = nil
         panel.makeFirstResponder(nil)
         panel.delegate = self
@@ -268,6 +277,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     }
 
     func showStandard(search: Bool, query: String = "") {
+        viewModel?.session.presentationHidden = false
         afterFullScreen = nil
         if window == nil { toggleMode() } else { present() }
         guard search, window != nil else { return }
@@ -487,10 +497,18 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     }
 
     func windowDidMiniaturize(_ notification:Notification) {
-        if notification.object as? NSWindow === window { coordinator?.captionController.detach() }
+        guard let sender = notification.object as? NSWindow, sender === window else { return }
+        viewModel?.session.presentationHidden = true
+        coordinator?.captionController.detach()
+    }
+
+    func windowDidDeminiaturize(_ notification:Notification) {
+        guard let sender = notification.object as? NSWindow, sender === window else { return }
+        viewModel?.session.presentationHidden = false
     }
 
     private func dismiss() {
+        viewModel?.session.presentationHidden = true
         coordinator?.captionController.detach()
         if window != nil {
             releaseWindow()
@@ -525,13 +543,22 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         restoreActivationPolicy()
     }
 
-    private func releasePanel() {
+    private func releasePanel(reuse: Bool = false) {
+        viewModel?.session.presentationHidden = true
         host = nil
         panel?.delegate = nil
         panel?.initialFirstResponder = nil
         panel?.makeFirstResponder(nil)
+        panel?.commandAnchor = nil
         panel?.contentView = nil
-        panel?.close()
+        if reuse, let panel, panel.childWindows?.isEmpty != false {
+            panel.undoManager?.removeAllActions()
+            retiredPanel = panel
+        } else {
+            panel?.close()
+            retiredPanel?.close()
+            retiredPanel = nil
+        }
         placement = nil
         panel = nil
         scheduleMemoryRelief()
@@ -548,6 +575,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
 
     /// Keep short hides instant, then release the presentation, never the draft.
     func minimize() {
+        viewModel?.session.presentationHidden = true
         coordinator?.captionController.detach()
         if let window { window.orderOut(nil); return }
         guard let panel else { return }
@@ -562,10 +590,14 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         }
     }
 
-    func retireIfHidden() {
+    func retireIfHidden(reuse: Bool = true) {
+        if !reuse {
+            retiredPanel?.close()
+            retiredPanel = nil
+        }
         guard let panel, !panel.isVisible, panel.attachedSheet == nil, let vm = viewModel,
               !vm.isRecording, vm.session.grant == nil else { return }
-        releasePanel()
+        releasePanel(reuse:reuse)
         coordinator?.windowRetired()
     }
 

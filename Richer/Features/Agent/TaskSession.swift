@@ -131,7 +131,7 @@ final class TaskSession {
 
     var hasPrivateContext: Bool {
         !requestMaterials.items.isEmpty || chat.contextTurns.contains {
-            $0.liveExcerpt != nil || $0.inputs?.contains(where:{ !$0.ocrOnly }) == true
+            $0.liveExcerpts != nil || $0.inputs?.contains(where:{ !$0.ocrOnly }) == true
         }
     }
     @ObservationIgnored var didFinish: (() -> Void)?
@@ -188,12 +188,22 @@ final class TaskSession {
     // Restoring a chat or reacting to a settings change must not grant it.
     private var manualSwitch: (chat:UUID, turn:UUID, destination:Data)?
 
+    @ObservationIgnored var choiceChanged: ((ChatSession.ModelChoice) -> Void)?
+    func restoreChoice(_ choice:ChatSession.ModelChoice, store:ProviderStore) {
+        if let model = chat.restoreChoice(choice, providers:store.providers) { override = model }
+    }
+
+    private func rememberChoice(_ model:ProviderConfig) {
+        if !temporary, let choice = chat.choice(model) { choiceChanged?(choice) }
+    }
+
     func selectConnection(_ model:ProviderConfig) {
         guard !running else { return }
         retry = nil
         pending = nil
         if override?.kind != model.kind { codexOptions = CodexOptions() }
         override = model
+        rememberChoice(model)
         guard let last = chat.turns.last, model.kind.isRicherConnection,
               chat.provider.map(HistoryWriter.destination) != HistoryWriter.destination(model) else { return }
         manualSwitch = (chat.id,last.id,HistoryWriter.destination(model))
@@ -231,6 +241,7 @@ final class TaskSession {
     var finding = false
     var findQuery = ""
     private(set) var startedAt = Date()
+    @ObservationIgnored var presentationHidden = false
     var running = false {
         didSet { if running && !oldValue { startedAt = Date() } }
     }
@@ -257,12 +268,10 @@ final class TaskSession {
     }
 
     private(set) var chat = ChatSession()
-    func removeAttachmentContext(_ id: UUID) {
-        guard !running else { return }
+    func removeAttachmentContext(_ id: UUID, source: ChatSession.Attachment) {
+        guard !running, !savingTemporary, chat.removeAttachmentContext(id,source:source) else { return }
         pending = nil
         retry = nil
-        chat.removeAttachmentContext(id)
-        needsReattachment = true
     }
 
     func identifyPlugin(_ plan: TaskPlan) {
@@ -290,6 +299,7 @@ final class TaskSession {
               current.defaultModel == model.defaultModel,
               level.map({ current.effortOptions.contains($0) }) ?? true else { return }
         chat.setEffort(level, for: current)
+        rememberChoice(current)
         retry = nil
         pending = nil
     }
@@ -300,7 +310,7 @@ final class TaskSession {
         return config
     }
 
-    private func baseProvider(_ store: ProviderStore) -> ProviderConfig? {
+    func baseProvider(_ store: ProviderStore) -> ProviderConfig? {
         if skill.id == "dictionary" {
             let requested = override?.kind == .eudic ? override?.id : skill.providerID
             return store.providers.first { $0.kind.isDictionaryKind && (requested == nil || requested == $0.id) }
@@ -345,6 +355,20 @@ final class TaskSession {
         error = nil
     }
 
+    func startBranch(_ prefix:ChatSession, from source:TaskSession, question:ChatSession.Turn) {
+        chat = prefix
+        temporary = source.temporary || !prefix.turns.isEmpty
+        privateTools = source.privateTools || prefix.turns.contains { $0.tools?.isEmpty == false }
+        options = source.options
+        notes = question.notes
+        lastProvider = prefix.provider
+        lastInput = prefix.turns.last?.question ?? ""
+        output = prefix.turns.last?.answer ?? ""
+        pictures = prefix.turns.last?.pictures ?? []
+        textParts = prefix.turns.last?.textParts
+        needsReattachment = question.hasSources
+    }
+
     func restore(_ entry: HistoryEntry, turns: [ChatSession.Turn], vm: InputViewModel) {
         guard let last = turns.last else { return }
         contextSelection = nil
@@ -371,6 +395,7 @@ final class TaskSession {
         notes = last.notes
         options = entry.refineOptions
         status = entry.providerLabel
+        privateTools = turns.contains { $0.tools?.isEmpty == false }
         needsReattachment = turns.contains { $0.attachments.count > ($0.inputs?.count ?? 0) }
     }
 
@@ -449,6 +474,7 @@ final class TaskSession {
         let draft = submitted ?? vm.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         let useAnswer = draft.isEmpty && snapshot == nil && usesLatestAnswer
         let items = useAnswer ? [] : materials.items
+        try vm.validateReferences(items)
         let input = useAnswer ? String(localized: "Use the latest answer") : draft
         let followup = !chat.turns.isEmpty && skill.id != "dictionary"
         guard !input.isEmpty || !items.isEmpty else {
@@ -511,7 +537,7 @@ final class TaskSession {
         let sourceSize = items.reduce(0, { $0 + $1.text.utf8.count })
         let pagedDocument = items.contains { $0.pages > 0 }
         let batch = sourceSize > 110_000 && (pagedDocument || (!native && skill.id == "summary" && sourceSize <= 600_000))
-            && images.isEmpty && !items.contains { $0.folder != nil } && input.utf8.count < 4000 && skill.id != "dictionary"
+            && images.isEmpty && !items.contains { $0.folder != nil || $0.chatReference != nil } && input.utf8.count < 4000 && skill.id != "dictionary"
         if batch && routing.pluginID != nil {
             throw TaskIssue(String(localized:"This document needs multiple passes. Select fewer pages or choose Ask."))
         }
@@ -612,7 +638,7 @@ final class TaskSession {
             steps[1].historyStart = 2
             steps[1].historyCount = historyCount
         }
-        let directWriting = !native && routing.pluginID == nil && skill.usesStandardWritingPrompt && !items.contains { $0.folder != nil }
+        let directWriting = !native && routing.pluginID == nil && skill.usesStandardWritingPrompt && !items.contains { $0.folder != nil || $0.chatReference != nil }
         let runtime = (!directWriting && resolved == nil && skill.id != "dictionary")
             ? try TaskRuntime(vm: vm, session: self, provider: provider, input: draft) : nil
         return TaskPlan(
@@ -673,7 +699,7 @@ final class TaskSession {
 
     func run(_ plan: TaskPlan, store: ProviderStore, context: ModelContext) {
         pending = nil
-        guard !savingTemporary, plan.revision == materials.revision, provider(store) == plan.provider, plan.skill == skill, plan.routing == nil || plan.routing == routing, !running
+        guard !savingTemporary, plan.revision == materials.revision, plan.provider.sameRequest(as:provider(store)), plan.skill == skill, plan.routing == nil || plan.routing == routing, !running
         else {
             error = "Inputs or connection changed. Run again."
             return
@@ -681,7 +707,8 @@ final class TaskSession {
         error = nil
         retry = nil
         steps = []
-        toolRecords = []
+        // A synthesis-only retry retains the audit trail, not execution authority.
+        if plan.requests.first?.exchanges.isEmpty != false { toolRecords = [] }
         if HistoryWriter.offline || !HistoryWriter.savesChats { temporary = true }
         progressDetail = ""
         if let codex = plan.codex, codex.options != codexOptions { error = String(localized: "Input or permissions changed. Run again."); return }
@@ -693,7 +720,8 @@ final class TaskSession {
             let inputs = fresh.compactMap { item in
                 item.jpeg.map { ChatSession.InputPicture(data: $0, ocrOnly: !item.includeImage, localPath: item.localPath) }
             }
-            chat.begin(plan, attachments: fresh.filter { $0.jpeg == nil }.map(\.name), inputs: inputs, paths: fresh.compactMap(\.localPath))
+            chat.begin(plan, attachments: fresh.filter { $0.jpeg == nil && $0.chatReference == nil }.map(\.name), inputs: inputs, paths: fresh.compactMap(\.localPath),
+                       references:fresh.compactMap { file in file.chatReference.map { .init(id:$0,title:file.name) } })
         } else { chat = ChatSession() }
         if plan.batches == 0, plan.codex != nil || plan.cli != nil {
             agentInput.begin(plan.id)
@@ -712,184 +740,279 @@ final class TaskSession {
         status = plan.provider.destination
         task = Task { [weak self] in
             guard let self else { return }
-            var thread: String?
-            var work = plan
-            do {
-                try Task.checkCancellation()
-                let bridge = try await AgentBridge.start(plan,session:self,store:store)
-                defer { bridge?.stop() }
-                if plan.cli != nil || plan.codex != nil {
-                    while work.step < work.requests.count {
-                        try Task.checkCancellation()
-                        var part = plan
-                        part.requests = [try work.currentRequest()]
-                        if plan.batches > 0 { status = "\(work.step + 1)/\(work.requests.count) · " + plan.provider.destination }
-                        let result: (String,String?)
-                        if let cli = plan.cli {
-                            result = try await cli.execute(part, session:self, executable:cliExecutable,bridge:bridge?.path)
-                        } else if let codex = plan.codex {
-                            result = try await codex.execute(part,session:self,server:codexServer(bridge?.path))
-                        } else { throw TaskIssue("Agent unavailable.") }
-                        try Task.checkCancellation()
-                        self.output = AnswerText(source:plan.input).clean(result.0)
-                        if plan.batches > 0 { work.completed = [self.output] }
-                        work.step += 1
-                        thread = result.1
-                    }
-                } else if plan.skill.id == "dictionary" {
-                    let value = try await DictionaryService(providerStore: store).lookup(
-                        text: plan.original, provider: plan.provider)
+            let meter = RunMeter()
+            await RunMeter.$current.withValue(meter) {
+                var thread: String?
+                var work = plan
+                do {
                     try Task.checkCancellation()
-                    self.entry = value
-                    self.output = value.plainTextSummary
-                } else {
-                    let client = try self.clientFactory(store, plan.provider)
-                    if let runtime = plan.runtime {
-                        work = try await runtime.prepare(plan, client: client, session: self)
-                        try Task.checkCancellation()
-                        if let pending = self.chat.pending {
-                            self.chat.begin(work, attachments: pending.attachments, inputs: pending.inputs ?? [], paths: pending.fileReferences ?? [])
+                    let bridge = try await AgentBridge.start(plan,session:self,store:store)
+                    defer { bridge?.stop() }
+                    if plan.cli != nil || plan.codex != nil {
+                        while work.step < work.requests.count {
+                            try Task.checkCancellation()
+                            var part = plan
+                            part.requests = [try work.currentRequest()]
+                            if plan.batches > 0 { self.status = "\(work.step + 1)/\(work.requests.count) · " + plan.provider.destination }
+                            let result: (String,String?)
+                            if let cli = plan.cli {
+                                result = try await cli.execute(part, session:self, executable:self.cliExecutable,bridge:bridge?.path)
+                            } else if let codex = plan.codex {
+                                result = try await codex.execute(part,session:self,server:self.codexServer(bridge?.path))
+                            } else { throw TaskIssue("Agent unavailable.") }
+                            try Task.checkCancellation()
+                            self.output = AnswerText(source:plan.input).clean(result.0)
+                            if plan.batches > 0 { work.completed = [self.output] }
+                            work.step += 1
+                            thread = result.1
                         }
-                    }
-                    let cleaner = AnswerText(source: plan.original + (plan.privateSession ? plan.input : ""))
-                    while work.step < work.requests.count {
-                        var request = try work.currentRequest()
-                        if let loop = work.loop, work.step == 0 { loop.thinking() }
-                        else if work.requests.count > 1 {
-                            self.status = "\(work.step + 1)/\(work.requests.count) · " + plan.provider.destination
-                        } else { self.status = String(localized:"Thinking…") }
-                        self.pictures = []
-                        self.textParts = nil
-                        var answer = ""
-                        var calls: [FunctionCall] = []
-                        do {
-                            let automatic = UserDefaults.standard.object(forKey: "richer.markdown") as? Bool ?? true
-                            let measuring = CommandLine.arguments.contains("--measure-streams")
-                            if measuring {
-                                let round = request.exchanges.count
-                                request.reportUsage = { input,output,cached in
-                                    NSLog("[Richer] Model exchanges=%ld input=%ld output=%ld cached=%ld",round,input,output,cached)
-                                }
+                    } else if plan.skill.id == "dictionary" {
+                        let value = try await DictionaryService(providerStore: store).lookup(
+                            text: plan.original, provider: plan.provider)
+                        try Task.checkCancellation()
+                        self.entry = value
+                        self.output = value.plainTextSummary
+                    } else {
+                        let client = try self.clientFactory(store, plan.provider)
+                        if let runtime = plan.runtime {
+                            var reviewer: LLMClient?
+                            if runtime.automaticApprovals, !runtime.servers.isEmpty, let base = self.baseProvider(store),
+                               base.effort != plan.provider.effort, base.defaultModel == plan.provider.defaultModel,
+                               HistoryWriter.destination(base) == HistoryWriter.destination(plan.provider) {
+                                reviewer = try self.clientFactory(store, base)
                             }
-                            var maxLag = Duration.zero
-                            var frames = 0
-                            for try await frame in ResponseFrame.stream(client.stream(request), automatic: automatic) {
-                                try Task.checkCancellation()
+                            work = try await runtime.prepare(plan, client: client, session: self, reviewer: reviewer)
+                            try Task.checkCancellation()
+                            if let pending = self.chat.pending {
+                                self.chat.begin(work, attachments: pending.attachments, inputs: pending.inputs ?? [], paths: pending.fileReferences ?? [],references:pending.references ?? [])
+                            }
+                        }
+                        let cleaner = AnswerText(source: plan.original + (plan.privateSession ? plan.input : ""))
+                        while work.step < work.requests.count {
+                            var request = try work.currentRequest()
+                            if let loop = work.loop, work.step == 0 { loop.thinking() }
+                            else if work.requests.count > 1 {
+                                self.status = "\(work.step + 1)/\(work.requests.count) · " + plan.provider.destination
+                            } else { self.status = String(localized:"Thinking…") }
+                            self.pictures = []
+                            self.textParts = nil
+                            var answer = ""
+                            var calls: [FunctionCall] = []
+                            do {
+                                let automatic = UserDefaults.standard.object(forKey: "richer.markdown") as? Bool ?? true
+                                let measuring = CommandLine.arguments.contains("--measure-streams")
                                 if measuring {
-                                    maxLag = max(maxLag, frame.produced.duration(to: .now))
-                                    frames += 1
-                                }
-                                if answer.isEmpty && !frame.text.isEmpty && work.loop != nil { self.status = String(localized:"Writing answer…") }
-                                answer = frame.text
-                                if self.pictures.count != frame.pictures.count { self.pictures = frame.pictures }
-                                if frame.complete {
-                                    self.recordModel(frame.model, for: work)
-                                    if measuring, !answer.isEmpty {
-                                        NSLog("[Richer] Stream frames=\(frames) maxLag=\(maxLag)")
+                                    let round = request.exchanges.count
+                                    request.reportUsage = { input,output,cached in
+                                        NSLog("[Richer] Model exchanges=%ld input=%ld output=%ld cached=%ld",round,input,output,cached)
                                     }
-                                    calls = frame.calls
-                                    break
                                 }
-                                if !request.tools.isEmpty && ToolEnvelope.pending(answer) { continue }
-                                let value = cleaner.clean(answer, streaming: true)
-                                let preview = frame.embedded || !frame.pictures.isEmpty ? VisualAnswer.preview(value) : value
-                                if self.output.utf8.count != preview.utf8.count || self.output != preview { self.output = preview }
+                                var maxLag = Duration.zero
+                                var frames = 0
+                                var nextPreview = ContinuousClock.now
+                                for try await frame in ResponseFrame.stream(client.stream(meter.outbound(request)), automatic: automatic) {
+                                    try Task.checkCancellation()
+                                    if measuring {
+                                        maxLag = max(maxLag, frame.produced.duration(to: .now))
+                                        frames += 1
+                                    }
+                                    if answer.isEmpty && !frame.text.isEmpty { meter.firstText() }
+                                    if answer.isEmpty && !frame.text.isEmpty && work.loop != nil { self.status = String(localized:"Writing answer…") }
+                                    answer = frame.text
+                                    if self.pictures.count != frame.pictures.count { self.pictures = frame.pictures }
+                                    if frame.complete {
+                                        self.recordModel(frame.model, for: work)
+                                        if measuring, !answer.isEmpty {
+                                            NSLog("[Richer] Stream frames=\(frames) maxLag=\(maxLag)")
+                                        }
+                                        calls = frame.calls
+                                        break
+                                    }
+                                    if self.presentationHidden {
+                                        if ContinuousClock.now < nextPreview { continue }
+                                        nextPreview = .now.advanced(by:.milliseconds(350))
+                                    }
+                                    if !request.tools.isEmpty && ToolEnvelope.pending(answer) { continue }
+                                    let value = cleaner.clean(answer, streaming: true)
+                                    let preview = frame.embedded || !frame.pictures.isEmpty ? VisualAnswer.preview(value) : value
+                                    if self.output.utf8.count != preview.utf8.count || self.output != preview { self.output = preview }
+                                }
+                            } catch LLMError.http(let code, let body) where [400,422].contains(code) && body.localizedCaseInsensitiveContains("tool") {
+                                guard let loop = work.loop, let runtime = plan.runtime, loop.isEmpty, work.step == 0,
+                                      request.exchanges.isEmpty && !request.tools.isEmpty else { throw LLMError.http(status:code,body:body) }
+                                work = try await runtime.compatible(work,loop:loop,client:client)
+                                continue
                             }
-                        } catch LLMError.http(let code, let body) where [400,422].contains(code) && body.localizedCaseInsensitiveContains("tool") {
-                            guard let loop = work.loop, let runtime = plan.runtime, loop.isEmpty, work.step == 0,
-                                  request.exchanges.isEmpty && !request.tools.isEmpty else { throw LLMError.http(status:code,body:body) }
-                            work = try await runtime.compatible(work,loop:loop,client:client)
-                            continue
+                            try Task.checkCancellation()
+                            if !calls.isEmpty {
+                                guard let loop = work.loop, work.step == 0 else { throw TaskIssue("Unexpected tool request.") }
+                                self.output = ""
+                                // Persist successful exchanges even if a later action aborts.
+                                defer { work.requests[0] = request }
+                                try await loop.advance(calls,request:&request)
+                                continue
+                            }
+                            if work.step == 0, self.pictures.isEmpty, !request.tools.isEmpty,
+                               let loop = work.loop, ToolEnvelope.leaked(answer),
+                               !request.messages.contains(where: { $0.role == .user && $0.content.contains(answer) }) {
+                                self.output = ""
+                                try loop.repair(&request)
+                                work.requests[0] = request
+                                continue
+                            }
+                            if work.step == 0, work.requests.count == 1, self.pictures.isEmpty,
+                               let loop = work.loop, try await loop.reconsider(answer,request:&request) {
+                                self.output = ""
+                                work.requests[0] = request
+                                continue
+                            }
+                            if work.step == 0, work.requests.count == 2, !request.exchanges.isEmpty {
+                                work.requests[1].exchanges = request.exchanges
+                                work.requests[1].images = request.images
+                            }
+                            answer = cleaner.clean(answer)
+                            let visual = await VisualAnswer.parse(answer, events: self.pictures)
+                            try Task.checkCancellation()
+                            self.pictures = visual.images
+                            self.textParts = visual.parts
+                            answer = visual.text
+                            if !self.pictures.isEmpty && answer.isEmpty { answer = String(localized: "Image") }
+                            guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                                throw TaskIssue(String(localized: "Empty response. Try a different model."))
+                            }
+                            self.output = answer
+                            if work.batches > 0 { work.completed = [answer] } else { work.completed.append(answer) }
+                            work.step += 1
                         }
-                        try Task.checkCancellation()
-                        if !calls.isEmpty {
-                            guard let loop = work.loop, work.step == 0 else { throw TaskIssue("Unexpected tool request.") }
-                            self.output = ""
-                            try await loop.advance(calls,request:&request)
-                            work.requests[0] = request
-                            continue
-                        }
-                        if work.step == 0, self.pictures.isEmpty, !request.tools.isEmpty,
-                           let loop = work.loop, ToolEnvelope.leaked(answer),
-                           !request.messages.contains(where: { $0.role == .user && $0.content.contains(answer) }) {
-                            self.output = ""
-                            try loop.repair(&request)
-                            work.requests[0] = request
-                            continue
-                        }
-                        if work.step == 0, work.requests.count == 1, self.pictures.isEmpty,
-                           let loop = work.loop, try await loop.reconsider(answer,request:&request) {
-                            self.output = ""
-                            work.requests[0] = request
-                            continue
-                        }
-                        if work.step == 0, work.requests.count == 2, !request.exchanges.isEmpty {
-                            work.requests[1].exchanges = request.exchanges
-                            work.requests[1].images = request.images
-                        }
-                        answer = cleaner.clean(answer)
-                        let visual = await VisualAnswer.parse(answer, events: self.pictures)
-                        try Task.checkCancellation()
-                        self.pictures = visual.images
-                        self.textParts = visual.parts
-                        answer = visual.text
-                        if !self.pictures.isEmpty && answer.isEmpty { answer = String(localized: "Image") }
-                        guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                            throw TaskIssue(String(localized: "Empty response. Try a different model."))
-                        }
-                        self.output = answer
-                        if work.batches > 0 { work.completed = [answer] } else { work.completed.append(answer) }
-                        work.step += 1
                     }
-                }
-                self.chat.commit(work, answer: self.output, pictures: self.pictures, textParts: self.textParts, thread: thread, tools: toolRecords, files: fresh, elapsed: max(0,Int(Date().timeIntervalSince(startedAt))))
-                if !temporary &&
-                    UserDefaults.standard.object(forKey: HistoryWriter.enabledKey) as? Bool != false {
-                    let kind = HistoryKind(rawValue: work.skill.id) ?? .agent
-                    let key = self.chat.id
-                    let saved = await HistoryWriter.record(
-                        in: context, kind: kind, original: plan.input, result: self.output,
-                        modeOrTargetLang: kind == .agent ? work.skill.id : work.target,
-                        provider: plan.provider, refineOptions: plan.options, replyContext: plan.notes,
-                        chat: self.chat.turns.isEmpty ? nil : self.chat)
-                    guard !Task.isCancelled, self.chat.id == key else { return }
-                    self.saveFailed = !saved
-                }
-                if !temporary && !HistoryWriter.savesChats { self.temporary = true }
-                self.status = plan.provider.destination
-            } catch {
-                guard !Task.isCancelled else { return }
-                // A completed tool exchange is a checkpoint. Retrying synthesis must
-                // not replay the initial submission or re-run automatic selection.
-                if work.skill == self.skill,
-                   work.loop?.hasEvidence == true,
-                   plan.runtime?.current() == true {
-                    work.runtime = nil
-                    work.loop = nil
-                    work.requests[0].tools = []
-                    self.retry = work
-                } else {
-                    let localOnly = plan.runtime.map { $0.servers.isEmpty && $0.attachments.isEmpty } ?? true
-                    if localOnly && plan.provider.kind.engine == nil {
+                    self.chat.commit(work, answer: self.output, pictures: self.pictures, textParts: self.textParts, thread: thread, tools: self.toolRecords, files: fresh, elapsed: max(0,Int(Date().timeIntervalSince(self.startedAt))), usage: meter.snapshot)
+                    if !self.temporary &&
+                        UserDefaults.standard.object(forKey: HistoryWriter.enabledKey) as? Bool != false {
+                        let kind = HistoryKind(rawValue: work.skill.id) ?? .agent
+                        let key = self.chat.id
+                        let saved = await HistoryWriter.record(
+                            in: context, kind: kind, original: plan.input, result: self.output,
+                            modeOrTargetLang: kind == .agent ? work.skill.id : work.target,
+                            provider: plan.provider, refineOptions: plan.options, replyContext: plan.notes,
+                            chat: self.chat.turns.isEmpty ? nil : self.chat)
+                        guard !Task.isCancelled, self.chat.id == key else { return }
+                        self.saveFailed = !saved
+                    }
+                    if !self.temporary && !HistoryWriter.savesChats { self.temporary = true }
+                    self.status = plan.provider.destination
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    // A completed tool exchange is a checkpoint. Retrying synthesis must
+                    // not replay the initial submission or re-run automatic selection.
+                    if work.skill == self.skill,
+                       work.loop?.hasEvidence == true,
+                       plan.runtime?.current() == true {
+                        work.runtime = nil
                         work.loop = nil
-                        if work.step > 0 { work.runtime = nil }
+                        work.requests[0].tools = []
+                        if self.toolRecords.last?.status == "unconfirmed" {
+                            work.requests[0].messages[0] = .init(role:.system,content:work.requests[0].messages[0].content +
+                                "\nThe last operation has unknown effects. Do not claim success or retry.")
+                        }
                         self.retry = work
+                    } else {
+                        let localOnly = plan.runtime.map { $0.servers.isEmpty && $0.attachments.isEmpty } ?? true
+                        let beforeDispatch = work.loop?.attemptedExecution == false && self.toolRecords.isEmpty &&
+                            work.requests.first?.exchanges.isEmpty == true && plan.runtime?.current() == true
+                        if (localOnly || beforeDispatch) && plan.provider.kind.engine == nil {
+                            if beforeDispatch { work = plan }
+                            work.loop = nil
+                            if work.step > 0 { work.runtime = nil }
+                            self.retry = work
+                        } else { self.retry = nil }
+                    }
+                    if plan.provider.kind.engine != nil { self.output = "" }
+                    self.error = error.localizedDescription
+                }
+                if self.retry != nil, !fresh.isEmpty {
+                    if self.materials.revision == self.activeRevision {
+                        self.retry?.revision = self.materials.revision
+                        self.retry?.boundMaterials = submitted
                     } else { self.retry = nil }
                 }
-                if plan.provider.kind.engine != nil { self.output = "" }
-                self.error = error.localizedDescription
+                self.releaseSubmittedFiles()
+                self.agentInput.close()
+                self.running = false
+                self.finished?()
+                self.didFinish?()
             }
-            if self.retry != nil, !fresh.isEmpty {
-                if self.materials.revision == self.activeRevision {
-                    self.retry?.revision = self.materials.revision
-                    self.retry?.boundMaterials = submitted
-                } else { self.retry = nil }
-            }
-            self.releaseSubmittedFiles()
-            self.agentInput.close()
-            self.running = false
-            self.finished?()
-            self.didFinish?()
         }
+    }
+}
+
+// Local counters only. No prompt, tool arguments, or transcript retention.
+struct RunUsage: Codable, Sendable, Equatable {
+    var requests = 0, reviews = 0, decisions = 0, discoveries = 0, recoveries = 0
+    var reported = 0, input = 0, output = 0, cached = 0
+    var firstTextMS: Int?
+    var reviewMS: Int?
+    var reviewTokens: Int?
+
+    var summary: String {
+        var rows = [String(localized:"Model requests") + " · \(requests)"]
+        if let firstTextMS { rows.append(String(localized:"First text") + " · \(firstTextMS) ms") }
+        if reviews + decisions + discoveries + recoveries > 0 {
+            rows.append(String(localized:"Reviews / decisions / discoveries / recoveries") + " · \(reviews) / \(decisions) / \(discoveries) / \(recoveries)")
+        }
+        if let reviewMS {
+            var row = String(localized:"Approval time") + " · \(reviewMS) ms"
+            if let reviewTokens { row += " · \(reviewTokens) tokens" }
+            rows.append(row)
+        }
+        if reported > 0 {
+            rows.append(String(localized:"Reported tokens (in / out / cached)") + " · \(input) / \(output) / \(cached) [\(reported)/\(requests)]")
+        }
+        return rows.joined(separator:"\n")
+    }
+}
+
+final class RunMeter: @unchecked Sendable {
+    @TaskLocal static var current: RunMeter?
+    private let start = ContinuousClock.now
+    private let lock = NSLock()
+    private var totals = RunUsage()
+    var snapshot: RunUsage? { lock.withLock { totals.requests > 0 ? totals : nil } }
+    func count(_ key:WritableKeyPath<RunUsage,Int>) { lock.withLock { totals[keyPath:key] += 1 } }
+    func firstText() {
+        lock.withLock {
+            guard totals.firstTextMS == nil else { return }
+            let time = start.duration(to:.now).components
+            totals.firstTextMS = Int(time.seconds * 1000 + time.attoseconds / 1_000_000_000_000_000)
+        }
+    }
+    // Tool loops retain the original request for later exchanges. Keep observers
+    // on the wire copy only, even when a transport fails or is cancelled.
+    func recordReviewTime(_ elapsed: Duration) {
+        let t = elapsed.components
+        let ms = Int(t.seconds * 1000 + t.attoseconds / 1_000_000_000_000_000)
+        lock.withLock { totals.reviewMS = (totals.reviewMS ?? 0) + ms }
+    }
+
+    func outbound(_ request: LLMRequest, review: Bool = false) -> LLMRequest {
+        lock.withLock {
+            totals.requests += 1
+            if review { totals.reviews += 1 }
+        }
+        var wire = request
+        let prior = request.reportUsage
+        wire.reportUsage = { [weak self] input, output, cached in
+            prior?(input,output,cached)
+            guard let self else { return }
+            lock.withLock {
+                self.totals.reported += 1
+                let sent = min(Int(Int32.max),max(0,input))
+                let received = min(Int(Int32.max),max(0,output))
+                self.totals.input += sent
+                self.totals.output += received
+                if review { self.totals.reviewTokens = (self.totals.reviewTokens ?? 0) + sent + received }
+                self.totals.cached += min(Int(Int32.max),max(0,cached))
+            }
+        }
+        return wire
     }
 }

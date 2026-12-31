@@ -229,7 +229,24 @@ struct AnswerTable: Equatable {
         if rule.hasSuffix(":") { return .trailing }
         var found = false
         for row in rows.prefix(32) {
-            let value = row[column].trimmingCharacters(in: Self.emphasis)
+            // Avoid Foundation bridging for plain numeric cells. Unicode and styled
+            // values still use the full classifier below.
+            let raw = row[column]
+            if raw.isEmpty || raw == "-" { continue }
+            var digit = false
+            let simple = raw.utf8.allSatisfy { byte in
+                switch byte {
+                case 48...57: digit = true; return true
+                case 32, 36, 37, 40, 41, 43, 44, 45, 46: return true
+                default: return false
+                }
+            }
+            if simple {
+                guard digit else { return .leading }
+                found = true
+                continue
+            }
+            let value = raw.trimmingCharacters(in: Self.emphasis)
             if ["", "-", "–", "—", "N/A"].contains(value) { continue }
             guard value.rangeOfCharacter(from: .decimalDigits) != nil,
                   value.rangeOfCharacter(from: Self.nonNumeric) == nil else { return .leading }

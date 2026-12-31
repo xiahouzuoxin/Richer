@@ -2,7 +2,8 @@ import SwiftUI
 
 struct AppearanceSettingsView: View {
     @AppStorage("richer.theme") private var theme = "system"
-    @AppStorage("richer.accent") private var accent = AccentChoice.system
+    @AppStorage("richer.accent") private var accent = AccentChoice.automatic
+    @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
     @AppStorage(AppAppearance.compactKey) private var compact = AppAppearance.compactByDefault
     @AppStorage(ChatText.sizeKey) private var size = ChatText.defaultSize
     @Environment(\.accessibilityReduceTransparency) private var reduced
@@ -11,7 +12,26 @@ struct AppearanceSettingsView: View {
     var body: some View {
         Form {
             Section("Appearance") {
-                Picker("Theme",selection:$theme) {
+                HStack(spacing:8) {
+                    ForEach(RicherPalette.allCases,id:\.self) { item in
+                        Button { palette = item } label: {
+                            VStack(spacing:5) {
+                                HStack(spacing:0) {
+                                    item.sidebar.frame(width:16)
+                                    VStack(alignment:.leading,spacing:5) {
+                                        Capsule().fill(Color(nsColor:item.paint.ink)).frame(width:24,height:3)
+                                        Capsule().fill(Color(nsColor:item.paint.accent)).frame(height:6)
+                                    }.padding(7)
+                                }.frame(height:38).background(Color(nsColor:item.background))
+                                .clipShape(.rect(cornerRadius:7))
+                                .overlay(RoundedRectangle(cornerRadius:7).strokeBorder(palette == item ? Color.accentColor : Color.primary.opacity(0.15),lineWidth:palette == item ? 2 : 1))
+                                Text(item.title).font(.caption).lineLimit(1)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel(Text(item.title))
+                        .accessibilityAddTraits(palette == item ? .isSelected : [])
+                    }
+                }.onChange(of:palette) { _, value in AppAppearance.recolor(value) }
+                Picker("Mode",selection:$theme) {
                     Text("Follow System").tag("system")
                     Text("Light").tag("light")
                     Text("Dark").tag("dark")
@@ -25,7 +45,8 @@ struct AppearanceSettingsView: View {
                 Toggle("Compact chat layout",isOn:$compact)
                 Button("Restore appearance defaults") {
                     theme = "system"
-                    accent = .system
+                    accent = .automatic
+                    palette = .porcelain
                     compact = AppAppearance.compactByDefault
                     size = ChatText.defaultSize
                 }

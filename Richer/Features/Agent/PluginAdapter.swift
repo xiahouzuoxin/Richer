@@ -5,6 +5,9 @@ extension MCPServer {
     // requests credentials or contacts a remote service.
     var localCatalog: [MCPTool]? {
         switch plugin {
+        case .richer: ResourceAccess.catalog(resourceAccess ?? [])
+        case .captions where resourceAccess?.isEmpty == true:
+            PluginKind.captionControls
         case .capture, .captions, .dictionary: plugin?.nativeCatalog
         case .shell: shellAccess.catalog
         case .browser: BrowserTurn.tools
@@ -56,7 +59,9 @@ extension MCPClient {
         if server.plugin?.inProcess == true {
             preparedNative = nil
             guard let host else { throw ToolFailure("Native plugin unavailable.") }
-            let action = try NativeAction.prepare(host,server,name,args,materials)
+            let action = try server.plugin == .richer
+                ? ResourceReader.prepare(host,server,callerID,name,args,materials)
+                : NativeAction.prepare(host,server,name,args,materials)
             preparedNative = action
             return action.target
         }
@@ -165,19 +170,19 @@ extension MCPClient {
         }
     }
 
-    @MainActor func executeApproved(_ name:String, arguments:String) async throws -> (Object, Data?) {
+    @MainActor func executeApproved(_ name:String, arguments:String) async throws -> (Object, Data?, ChatSession.Sources?) {
         if server.plugin?.inProcess == true {
             let value = try await performNative(name,Self.arguments(arguments))
-            return (["content":[["type":"text","text":value.text]]],value.jpeg)
+            return (["content":[["type":"text","text":value.text]]],value.jpeg,value.sources)
         }
-        return (try await begin(name,arguments:arguments),nil)
+        return (try await begin(name,arguments:arguments),nil,nil)
     }
 
     func performPluginAction(_ name:String, _ args:Object,
         connectIfNeeded: (() async throws -> AgentPipe) async throws -> Void,
         send: (Object) async throws -> Object) async throws -> Object? {
         switch server.plugin {
-        case .capture, .captions, .dictionary:
+        case .capture, .captions, .dictionary, .richer:
             throw ToolFailure("This plugin requires an approved call.")
         case .shell:
             let result = try await pluginState.shell.run(name,args)

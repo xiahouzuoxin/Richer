@@ -37,6 +37,7 @@ final class InputViewModel {
     var onCaptions: () -> Void = {}
     var caption: () -> CaptionViewModel? = { nil }
     var newCodexTask: ((ProviderConfig) -> Void)?
+    @ObservationIgnored var branchQuestion: ((UUID,ProviderConfig?,Bool) -> Void)?
     var newTask: (() -> Void)?
     var previousTask: (() -> Void)?
     var nextTask: (() -> Void)?
@@ -58,6 +59,22 @@ final class InputViewModel {
     var inProgress: Bool {
         session.saveFailed || session.savingTemporary || executing || !followUps.isEmpty || !session.agentInput.unconfirmed.isEmpty || hasDraft || session.pending != nil || session.retry != nil ||
         !session.materials.items.isEmpty
+    }
+    @ObservationIgnored var temporaryLastUse = ContinuousClock.now
+
+    // Automatic removal is stricter than an explicit user discard.
+    var eligibleForTemporaryLimit: Bool {
+        guard session.temporary, !session.chat.turns.isEmpty,
+              canDiscardTemporary, !inProgress, session.error == nil,
+              session.agentInput.pending.isEmpty, session.agentInput.active == nil else { return false }
+        return session.notes.isEmpty || session.notes == session.chat.turns.last?.notes
+    }
+
+    var listedTemporary: Bool {
+        session.temporary && !executing && !awaitingApproval && (!session.chat.turns.isEmpty || inProgress)
+    }
+    var canDiscardTemporary: Bool {
+        session.temporary && !executing && !awaitingApproval && !session.savingTemporary && !isRecording && followUps.isEmpty
     }
     var pinned: Bool = false
     var standard = false
@@ -168,6 +185,24 @@ final class InputViewModel {
         session.finished = { [weak self] in self?.advanceQueue(context) }
     }
 
+    func moveFollowUp(_ id:UUID, by offset:Int) {
+        guard offset == 1 || offset == -1, let i = followUps.firstIndex(where: { $0.id == id }),
+              followUps.indices.contains(i + offset) else { return }
+        followUps.swapAt(i, i + offset)
+    }
+
+    private(set) var focusRequest:UInt64 = 0
+    func editDraft(_ text:String) {
+        inputText = text
+        focusRequest &+= 1
+    }
+
+    func quoteAnswer(_ text:String) {
+        guard !isRecording, !text.isEmpty else { return }
+        let quote = text.replacingOccurrences(of:"\n",with:"\n> ")
+        editDraft(inputText + (inputText.isEmpty ? "" : "\n\n") + "> " + quote + "\n\n")
+    }
+
     func removeFollowUp(_ id: UUID, edit: Bool = false) {
         guard let i = followUps.firstIndex(where:{ $0.id == id }), !edit || inputText.isEmpty else { return }
         let item = followUps.remove(at:i)
@@ -183,7 +218,7 @@ final class InputViewModel {
                 caption()?.sendWithMessage = false
                 session.materials.add([snapshot])
             }
-            inputText = item.text
+            editDraft(item.text)
         }
         if followUps.isEmpty {
             session.finished = nil
@@ -197,7 +232,7 @@ final class InputViewModel {
         guard !queuePaused, !session.running, let item = followUps.first else { return }
         queuePaused = true
         guard session.error == nil, session.status != "Stopped",
-              session.materials.revision == item.revision, session.provider(providerStore) == item.model,
+              session.materials.revision == item.revision, session.provider(providerStore)?.sameRequest(as:item.model) == true,
               session.codexOptions == item.options,
               !(session.materials.items.contains(where: { $0.automaticPreview }) && Materials.requestsFullDocument(item.text))
         else { return }
@@ -206,7 +241,7 @@ final class InputViewModel {
             self.nextSkill = nil
             session.codexOptions.skill = nil
         }
-        guard session.skill == item.skill, session.provider(providerStore) == item.model, session.routing.pluginID == item.pluginID else { return }
+        guard session.skill == item.skill, session.provider(providerStore)?.sameRequest(as:item.model) == true, session.routing.pluginID == item.pluginID else { return }
         do {
             let plan = try session.makePlan(self,submitted:item.text,snapshot:item.snapshot)
             guard !session.requiresReview(plan) else { return }

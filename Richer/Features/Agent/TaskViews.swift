@@ -24,6 +24,7 @@ struct MaterialsBar: View {
     @Bindable var materials: Materials
     var codex: CodexOptions? = nil
     var agent: AgentEngine? = nil
+    var openChat: (UUID) -> Void = { _ in }
     @State private var preview: Material?
     @State private var quickLook: URL?
     var body: some View {
@@ -33,14 +34,14 @@ struct MaterialsBar: View {
                     HStack(spacing: 5) {
                         if !item.ready && item.error == nil { ProgressView().controlSize(.small) }
                         Button {
-                            preview = item
+                            if let id = item.chatReference { openChat(id) } else { preview = item }
                         } label: {
                             if let data = item.jpeg {
                                 AttachmentThumbnail(data: data)
                                 Text(verbatim: item.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 145)
                             } else {
                                 Label(item.folder == nil ? item.name + (item.pageInfo.isEmpty ? "" : " · " + item.pageInfo) : item.name + " · " + String(localized: "On demand"), systemImage: !item.usable && (item.ready || item.error != nil)
-                                    ? "exclamationmark.triangle" : item.folder == nil ? "doc.text" : "folder")
+                                    ? "exclamationmark.triangle" : item.chatReference != nil ? "bubble.left" : item.folder == nil ? "doc.text" : "folder")
                                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 175)
                             }
                         }.help(item.error ?? "Preview")
@@ -259,7 +260,7 @@ private struct FindMessages: View {
     }
 }
 
-private struct TranscriptScroll: View, Equatable {
+struct TranscriptScroll: View, Equatable {
     @Environment(\.compactTranscript) private var compact
     let session: TaskSession
     let store: ProviderStore
@@ -270,9 +271,16 @@ private struct TranscriptScroll: View, Equatable {
     @State private var end = UUID()
 
     static func liveTail(_ turns:[ChatSession.Turn]) -> Int {
-        var remaining = 12000
+        // Keep the bottom anchor outside the lazy stack. A large final answer
+        // already fills the viewport. Pinning its predecessor too can shift
+        // the anchor when SwiftUI corrects estimated heights on reversal.
+        if turns.count > 32, let last = turns.last, last.answer.utf8.count > 4096 { return 1 }
+        var remaining = turns.count > 32 ? 3600 : 12000
         var count = 0
         for turn in turns.suffix(8).reversed() {
+            // A dense table owns a TextKit backing store. Virtualize it
+            // as soon as a newer turn can cover the viewport.
+            if turns.count > 32 && count > 0 && turn.answer.utf8.count > 4096 { break }
             remaining -= turn.answer.utf8.count + turn.question.utf8.count
             if count >= 2 && (remaining < 0 || turn.answer.utf8.count > 3000
                 || turn.inputs?.isEmpty == false || turn.pictures?.isEmpty == false) { break }
@@ -395,6 +403,7 @@ private struct LiveExchange: View {
                 if !session.output.isEmpty || !session.pictures.isEmpty {
                     AnswerContent(answer:session.output,images:session.pictures,
                                   parts:session.textParts,streaming:session.running).lineSpacing(4)
+                        .environment(\.answerLink, OutputLink.action(folder:session.toolRecords.last { $0.outputFolder != nil }?.outputFolder))
                     if !session.running {
                         AnswerActions(answer:session.output,turn:session.chat.pending)
                     }
@@ -452,6 +461,7 @@ enum OriginalAttachment {
 // Keep the common row free of file controls. Menu construction and its
 // draft/recording subscriptions belong to the menu, not to every scroll tick.
 private struct QuestionBubble: View {
+    @Environment(\.richerInk) private var ink
     @Environment(\.compactTranscript) private var compact
     @Environment(\.chatTextSize) private var size
     let turn: ChatSession.Turn
@@ -461,13 +471,13 @@ private struct QuestionBubble: View {
         let question = turn.question
         let answer = turn.answer
         Group {
-            if turn.inputs == nil && turn.fileReferences == nil && turn.attachments.isEmpty {
-                Text(verbatim:question).font(.system(size:CGFloat(size))).textSelection(.enabled)
+            if turn.inputs == nil && turn.fileReferences == nil && turn.attachments.isEmpty && turn.references == nil {
+                Text(verbatim:question).foregroundStyle(ink).font(.system(size:CGFloat(size))).textSelection(.enabled)
             } else {
                 VStack(alignment:.trailing,spacing:5) {
                     QuestionFiles(turn:turn)
                     if !question.isEmpty {
-                        Text(verbatim:question).font(.system(size:CGFloat(size))).textSelection(.enabled)
+                        Text(verbatim:question).foregroundStyle(ink).font(.system(size:CGFloat(size))).textSelection(.enabled)
                     }
                 }
             }
@@ -475,12 +485,13 @@ private struct QuestionBubble: View {
         .padding(.horizontal, compact ? 10 : 13).padding(.vertical, compact ? 6 : 9)
         .background(Color.accentColor.opacity(matched ? 0.25 : 0.09), in: RoundedRectangle(cornerRadius: 15, style:.continuous))
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
-        .contextMenu { QuestionCommands(question:question,answer:answer) }
+        .contextMenu { QuestionCommands(id:turn.id,question:question,answer:answer) }
     }
 }
 
 private struct QuestionCommands: View {
     @Environment(InputViewModel.self) private var vm
+    let id:UUID
     let question: String
     let answer: String
 
@@ -491,7 +502,8 @@ private struct QuestionCommands: View {
                 NSPasteboard.general.setString(question,forType:.string)
             }
             if !answer.isEmpty {
-                Button("Edit as follow-up") { vm.inputText = question }
+                BranchCommands(vm:vm,id:id,answer:answer)
+                Button("Edit as follow-up") { vm.editDraft(question) }
                     .disabled(vm.hasDraft || vm.isRecording)
                 Button("Copy & Close") {
                     NSPasteboard.general.clearContents()
@@ -502,37 +514,113 @@ private struct QuestionCommands: View {
     }
 }
 
-private struct QuestionFiles: View {
-    let turn: ChatSession.Turn
+struct SentAttachments: View {
+    let session: TaskSession
 
     var body: some View {
+        let groups = session.chat.turns.reversed().filter(\.hasSources)
+        VStack(alignment:.leading,spacing:8) {
+            HStack {
+                Text("Attachments").font(.headline)
+                Spacer()
+                Image(systemName:"info.circle").foregroundStyle(.secondary)
+                    .help("Removing an attachment excludes it from future requests here. Original files and previous messages stay intact. External agents keep their own history.")
+            }
+            let rows = ForEach(groups) { turn in
+                if groups.count > 1 {
+                    Divider()
+                    Text(verbatim:turn.question.isEmpty ? turn.attribution : turn.question)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                QuestionFiles(turn:turn,managing:true)
+            }
+            // Size short lists to their rows. Bound the work before measuring a long chat.
+            if groups.count <= 4 && groups.reduce(0, { $0 + $1.attachments.count + ($1.inputs?.count ?? 0) }) <= 8 {
+                ViewThatFits(in:.vertical) {
+                    VStack(alignment:.leading,spacing:8) { rows }.fixedSize(horizontal:false,vertical:true)
+                    ScrollView { VStack(alignment:.leading,spacing:8) { rows } }
+                }.frame(maxHeight:260)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment:.leading,spacing:8) { rows }.padding(.vertical,3)
+                }.frame(height:260)
+            }
+        }.padding(14).frame(width:380)
+    }
+}
+
+private struct QuestionFiles: View {
+    @Environment(InputViewModel.self) private var vm
+    let turn: ChatSession.Turn
+    var managing = false
+
+    @ViewBuilder private func row(_ name:String, path:String?, source:ChatSession.Attachment?, content:Bool) -> some View {
+        let range = turn.readRanges?.first { $0.hasPrefix(name + " · ") }
+        HStack {
+            if let path {
+                Button { OriginalAttachment.open(path) } label: {
+                    Label(name,systemImage:"paperclip").lineLimit(1).truncationMode(.middle)
+                }.buttonStyle(.link).help(range.map { path + "\n" + $0 } ?? path)
+            } else {
+                Label(name,systemImage:"paperclip").foregroundStyle(.secondary).lineLimit(1)
+            }
+            if managing {
+                Spacer()
+                if let source {
+                    if !content { Text("File name only").font(.caption).foregroundStyle(.secondary) }
+                    RemoveAttachmentAction(turnID:turn.id,source:source)
+                        .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+                        .frame(width:22,height:22).help("Remove from context")
+                } else {
+                    Text("Removed from context").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .font(managing ? .callout : .caption)
+        .contextMenu {
+            if let source { RemoveAttachmentAction(turnID:turn.id,source:source) }
+            if let path {
+                Button("Reveal in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)])
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        let saved = turn.savedImageNames
         if let inputs = turn.inputs {
             ForEach(inputs.indices, id: \.self) { i in
-                ConversationPicture(data: inputs[i].data, input: true, localPath: inputs[i].localPath)
-                if inputs[i].ocrOnly { Text("OCR only").font(.caption).foregroundStyle(.secondary) }
+                let input = inputs[i]
+                if managing {
+                    let names = turn.imageNames ?? Array(saved)
+                    let name = names.indices.contains(i) ? names[i] : String(localized:"Image")
+                    row(name,path:input.localPath,source:.image(i),content:true)
+                } else {
+                    ConversationPicture(data:input.data,input:true,localPath:input.localPath,
+                                        removal:RemoveAttachmentAction(turnID:turn.id,source:.image(i)))
+                    if input.ocrOnly { Text("OCR only").font(.caption).foregroundStyle(.secondary) }
+                }
             }
         }
         let paths = (turn.fileReferences ?? []).filter { path in !(turn.inputs?.contains { $0.localPath == path } ?? false) }
         ForEach(paths.indices, id: \.self) { index in
             let path = paths[index]
-            let url = URL(fileURLWithPath: path)
-            Button { OriginalAttachment.open(path) } label: {
-                Label(url.lastPathComponent, systemImage: "paperclip")
-                    .lineLimit(1).truncationMode(.middle)
-            }
-            .buttonStyle(.link).font(.caption).help(path)
-            .contextMenu {
-                Button("Reveal in Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                }
+            row((path as NSString).lastPathComponent,path:path,source:turn.retains(path) ? .file(path) : nil,
+                content:turn.liveExcerpts?.contains { $0.source == .file(path) } == true)
+        }
+        if !managing {
+            ForEach(turn.references ?? []) { link in
+                Button { vm.openReference(link.id) } label: {
+                    Label(link.title,systemImage:"bubble.left").lineLimit(1)
+                }.buttonStyle(.link).font(.caption)
             }
         }
-        let names = turn.attachments.filter { name in
-            !(turn.fileReferences ?? []).contains { URL(fileURLWithPath: $0).lastPathComponent == name }
-        }
-        if !names.isEmpty {
-            Label(names.joined(separator: " · "), systemImage: "paperclip")
-                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        ForEach(0..<(turn.attachments.count - saved.count),id:\.self) { i in
+            let name = turn.attachments[i]
+            if !(turn.fileReferences ?? []).contains(where:{ ($0 as NSString).lastPathComponent == name }) {
+                row(name,path:nil,source:turn.excludedNames?.contains(i) == true ? nil : .name(i),content:false)
+            }
         }
     }
 }
@@ -540,11 +628,13 @@ private struct QuestionFiles: View {
 struct AnswerActions: View {
     let answer: String
     private let detail: String?
+    private let usage: RunUsage?
     private let menu: ReplyTarget?
 
     init(answer:String,turn:ChatSession.Turn? = nil,showActions:Bool = true) {
         self.answer = answer
         detail = turn?.attribution
+        usage = turn?.usage
         menu = showActions ? turn.map { ReplyTarget(id:$0.id,question:$0.question,skillID:$0.skillID) } : nil
     }
 
@@ -621,7 +711,7 @@ struct AnswerActions: View {
             }
             if let detail {
                 Text(verbatim: detail).font(.caption).lineLimit(1).truncationMode(.middle)
-                    .help(detail).accessibilityLabel(Text(verbatim: detail))
+                    .help(detail + (usage.map { "\n" + $0.summary } ?? "")).accessibilityLabel(Text(verbatim: detail))
             }
         }.labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
     }
@@ -633,6 +723,43 @@ private struct ReplyTarget {
     let skillID: String
 }
 
+private struct BranchCommands: View {
+    let vm:InputViewModel
+    let id:UUID
+    let answer:String
+
+    var body: some View {
+        Button("Quote and ask") {
+            let view = NSApp.keyWindow?.firstResponder as? NSTextView
+            if let view, !view.isEditable, view.selectedRange().length > 0,
+               let range = Range(view.selectedRange(), in:view.string), answer.contains(view.string[range]) {
+                vm.quoteAnswer(String(view.string[range]))
+            } else { vm.quoteAnswer(answer) }
+        }.disabled(vm.isRecording)
+        if let turn = vm.session.chat.turns.first(where:{ $0.id == id }), !turn.question.isEmpty {
+            Button("Edit in new chat") { vm.branchQuestion?(id,nil,false) }
+                .disabled(vm.executing || vm.isRecording)
+            if turn.canRegenerateText, !vm.session.privateTools,
+               turn.skillID == Skill.free.id || vm.library.list.contains(where:{ $0.id == turn.skillID && $0.enabled }) {
+                Menu("Answer again in new chat") {
+                    Button("Current model") { vm.branchQuestion?(id,nil,true) }
+                    ForEach(vm.providerStore.providers.filter { $0.kind.isRicherConnection }) { provider in
+                        Menu(provider.label) {
+                            ForEach(provider.modelChoices,id:\.self) { model in
+                                Button(model) {
+                                    var target = provider
+                                    target.defaultModel = model
+                                    vm.branchQuestion?(id,target,true)
+                                }
+                            }
+                        }
+                    }
+                }.disabled(vm.executing || vm.isRecording)
+            }
+        }
+    }
+}
+
 private struct ReplyMenu: View {
     let turn: ReplyTarget
     let answer: String
@@ -642,9 +769,10 @@ private struct ReplyMenu: View {
     @State private var fallback = false
 
     @ViewBuilder private func actions(for turn:ReplyTarget) -> some View {
+        BranchCommands(vm:vm,id:turn.id,answer:answer)
         Button("Copy & Close") { if copyAnswer() { vm.hide() } }
         if !turn.question.isEmpty {
-            Button("Edit as follow-up") { vm.inputText = turn.question }
+            Button("Edit as follow-up") { vm.editDraft(turn.question) }
                 .disabled(vm.hasDraft || vm.isRecording)
             if turn.skillID == "refine" {
                 Button("Show changes") { changes = true }
@@ -684,17 +812,21 @@ private struct TranscriptBottom: PreferenceKey {
 private struct RecordedTools: View {
     let records: [ChatSession.ToolRecord]
     let elapsed: Int?
+    let usage: RunUsage?
     @State private var showingTools = false
 
     var body: some View {
         DisclosureGroup("Tool activity (\(records.count))" + (elapsed.map { " · \($0)s" } ?? ""),isExpanded:$showingTools) {
             if showingTools {
+                if let usage { Text(verbatim:usage.summary).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) }
                 ForEach(records.indices,id:\.self) { index in
                     let record = records[index]
                     HStack {
-                        Image(systemName:record.status == "completed" ? "checkmark.circle" : "exclamationmark.circle")
+                        Image(systemName:["completed","verified"].contains(record.status) ? "checkmark.circle" : "exclamationmark.circle")
                         Text(verbatim:record.name).textSelection(.enabled)
-                        Text(verbatim:record.status).foregroundStyle(.secondary)
+                        Text(LocalizedStringKey(record.status)).foregroundStyle(.secondary)
+                        if let mode = record.approval { Text(LocalizedStringKey(mode)) }
+                        if let ms = record.durationMS { Text(verbatim:"\(ms) ms").monospacedDigit() }
                         if let id = record.runID {
                             Text(verbatim:id).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                             Button {
@@ -709,6 +841,37 @@ private struct RecordedTools: View {
     }
 }
 
+private struct ChatSources: View {
+    @Environment(InputViewModel.self) private var vm
+    let sources: ChatSession.Sources
+
+    private func link(_ item:ChatSession.Link) -> some View {
+        Button { vm.openReference(item.id) } label: {
+            Label { Text(verbatim:item.title).lineLimit(1) } icon: { Image(systemName:"bubble.left") }
+        }.help(item.title)
+    }
+
+    var body: some View {
+        let opened = !sources.opened.isEmpty
+        let primary = opened ? sources.opened : sources.matches
+        VStack(alignment:.leading,spacing:5) {
+            Text(opened ? "Chats read" : "Matching chats").foregroundStyle(.secondary)
+            ForEach(primary.prefix(2)) { item in link(item).buttonStyle(.link) }
+            if primary.count > 2 || (opened && !sources.matches.isEmpty) {
+                Menu {
+                    ForEach(primary.dropFirst(2)) { item in link(item) }
+                    if opened && !sources.matches.isEmpty {
+                        Section("Matching chats") {
+                            ForEach(sources.matches) { item in link(item) }
+                        }
+                    }
+                } label: { Text("More chats…") }
+                .menuStyle(.borderlessButton).fixedSize()
+            }
+        }.font(.callout)
+    }
+}
+
 private struct ChatExchange: View {
     let turn: ChatSession.Turn
     let matched: Bool
@@ -718,11 +881,13 @@ private struct ChatExchange: View {
         VStack(alignment: .leading, spacing: 9) {
             QuestionBubble(turn:turn,matched:matched)
             if let records = turn.tools, !records.isEmpty {
-                RecordedTools(records:records,elapsed:turn.elapsedSeconds)
+                RecordedTools(records:records,elapsed:turn.elapsedSeconds,usage:turn.usage)
             }
             AnswerContent(answer:turn.answer, images:turn.pictures ?? [],
                           parts:turn.textParts, streaming:false).lineSpacing(4)
-            if let folder = turn.tools?.last(where:{ $0.outputFolder != nil })?.outputFolder {
+                .environment(\.answerLink, OutputLink.action(folder:turn.outputDirectory, turn:turn))
+            if let sources = turn.sources { ChatSources(sources:sources) }
+            if let folder = turn.outputDirectory {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([folder])
                 } label: {

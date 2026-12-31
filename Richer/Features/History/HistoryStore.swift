@@ -27,9 +27,18 @@ enum HistoryWriter {
     }
 
     static var offline = false
+    // Retain only one digest and identity, never another chat payload.
+    private struct Checkpoint: Sendable {
+        let revision: UUID
+        let digest: SHA256.Digest
+        let paths: Bool
+        let images: Bool
+    }
+    private static var checkpoint: Checkpoint?
     private static var clearing = 0
     static func clear(_ context:ModelContext) throws {
         clearing &+= 1
+        checkpoint = nil
         try context.delete(model:HistoryImage.self)
         try context.delete(model:HistoryEntry.self)
         try context.save()
@@ -37,9 +46,10 @@ enum HistoryWriter {
     }
 
     static var savesChats: Bool { UserDefaults.standard.object(forKey:enabledKey) as? Bool != false }
-    nonisolated static let floatingTemporaryKey = "richer.floatingTemporary"
-    static var floatingTemporary: Bool {
-        offline || !savesChats || UserDefaults.standard.object(forKey:floatingTemporaryKey) as? Bool != false
+    // Preserve an explicit preference from before the two windows shared this policy.
+    nonisolated static let temporaryByDefaultKey = "richer.floatingTemporary"
+    static var temporaryByDefault: Bool {
+        offline || !savesChats || UserDefaults.standard.object(forKey:temporaryByDefaultKey) as? Bool == true
     }
     nonisolated static let imagesKey = "richer.saveChatImages"
     private static var writes: [UUID: (UUID, Task<Bool, Never>)] = [:]
@@ -71,7 +81,13 @@ enum HistoryWriter {
                 let title = existing?.customTitle
                 let paths = UserDefaults.standard.object(forKey: referencesKey) as? Bool != false
                 let images = UserDefaults.standard.object(forKey: imagesKey) as? Bool != false
-                let snapshot = try await encode(turns, title:title, provider:provider.label, original:original,
+                let previousData: Data?
+                if let checkpoint, checkpoint.revision == chat?.parentRevision,
+                   checkpoint.paths == paths, checkpoint.images == images,
+                   existing?.turnCount == turns.count - 1 {
+                    previousData = existing?.transcript
+                } else { previousData = nil }
+                let snapshot = try await encode(turns, previous:previousData, digest:checkpoint?.digest, title:title, provider:provider.label, original:original,
                                                 result:result, paths:paths, images:images)
                 guard generation == clearing, existing == nil || (existing?.isDeleted == false && existing?.modelContext != nil),
                       chat == nil || savesChats else { return false }
@@ -101,6 +117,14 @@ enum HistoryWriter {
                 entry.updateSummary(turns, index: title == entry.customTitle ? snapshot.index : nil)
                 entry.replyContext = replyContext
                 try context.save()
+                if paths {
+                    for turn in turns.suffix(promoteTemporary ? turns.count : 1) where turn.outputDirectory != nil {
+                        OutputLink.remember(turn)
+                    }
+                }
+                if let digest = snapshot.digest, let chat {
+                    checkpoint = Checkpoint(revision:chat.revision,digest:digest,paths:paths,images:images)
+                }
                 NotificationCenter.default.post(name: changed, object: nil)
                 return true
             } catch {
@@ -114,12 +138,12 @@ enum HistoryWriter {
         return stored
     }
 
-    private nonisolated static func encode(_ turns:[ChatSession.Turn], title:String?, provider:String,
-        original:String, result:String, paths:Bool, images:Bool) async throws -> (data:Data?, index:String, media:[String:Data]) {
+    private nonisolated static func encode(_ turns:[ChatSession.Turn], previous:Data?, digest:SHA256.Digest?, title:String?, provider:String,
+        original:String, result:String, paths:Bool, images:Bool) async throws -> (data:Data?, index:String, media:[String:Data], digest:SHA256.Digest?) {
         var media = [String:Data]()
         let clean = turns.map { turn in
             var saved = turn
-            saved.liveExcerpt = nil
+            saved.liveExcerpts = nil
             if !images { saved.inputs = nil }
             if !paths {
                 saved.fileReferences = nil
@@ -140,7 +164,22 @@ enum HistoryWriter {
             }
             return saved
         }
-        let data = clean.isEmpty ? nil : try JSONEncoder().encode(clean)
-        return (data, HistoryEntry.index(clean, title:title, provider:provider, original:original, result:result), media)
+        let data: Data?
+        let track = clean.count >= 12
+        if let previous, let digest, let last = clean.last,
+           previous.first == 91, previous.last == 93, previous.count > 2,
+           SHA256.hash(data:previous) == digest {
+            // Array encoded by this process with identical privacy settings.
+            // SwiftData still saves the complete, backwards-compatible JSON.
+            var joined = previous
+            joined.removeLast()
+            joined.append(44)
+            joined.append(try JSONEncoder().encode(last))
+            joined.append(93)
+            data = joined
+        } else {
+            data = clean.isEmpty ? nil : try JSONEncoder().encode(clean)
+        }
+        return (data, HistoryEntry.index(clean, title:title, provider:provider, original:original, result:result), media, track ? data.map { SHA256.hash(data:$0) } : nil)
     }
 }

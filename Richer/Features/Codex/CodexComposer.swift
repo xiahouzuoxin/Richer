@@ -25,13 +25,13 @@ struct CodexToken: Equatable {
 
 struct CodexSuggestion: Identifiable {
     enum Action {
-        case command(String), file(String), skill(CodexSkill), richer(Skill), plugin(UUID), attach
+        case command(String), file(String), skill(CodexSkill), richer(Skill), plugin(UUID), chat(SessionSummary), attach
     }
     let title: String
     let detail: String
     let symbol: String
     let action: Action
-    var id: String { title + "\n" + detail }
+    var id: String { if case .chat(let row) = action { return row.id.uuidString }; return title + "\n" + detail }
 
     static let commands: [Self] = [
         ("model","Choose model"),("skills","Prompt plugins"),("mention","Attach files or folders"),
@@ -102,17 +102,17 @@ struct CodexSuggestion: Identifiable {
     }
 
     func update(_ text: String, selection: NSRange, folder: Material?, engine:AgentEngine = .codex,
-                skills: @autoclosure () -> [Skill] = [], servers: @autoclosure () -> [MCPServer] = [], browse:Bool = false) {
+                skills: @autoclosure () -> [Skill] = [], servers: @autoclosure () -> [MCPServer] = [], browse:Bool = false, chats: (@MainActor (String) async throws -> [CodexSuggestion])? = nil) {
         let parsed = browse ? CodexToken(marker:"/",query:"",range:NSRange(location:selection.location,length:0))
                             : CodexToken.parse(text,selection:selection)
-        guard let next = parsed, !(engine == .richer && next.marker == "@" && folder == nil) else { dismiss(); return }
+        guard let next = parsed, !(engine == .richer && next.marker == "@" && folder == nil && chats == nil) else { dismiss(); return }
         guard next != token || snapshot != text || rootID != folder?.id else { return }
         dismiss()
         rootID = folder?.id
         token = next
         snapshot = text
         let query = next.query
-        if next.marker == "@" && folder == nil {
+        if next.marker == "@" && folder == nil && chats == nil {
             rows = [.init(title:String(localized:"Choose a workspace…"),detail:"",symbol:"folder.badge.plus",action:.attach)]
             return
         }
@@ -143,10 +143,21 @@ struct CodexSuggestion: Identifiable {
         lookup = Task { [weak self] in
             do {
                 try await Task.sleep(for:.milliseconds(190))
-                if next.marker == "@", let folder {
-                    let results = try await CodexSuggestion.files(in:folder,query:query)
+                if next.marker == "@" {
+                    var results = [CodexSuggestion]()
+                    if let chats {
+                        do { results = try await chats(query) }
+                        catch { try Task.checkCancellation(); self?.problem = error.localizedDescription }
+                    }
                     try Task.checkCancellation()
                     self?.rows = results
+                    if let folder {
+                        let files = try await CodexSuggestion.files(in:folder,query:query)
+                        try Task.checkCancellation()
+                        self?.rows = Array(files.prefix(3)) + results + files.dropFirst(3)
+                    } else if engine != .richer {
+                        self?.rows.append(.init(title:String(localized:"Choose a workspace…"),detail:"",symbol:"folder.badge.plus",action:.attach))
+                    }
                 } else {
                     let skills = try await CodexCatalog.loadSkills(directory:url)
                     try Task.checkCancellation()
@@ -161,8 +172,8 @@ struct CodexSuggestion: Identifiable {
         }
     }
 
-    func replace(_ replacement: String, vm: InputViewModel) {
-        guard let token, snapshot == vm.inputText, let range = Range(token.range, in:snapshot) else { dismiss(); return }
+    @discardableResult func replace(_ replacement: String, vm: InputViewModel) -> Bool {
+        guard let token, snapshot == vm.inputText, let range = Range(token.range, in:snapshot) else { dismiss(); return false }
         let newText = snapshot.replacingCharacters(in:range,with:replacement)
         let editor = self.editor
         let useEditor = editor?.string == snapshot && editor?.hasMarkedText() == false
@@ -171,6 +182,7 @@ struct CodexSuggestion: Identifiable {
             editor.insertText(replacement,replacementRange:token.range)
             editor.window?.makeFirstResponder(editor)
         } else { vm.inputText = newText }
+        return true
     }
 
     static func reference(_ path: String) -> String {

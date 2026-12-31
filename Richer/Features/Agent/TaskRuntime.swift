@@ -88,7 +88,7 @@ struct TaskRuntime {
             guard let tool = available.first(where: { $0.id == id }) else {
                 throw TaskIssue(String(localized:"Plugin unavailable. Choose another plugin or Ask."))
             }
-            selected = [tool]
+            selected = [tool] + available.filter { $0.id != id && $0.supportsReferences(items) }
         } else {
             selected = available
         }
@@ -98,19 +98,23 @@ struct TaskRuntime {
         automaticApprovals = automatic
         guard !attachments.isEmpty || !choices.isEmpty || !selected.isEmpty else { return nil }
         let revision = session.requestMaterials.revision
+        let reviewerEffort = session.baseProvider(vm.providerStore)?.effort
         let original = session.skill
         let library = vm.library.list
+        let callerID = session.chat.id
         self.client = { [weak vm] server in
             let client = MCPClient(server)
             client.host = vm?.pluginHost
+            client.callerID = callerID
             return client
         }
         self.servers = selected
         self.candidates = choices
         current = { [weak vm, weak session] in
             guard let vm, let session else { return false }
-            return session.requestMaterials.revision == revision &&
-                (provider.kind.engine == nil || vm.pluginReviewer == bridge) && session.routing == routing && session.skill == original && session.provider(vm.providerStore) == provider &&
+            return session.chat.id == callerID && session.requestMaterials.revision == revision &&
+                (!automatic || reviewerEffort == session.baseProvider(vm.providerStore)?.effort) &&
+                (provider.kind.engine == nil || vm.pluginReviewer == bridge) && session.routing == routing && session.skill == original && provider.sameRequest(as:session.provider(vm.providerStore)) &&
                 vm.library.list == library && vm.mcpServers == available && vm.automaticApprovals == automatic
         }
         resolve = { [weak session, weak vm] skill in
@@ -137,8 +141,9 @@ struct TaskRuntime {
         """)
         let query = LLMRequest(model: request.model, messages: [prompt] + rows, temperature: 0, maxTokens: 1200)
         try checkSize(query)
+        RunMeter.current?.count(\.decisions)
         var answer = ""
-        for try await delta in client.stream(query) {
+        for try await delta in client.stream(RunMeter.current?.outbound(query) ?? query) {
             try Task.checkCancellation()
             answer += delta.text
             guard answer.utf8.count < 24000 else { throw TaskIssue("Response too large.") }
@@ -159,17 +164,21 @@ struct TaskRuntime {
         try AgentContext.fit(&snapshot, protected: request.messages.count)
     }
 
-    func prepare(_ plan: TaskPlan, client: LLMClient, session: TaskSession) async throws -> TaskPlan {
+    func prepare(_ plan: TaskPlan, client: LLMClient, session: TaskSession, reviewer: LLMClient? = nil) async throws -> TaskPlan {
         try verify()
         var work = plan
         if attachments.isEmpty && servers.isEmpty && (!client.supportsTools || candidates.isEmpty) { return work }
-        let loop = AgentLoop(runtime: self, session: session, destination: plan.provider.destination, reviewer: client)
+        let loop = AgentLoop(runtime: self, session: session, destination: plan.provider.destination, reviewer: reviewer ?? client)
         if client.supportsTools {
-            // Explicit selection can expose bounded, local schemas without probing other services.
-            if session.routing.pluginID != nil, servers.count == 1,
-               let catalog = servers[0].localCatalog, !catalog.isEmpty, catalog.count <= 8,
-               catalog.reduce(0, { $0 + $1.schema.utf8.count + $1.hint.utf8.count }) <= 4096 {
-                _ = try await loop.discover(0)
+            // A sole small local catalog can expose bounded, local schemas without probing other services.
+            if servers.count == 1,
+               let catalog = servers[0].localCatalog, !catalog.isEmpty, catalog.count <= (session.routing.pluginID == nil ? 2 : 8),
+               catalog.reduce(0, { $0 + $1.schema.utf8.count + $1.hint.utf8.count }) <= (session.routing.pluginID == nil ? 768 : 4096) {
+                do { _ = try await loop.discover(0) }
+                catch {
+                    try verify()
+                    if session.routing.pluginID != nil || error is CancellationError { throw error }
+                }
             }
             work.loop = loop
             try loop.configure(&work.requests[0])

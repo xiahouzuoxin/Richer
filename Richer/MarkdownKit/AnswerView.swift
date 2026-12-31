@@ -10,6 +10,12 @@ enum ChatText {
 private enum TextSizeKey: EnvironmentKey { static let defaultValue = ChatText.defaultSize }
 private enum AutomaticAnswerKey: EnvironmentKey { static let defaultValue = true }
 extension EnvironmentValues {
+    // Hosts can resolve relative destinations. Standalone Markdown never
+    // delegates non-web schemes to the system.
+    @Entry var answerLink = OpenURLAction { url in
+        ["http", "https"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
+    }
+
     var chatTextSize: Int {
         get { self[TextSizeKey.self] }
         set { self[TextSizeKey.self] = newValue }
@@ -99,6 +105,7 @@ private struct LiveAnswer: View {
 }
 
 private struct AnswerBlocks: View {
+    @Environment(\.answerLink) private var answerLink
     let source: String
     let streaming: Bool
     let blocks: [AnswerTable.Block]?
@@ -118,14 +125,13 @@ private struct AnswerBlocks: View {
                     }
                 }
             }
-            .environment(\.openURL, OpenURLAction { url in
-                ["http", "https"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
-            })
+            .environment(\.openURL, answerLink)
         } else { AnswerParagraph(source: source, streaming: streaming) }
     }
 }
 
 private struct AnswerParagraph: View {
+    @Environment(\.answerLink) private var answerLink
     let source: String
     var streaming: Bool = false
     @Environment(\.automaticAnswer) private var automatic
@@ -147,9 +153,7 @@ private struct AnswerParagraph: View {
         }
         .font(.system(size: CGFloat(size)))
         .frame(maxWidth: 820, alignment:.leading)
-        .environment(\.openURL, OpenURLAction { url in
-            ["http", "https"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
-        })
+        .environment(\.openURL, answerLink)
     }
 }
 

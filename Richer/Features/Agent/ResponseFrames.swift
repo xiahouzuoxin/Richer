@@ -30,7 +30,9 @@ struct ResponseFrame: Sendable {
                     var first: ContinuousClock.Instant?
                     var closing: String?
                     var tail = ""
+                    let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
                     var inspected = 0
+                    var sawPlot = false
                     for try await delta in source {
                         try Task.checkCancellation()
                         if let model = delta.model { frame.model = model }
@@ -58,15 +60,21 @@ struct ResponseFrame: Sendable {
                         } else if ContinuousClock.now < next { continue }
                         guard !frame.text.isEmpty else { continue }
                         frame.embedded = hasInlineImage(frame.text, since: inspected)
+                        // A split chart opener may span frames. Once a possible
+                        // opener appears, retain the full grammar for that stream.
+                        if automatic && !sawPlot {
+                            let added = frame.text.utf8.dropFirst(inspected)
+                            sawPlot = added.contains(60) || added.contains(96)
+                        }
                         inspected = frame.text.utf8.count
-                        if automatic, let block = PlotBlock.first(frame.text), block.payload == nil {
+                        if sawPlot, let block = PlotBlock.first(frame.text), block.payload == nil {
                             let end = block.vector ? "</svg>" : "```"
                             closing = end
                             tail = String(frame.text.suffix(end.count - 1))
                         }
                         frame.produced = .now
                         sink.yield(frame)
-                        next = .now.advanced(by: .milliseconds(frame.text.utf8.count < 4096 ? 33 : 66))
+                        next = .now.advanced(by: .milliseconds(lowPower ? 80 : (frame.text.utf8.count < 4096 ? 33 : 66)))
                     }
                     try Task.checkCancellation()
                     frame.complete = true

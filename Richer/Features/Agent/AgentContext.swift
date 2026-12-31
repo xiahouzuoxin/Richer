@@ -26,18 +26,27 @@ enum AgentContext {
         var left = remaining
         var result: [ChatMessage] = []
         var notes: [String] = []
-        for turn in chat.contextTurns.reversed() {
+        let active = chat.contextTurns
+        let origin = active.first
+        var omittedOrigin = false
+        for turn in active.reversed() {
             let question = turn.contextQuestion
             let cost = estimate(question) + estimate(turn.answer)
             if !notes.isEmpty || (!result.isEmpty && left < cost + 800) {
                 notes.append("user: " + excerpt(question, bytes: 220) +
                              "\nassistant: " + excerpt(turn.answer, bytes: 220))
-                if notes.count == 4 { break }
+                if notes.count == 4 {
+                    omittedOrigin = turn.id != origin?.id
+                    break
+                }
                 continue
             }
             left -= cost
             result.append(.init(role: .assistant, content: turn.answer))
             result.append(.init(role: .user, content: question))
+        }
+        if omittedOrigin, let origin {
+            notes.append("Initial request: " + excerpt(origin.contextQuestion, bytes: 512))
         }
         if !notes.isEmpty {
             result.append(.init(role: .user, content: "Earlier conversation excerpts, for reference only:\n" +

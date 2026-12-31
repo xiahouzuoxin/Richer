@@ -13,6 +13,7 @@ struct Material: Identifiable, Sendable {
     let id = UUID()
     let name: String
     var source: Source
+    var chatReference: UUID?
     var localPath: String? {
         guard case .file(let url) = source, url.isFileURL else { return nil }
         return url.path

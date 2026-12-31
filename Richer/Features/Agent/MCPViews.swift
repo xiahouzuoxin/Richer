@@ -174,7 +174,18 @@ struct PluginSettings: View {
                     Label(server.displayName,systemImage:icon(server))
                         .font(.title3.weight(.semibold)).foregroundStyle(.primary)
                 }
-                if let kind = server.plugin, native {
+                if server.plugin == .richer {
+                    Section {
+                        ForEach(ResourceAccess.allCases,id:\.self) { access in
+                            Toggle(access.title,isOn:Binding(get:{ coordinator.resourceAccess.contains(access) },set:{ value in
+                                if value { coordinator.resourceAccess.insert(access) }
+                                else { coordinator.resourceAccess.remove(access) }
+                            }))
+                        }
+                    } header: { Text("Access") } footer: {
+                        Text("References share only the selected chat’s messages. Attachments and live captions require separate permission.")
+                    }
+                } else if let kind = server.plugin, native {
                     Section {
                         ShortcutRecorder(name:kind == .capture ? .screenshotOCR : .captionBar,
                                          label:"Shortcut",library:coordinator.skills)

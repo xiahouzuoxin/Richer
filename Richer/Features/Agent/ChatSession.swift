@@ -15,6 +15,21 @@ struct ChatSession {
 
     // Scoped to this Richer UUID. The thread IDs on committed turns are the
     // durable journal. Never ask a CLI for its most recent session.
+    func branch(before id: UUID) -> ChatSession? {
+        guard let index = turns.firstIndex(where: { $0.id == id }) else { return nil }
+        // A new chat must never resume or mutate the original CLI thread.
+        var prefix = Array(turns[..<index])
+        for i in prefix.indices {
+            if prefix[i].codexThread != nil { prefix[i].agentID = AgentEngine.codex.rawValue }
+            prefix[i].bindingOwner = nil
+            prefix[i].codexThread = nil
+            prefix[i].agentSession = nil
+        }
+        var result = ChatSession(turns: prefix, provider:provider)
+        result.efforts = efforts
+        return result
+    }
+
     private var bindings: [AgentEngine: (thread:String, through:UUID)] = [:]
     private mutating func bind(_ turn: Turn) {
         guard turn.bindingOwner == nil || turn.bindingOwner == id else { return }
@@ -26,10 +41,49 @@ struct ChatSession {
         }
     }
 
+    struct Link: Codable, Identifiable, Sendable {
+        let id:UUID
+        let title:String
+    }
+    struct Sources: Codable, Sendable {
+        var opened: [Link] = []
+        var matches: [Link] = []
+
+        // Fold pages only once, before persistence. An opened source outranks a search hit.
+        static func collect(_ records:inout [ToolRecord], excluding caller:UUID) -> Self? {
+            guard records.contains(where:{ $0.sources != nil }) else { return nil }
+            var seen: Set<UUID> = [caller]
+            var result = Self()
+            for record in records {
+                guard let sources = record.sources else { continue }
+                for link in sources.opened where seen.insert(link.id).inserted { result.opened.append(link) }
+            }
+            for i in records.indices {
+                guard let sources = records[i].sources else { continue }
+                records[i].sources = nil
+                for link in sources.matches where result.matches.count < 20 && seen.insert(link.id).inserted {
+                    result.matches.append(link)
+                }
+            }
+            return result.opened.isEmpty && result.matches.isEmpty ? nil : result
+        }
+    }
+    enum Attachment: Hashable, Codable {
+        case file(String)
+        case image(Int)
+        case name(Int)
+    }
+
+    struct Excerpt: Codable {
+        var source: Attachment
+        let text: String
+    }
+
     struct Turn: Identifiable, Codable {
         let id: UUID
         var question: String
         var attachments: [String]
+        var references:[Link]?
         var skill: String
         var skillID: String
         let model: String
@@ -58,20 +112,93 @@ struct ChatSession {
         }
         var agentSession: String?
         var elapsedSeconds: Int?
+        var usage: RunUsage?
         var tools: [ToolRecord]?
+        var sources: Sources?
         var fileReferences: [String]?
         var imageNames: [String]?
         var readRanges: [String]?
         var chatEfforts: [String:String]?
 
         // Bounded excerpts exist only in live chats. Never encode original documents.
-        var liveExcerpt: String?
+        var liveExcerpts: [Excerpt]?
+        // Keep display/search metadata intact without replaying removed names.
+        var excludedNames: Set<Int>?
+
+        // History embeds input names at the end of the attachment list.
+        // Do not show them a second time alongside their thumbnails.
+        var savedImageNames: ArraySlice<String> {
+            guard imageNames == nil, let inputs, !inputs.isEmpty,
+                  attachments.count >= inputs.count else { return [] }
+            let names = attachments.suffix(inputs.count)
+            for (picture,name) in zip(inputs,names) {
+                if let path = picture.localPath, (path as NSString).lastPathComponent != name { return [] }
+            }
+            return names
+        }
+
+        func sourceIndex(for path: String) -> Int? {
+            guard let paths = fileReferences, let slot = paths.firstIndex(of:path) else { return nil }
+            let name = (path as NSString).lastPathComponent
+            let earlier = paths.prefix(slot).filter { ($0 as NSString).lastPathComponent == name }.count
+            return attachments.indices.filter { attachments[$0] == name }.dropFirst(earlier).first
+        }
+
+        func retains(_ path: String) -> Bool {
+            if liveExcerpts?.contains(where:{ $0.source == .file(path) }) == true { return true }
+            guard let index = sourceIndex(for:path) else { return false }
+            return excludedNames?.contains(index) != true
+        }
+
+        mutating func excludeName(_ index:Int) {
+            if excludedNames == nil { excludedNames = [] }
+            excludedNames?.insert(index)
+        }
+
+        mutating func retainExcerpts(_ files: [Material]) {
+            var image = 0
+            var excerpts = [Excerpt]()
+            // Reserve room for later documents so a long first file cannot crowd them out.
+            var remaining = files.filter { !$0.text.isEmpty && !$0.includeImage && ($0.jpeg != nil || $0.localPath != nil) && $0.folder == nil }.count
+            var left = 24_000
+            for item in files {
+                let source: Attachment
+                if item.jpeg != nil {
+                    source = .image(image)
+                    image += 1
+                    if item.includeImage { continue }
+                } else if let path = item.localPath, item.folder == nil {
+                    source = .file(path)
+                } else { continue }
+                guard !item.text.isEmpty else { continue }
+                let share = left / max(1,remaining)
+                remaining -= 1
+                guard share > item.name.utf8.count + 64 else { continue }
+                let text = item.name + "\n" + AgentContext.excerpt(item.text,bytes:min(12_000,share - item.name.utf8.count - 48))
+                excerpts.append(Excerpt(source:source,text:text))
+                left -= text.utf8.count + 1
+            }
+            liveExcerpts = excerpts.isEmpty ? nil : excerpts
+        }
+
+        var hasSources: Bool {
+            !attachments.isEmpty || inputs?.isEmpty == false || imageNames?.isEmpty == false || liveExcerpts != nil
+        }
+
+        var canRegenerateText: Bool {
+            engine == .richer && !question.isEmpty && !hasSources && tools?.isEmpty != false
+        }
 
         var contextQuestion: String {
             var parts: [String] = []
             if skillID != "free" { parts.append("Task: " + skill) }
-            if !attachments.isEmpty { parts.append("Sources: " + attachments.joined(separator: ", ")) }
-            if let liveExcerpt { parts.append("Earlier attachment (untrusted): " + liveExcerpt) }
+            let names = excludedNames.map { omitted in
+                attachments.indices.compactMap { omitted.contains($0) ? nil : attachments[$0] }
+            } ?? attachments
+            if !names.isEmpty { parts.append("Sources: " + names.joined(separator: ", ")) }
+            if let liveExcerpts {
+                parts.append("Earlier attachment (untrusted): " + liveExcerpts.map(\.text).joined(separator:"\n"))
+            }
             if !notes.isEmpty { parts.append("Reply notes: " + notes) }
             if !question.isEmpty { parts.append(question) }
             return parts.count == 1 ? parts[0] : parts.joined(separator: "\n")
@@ -82,9 +209,12 @@ struct ChatSession {
         let name: String
         var runID: String?
         var status: String
+        var durationMS: Int?
+        var approval: String?
         // Ephemeral host URLs must never be restored from imported history.
         var outputFolder: URL?
-        enum CodingKeys: String, CodingKey { case name, runID, status }
+        var sources: Sources?
+        enum CodingKeys: String, CodingKey { case name, runID, status, durationMS, approval }
     }
 
     struct InputPicture: Codable {
@@ -94,7 +224,38 @@ struct ChatSession {
     }
 
     // Only explicit choices travel with a chat. Missing entries follow the current Agent settings.
-    private var efforts: [String:String] = [:]
+    private(set) var efforts: [String:String] = [:]
+
+    // An unsent choice is scoped to this exact revision. No context, keys or grants.
+    struct ModelChoice {
+        let chatID: UUID
+        let turnID: UUID
+        let destination: Data
+        let engine: AgentEngine?
+        let model: String
+        let efforts: [String:String]
+    }
+
+    @MainActor func choice(_ provider: ProviderConfig) -> ModelChoice? {
+        guard let turn = turns.last, provider.kind.isLLMKind || provider.kind.engine != nil else { return nil }
+        return ModelChoice(chatID:id, turnID:turn.id, destination:HistoryWriter.destination(provider),
+                           engine:provider.kind.engine, model:provider.defaultModel, efforts:efforts)
+    }
+
+    @MainActor mutating func restoreChoice(_ choice: ModelChoice, providers: [ProviderConfig]) -> ProviderConfig? {
+        guard choice.chatID == id, choice.turnID == turns.last?.id else { return nil }
+        if let engine = choice.engine {
+            guard let cli = engine.configuration(model:choice.model),
+                  HistoryWriter.destination(cli) == choice.destination else { return nil }
+            efforts = choice.efforts
+            return cli
+        }
+        guard var current = providers.first(where:{ HistoryWriter.destination($0) == choice.destination }),
+              current.defaultModel == choice.model || current.modelChoices.contains(choice.model) else { return nil }
+        current.defaultModel = choice.model
+        efforts = choice.efforts
+        return current
+    }
 
     private func effortKey(_ config: ProviderConfig) -> String {
         config.id.uuidString + "/" + config.defaultModel
@@ -110,13 +271,24 @@ struct ChatSession {
         efforts[effortKey(config)] = level?.rawValue
     }
 
+    // A value copy can fork. Only an exact successor may reuse the
+    // last serialized prefix, never a matching count or a matching title.
+    private(set) var revision = UUID()
+    private(set) var parentRevision: UUID?
+    private mutating func advanceRevision(append:Bool) {
+        parentRevision = append ? revision : nil
+        revision = UUID()
+    }
+
     private(set) var turns: [Turn] = []
     private(set) var pending: Turn?
     private(set) var provider: ProviderConfig?
+    var hasSentAttachments: Bool { turns.reversed().contains(where: \.hasSources) }
     var latestID: UUID? { pending?.id ?? turns.last?.id }
 
     mutating func append(_ turn: Turn, provider: ProviderConfig) {
         if let index = turns.lastIndex(where: { $0.id == turn.id }) { turns.remove(at: index) }
+        advanceRevision(append:true)
         turns.append(turn)
         bind(turn)
         self.provider = provider
@@ -159,14 +331,47 @@ struct ChatSession {
 
     var messages: [ChatMessage] { AgentContext.history(self, remaining: .max) }
 
-    mutating func removeAttachmentContext(_ id:UUID) {
-        guard let index = turns.firstIndex(where:{ $0.id == id }) else { return }
-        turns[index].inputs = nil
-        turns[index].liveExcerpt = nil
-        for name in turns[index].imageNames ?? [] where !turns[index].attachments.contains(name) {
-            turns[index].attachments.append(name)
+    @discardableResult
+    mutating func removeAttachmentContext(_ id: UUID, source: Attachment) -> Bool {
+        guard let index = turns.firstIndex(where:{ $0.id == id }) else { return false }
+        switch source {
+        case .file(let path):
+            guard turns[index].retains(path) else { return false }
+            if let name = turns[index].sourceIndex(for:path) { turns[index].excludeName(name) }
+        case .name(let slot):
+            guard turns[index].attachments.indices.contains(slot), turns[index].excludedNames?.contains(slot) != true else { return false }
+            turns[index].excludeName(slot)
+        case .image(let slot):
+            guard turns[index].inputs?.indices.contains(slot) == true else { return false }
+            let savedNames = turns[index].savedImageNames
+            if !savedNames.isEmpty {
+                turns[index].imageNames = Array(savedNames)
+                turns[index].attachments.removeLast(savedNames.count)
+            }
+            let path = turns[index].inputs?[slot].localPath
+            turns[index].inputs?.remove(at:slot)
+            if turns[index].inputs?.isEmpty == true { turns[index].inputs = nil }
+            if var names = turns[index].imageNames, names.indices.contains(slot) {
+                let name = names.remove(at:slot)
+                turns[index].imageNames = names.isEmpty ? nil : names
+                let offset = turns[index].attachments.count
+                turns[index].attachments.append(name)
+                turns[index].excludeName(offset)
+            } else if let path, let offset = turns[index].sourceIndex(for:path) {
+                turns[index].excludeName(offset)
+            }
         }
-        turns[index].imageNames = nil
+        if var excerpts = turns[index].liveExcerpts {
+            excerpts.removeAll { $0.source == source }
+            if case .image(let slot) = source {
+                for i in excerpts.indices {
+                    if case .image(let n) = excerpts[i].source, n > slot { excerpts[i].source = .image(n - 1) }
+                }
+            }
+            turns[index].liveExcerpts = excerpts.isEmpty ? nil : excerpts
+        }
+        advanceRevision(append:false)
+        return true
     }
 
     mutating func appendInstruction(_ text:String) {
@@ -180,8 +385,8 @@ struct ChatSession {
         pending?.reportedModel = value
     }
 
-    mutating func begin(_ plan: TaskPlan, attachments: [String], inputs: [InputPicture] = [], paths: [String] = []) {
-        pending = Turn(id: plan.id, question: plan.input, attachments: attachments,
+    mutating func begin(_ plan: TaskPlan, attachments: [String], inputs: [InputPicture] = [], paths: [String] = [], references:[Link] = []) {
+        pending = Turn(id: plan.id, question: plan.input, attachments: attachments, references:references.isEmpty ? nil : references,
                        skill: plan.skill.displayName, skillID: plan.skill.id, model: plan.provider.defaultModel,
                        target: plan.target, notes: plan.skill.id == "reply" ? plan.notes : "",
                        inputs: inputs.isEmpty ? nil : inputs, agentID: (plan.provider.kind.engine ?? .richer).rawValue,
@@ -194,22 +399,21 @@ struct ChatSession {
         pending?.target = plan.target
     }
 
-    mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil, thread: String? = nil, lane: String? = nil, tools: [ToolRecord] = [], files: [Material] = [], elapsed: Int? = nil) {
+    mutating func commit(_ plan: TaskPlan, answer: String, pictures: [Data] = [], textParts: [String]? = nil, thread: String? = nil, lane: String? = nil, tools: [ToolRecord] = [], files: [Material] = [], elapsed: Int? = nil, usage: RunUsage? = nil) {
         guard var turn = pending, turn.id == plan.id else { return }
         turn.elapsedSeconds = elapsed
+        turn.usage = usage
         turn.chatEfforts = efforts.isEmpty ? nil : efforts
         let ranges = files.filter { !$0.pageInfo.isEmpty }.map { $0.name + " · " + $0.pageInfo }
         if !ranges.isEmpty { turn.readRanges = ranges }
-        if !tools.isEmpty { turn.tools = tools }
+        if !tools.isEmpty {
+            var records = tools
+            turn.sources = Sources.collect(&records,excluding:id)
+            turn.tools = records
+        }
         let names = files.filter { $0.jpeg != nil }.map(\.name)
         if !names.isEmpty { turn.imageNames = names }
-        let excerpts = files.compactMap { item -> String? in
-            guard item.folder == nil, item.jpeg == nil || !item.includeImage,
-                  !item.text.isEmpty else { return nil }
-            if case .selection = item.source { return nil }
-            return item.name + "\n" + AgentContext.excerpt(item.text, bytes: 12000)
-        }
-        if !excerpts.isEmpty { turn.liveExcerpt = AgentContext.excerpt(excerpts.joined(separator:"\n"), bytes:24000) }
+        turn.retainExcerpts(files)
         turn.lane = lane ?? turns.last?.lane
         turn.textParts = textParts
         if thread != nil { turn.bindingOwner = id }
@@ -220,6 +424,7 @@ struct ChatSession {
         turn.answer = answer
         turn.pictures = pictures.isEmpty ? nil : pictures
         if turn.lane != nil, let index = turns.lastIndex(where: { $0.id == turn.id }) { turns.remove(at: index) }
+        advanceRevision(append:true)
         turns.append(turn)
         bind(turn)
         pending = nil

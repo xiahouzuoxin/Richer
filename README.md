@@ -32,7 +32,8 @@ Answers stream into the chat. Read formatted text, tables, code, equations, imag
 **Richer** uses your selected model and discovers tools as needed. **Codex**, **Claude Code** and **OpenCode** use their own credentials, tools and session handling. Switch agents in the chat or send a follow-up while work is in progress.
 
 - **Tune a chat.** Adjust ChatGPT reasoning effort or DeepSeek thinking mode and effort beside a supported model. Choose **Default settings** to follow the agent again. Set your preferred response style in **Settings → Agents → Richer**.
-- **Guide a task.** Type **/** or **$** to choose one plugin. Return to **Ask** to let Richer combine enabled tools. In a CLI workspace, type **@** to find files.
+- **Guide a task.** Type **/** or **$** to choose one plugin. Return to **Ask** to let Richer combine enabled tools. In a workspace, **@** also finds files.
+- **Reference another chat.** Type **@** and part of a title or message, or right-click a saved chat and choose **Reference in new chat**. Remove the chip before sending to cancel. The selected agent can read linked messages on demand for this request. Links inside a chat are never followed automatically.
 - **Extend Richer.** In **Settings → Plugins**, edit prompts, create plugins, import a `SKILL.md` from a file or URL, or connect an MCP server. Integrated CLI agents can also use Richer plugins.
 
 ### Default plugins
@@ -42,6 +43,7 @@ A fresh install includes the following plugins. Upgrades keep your existing choi
 | Plugin | What it does |
 | --- | --- |
 | Translate · Refine · Reply | Translate a selection, polish text or draft a response. Edit the prompts in Settings. |
+| Richer | Read saved chats, running task status, plugin names and agent information. Control access in **Settings → Plugins → Richer**. Stored images and live caption reads are off by default. |
 | Dictionary | Look up a word without leaving the current app. |
 | Capture | Take a screenshot or extract text from an image with OCR. |
 | Captions | Show live speech, translate segments and attach recent text to a message. |
@@ -60,7 +62,7 @@ Press **⌥⇧C** or choose **+ → Start live captions**. Drag the handle to fl
 
 ## Keep a conversation going
 
-Floating chats start **temporary** by default. After the first reply, click **Save chat** to keep one. Expand into the standard window for more room. Your draft, attachments and running task come with you, and expanding alone does not save a temporary chat.
+Both windows save new chats by default. Enable **Start new chats in temporary mode** in **Settings → General** to change this. In the standard sidebar, open **Temporary chats** to resume a chat or right-click to save or discard it. Richer keeps the five most recently used completed temporary chats in memory. Set **Temporary chat limit** in **Settings → General → History** to any number from 1 to 20. Running tasks, pending approvals, queued messages and drafts are exempt. The open chat is protected. All unsaved temporary chats disappear when Richer quits. Expand into the standard window for more room. Your draft, attachments and running task come with you, and expanding alone does not save a temporary chat.
 
 ![Richer’s standard window showing a weekly traffic chart from visits.csv and sample chats in the sidebar](image/standard-window.png)
 

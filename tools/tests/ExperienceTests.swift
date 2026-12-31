@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import CryptoKit
 import SwiftData
 @testable import Richer
@@ -37,8 +38,167 @@ import SwiftData
         print("PASS: OpenRouter loopback, state rejection, PKCE exchange and denied authorization")
     }
 
+    static func checkResources() async throws {
+    let suite="refs."+UUID().uuidString
+    let d=UserDefaults(suiteName:suite)!
+    defer {d.removePersistentDomain(forName:suite)}
+    let store=ProviderStore(defaults:d)
+    let host=Coordinator(providerStore:store,defaults:d)
+    let db=try ModelContainer(for:HistoryEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+    host.modelContainer=db
+    let ctx=db.mainContext
+    let vm=InputViewModel(providerStore:store,library:host.skills,toolDefaults:d)
+    vm.pluginHost=host
+    let s=vm.session
+    let marker=UUID().uuidString
+    let other=UUID().uuidString
+    func create(_ title:String,_ text:String) -> HistoryEntry {
+        let row=HistoryEntry(kind:.agent,originalText:title,resultText:text,modeOrTargetLang:"free",providerLabel:"Mock",modelID:"mock")
+        ctx.insert(row)
+        return row
+    }
+    let a=create("Synthetic lighthouse",marker)
+    let b=create("Other",other)
+    for (from,to) in [(a,b),(b,a)] {
+        let turn=ChatSession.Turn(id:UUID(),question:from.originalText,attachments:[],references:[.init(id:to.id,title:to.originalText)],skill:"Ask",skillID:"free",model:"mock",target:"",notes:"",answer:from.resultText)
+        from.transcript=try JSONEncoder().encode([turn])
+        from.updateSummary([turn])
+    }
+    try ctx.save()
+    guard let first=try await vm.matchingChats("lighthouse").first, case .chat(let row)=first.action else {fatalError("lookup")}
+    let server=host.nativeServers.first{$0.plugin == .richer}!
+    vm.selectPlugin(server.id)
+    vm.addReference(row)
+    vm.addReference(row)
+    for _ in 0..<100 where s.materials.items.first?.ready != true {try await Task.sleep(for:.milliseconds(20))}
+    precondition(s.materials.items.count == 1)
+    let action=try ResourceReader.prepare(host,server,s.chat.id,"read_session",["session_id":a.id.uuidString],s.materials.items)
+    let output=try await action.run()
+    precondition(action.explicitlySelected && output.text.contains(marker) && !output.text.contains(other) && !output.text.contains(b.id.uuidString))
+    let otherAction = try ResourceReader.prepare(host,server,s.chat.id,"read_session",["session_id":b.id.uuidString],s.materials.items)
+    precondition(!otherAction.explicitlySelected)
+    precondition((try? ResourceReader.prepare(host,server,a.id,"read_session",["session_id":a.id.uuidString],[])) == nil)
+    precondition((try? ResourceReader.prepare(host,server,s.chat.id,"read_session",["session_id":a.id.uuidString,"offset":true],[])) == nil)
+    precondition((try? ResourceReader.prepare(host,server,s.chat.id,"read_attachment",["session_id":a.id.uuidString,"image_id":"secret"],[])) == nil)
+    let listing = try ResourceReader.prepare(host,server,s.chat.id,"search_messages",["query":marker,"agent":"richer","after":"2000-01-01"],[])
+    let matches = try await listing.run()
+    precondition(matches.text.contains(a.id.uuidString) && !matches.text.contains(b.id.uuidString))
+    precondition(matches.sources?.matches.map(\.id) == [a.id] && output.sources?.opened.map(\.id) == [a.id])
+    let empty = try ResourceReader.prepare(host,server,s.chat.id,"search_sessions",["query":UUID().uuidString],[])
+    let noHits = try await empty.run()
+    precondition(noHits.sources == nil)
+    var searchOnly = [ChatSession.ToolRecord(name:"fixture",status:"completed",sources:matches.sources)]
+    let hits = ChatSession.Sources.collect(&searchOnly,excluding:s.chat.id)
+    precondition(hits?.matches.map(\.id) == [a.id] && hits?.opened.isEmpty == true)
+    for engine in AgentEngine.allCases {
+        let composer = CodexComposer()
+        vm.inputText = "@light"
+        composer.update(vm.inputText,selection:NSRange(location:6,length:0),folder:nil,engine:engine,chats:vm.matchingChats)
+        for _ in 0..<120 where composer.loading { try await Task.sleep(for:.milliseconds(10)) }
+        guard let found = composer.rows.first, case .chat(let ref) = found.action else { fatalError("missing chat suggestion") }
+        precondition(ref.id == row.id)
+        vm.inputText = "stale"
+        precondition(!composer.replace("",vm:vm))
+    }
+    vm.inputText = "Read this saved chat"
+    s.temporary = true
+    for engine in [AgentEngine.codex,.claudeCode,.openCode] {
+        s.override = engine.configuration(model:"")
+        let plan = try s.makePlan(vm)
+        guard let bridge = try await AgentBridge.start(plan,session:s) else { fatalError("no task bridge") }
+        defer { bridge.stop() }
+        let proxy = MCPClient(MCPServer(name:"fixture",endpoint:"/usr/bin/nc",local:true,arguments:"-U\n"+bridge.path))
+        _ = try await proxy.connect()
+        let catalog = try await proxy.call("richer_discover",arguments:#"{"server":0}"#)
+        precondition(catalog.contains("0.read_session") && !catalog.contains(marker))
+        let result = try await proxy.call("richer_call",arguments:MCPClient.json(["name":"0.read_session","arguments":["session_id":a.id.uuidString]]))
+        precondition(result.contains(marker) && !result.contains(other) && !result.contains(b.id.uuidString))
+    }
+    precondition(s.toolRecords.count == 3 && s.toolRecords.allSatisfy { $0.sources?.opened.first?.id == a.id })
+    let sourcePlan = try s.makePlan(vm)
+    var linked = ChatSession()
+    linked.begin(sourcePlan,attachments:[])
+    let searchRecord = ChatSession.ToolRecord(name:"fixture",status:"completed",sources:matches.sources)
+    linked.commit(sourcePlan,answer:"Found it",tools:[searchRecord] + s.toolRecords)
+    let wrote = await HistoryWriter.record(in:ctx,kind:.agent,original:"Lookup",result:"Found it",
+        modeOrTargetLang:"free",provider:sourcePlan.provider,chat:linked)
+    precondition(wrote)
+    let newContext = ModelContext(db)
+    let savedChat = try newContext.fetch(FetchDescriptor<HistoryEntry>()).first { $0.id == linked.id }!
+    let restored = try savedChat.conversation(includeImages:false).first!
+    precondition(restored.sources?.opened.map(\.id) == [a.id] && restored.sources?.matches.isEmpty == true)
+    precondition(restored.sources?.opened.first?.title == row.title && restored.references == nil)
+    precondition(restored.tools?.allSatisfy { $0.sources == nil } == true)
+    print("PASS: automatic chat sources survive history reload, deduplicate searches and reads, omit empty hits")
+    print("PASS: task-local read-only resource bridge for all three CLI configurations")
+    host.resourceAccess.insert(.attachments)
+    let expanded = host.nativeServers.first { $0.plugin == .richer }!
+    let bytes = Data([1,2,3,4])
+    a.images = [HistoryImage(key:"stored",bytes:bytes)]
+    try ctx.save()
+    let media = try ResourceReader.prepare(host,expanded,s.chat.id,"read_attachment",
+                                           ["session_id":a.id.uuidString,"image_id":"stored"],s.materials.items)
+    precondition(!media.explicitlySelected && media.returnsImage)
+    precondition(expanded.localCatalog?.first { $0.name == "read_attachment" }?.requiresConfirmation == true)
+    let payload = try await media.run()
+    precondition(payload.jpeg == bytes)
+    host.resourceAccess.remove(.attachments)
+    let deniedMedia = try? await media.run()
+    precondition(deniedMedia == nil)
+    let old = a.timestamp
+    a.timestamp = .now.addingTimeInterval(-86401)
+    d.set(1,forKey:HistoryWriter.retentionKey)
+    try ctx.save()
+    let expired = try? await action.run()
+    precondition(expired == nil)
+    a.timestamp = old
+    try ctx.save()
+    host.resourceAccess.remove(.history)
+    let revoked = try? await action.run()
+    precondition(revoked == nil && !host.canReferenceChats)
+    host.resourceAccess.insert(.history)
+    ctx.delete(a)
+    try ctx.save()
+    let deleted = try? await action.run()
+    precondition(deleted == nil)
+    print("PASS: four agent mentions, explicit one-hop reads, mutually linked chats, expiry, revocation and deletion")
+    }
+
+    static func checkOutputLinks() throws {
+        let fm = FileManager.default
+        let folder = try LocalShell.scratch().directory
+        defer { try? fm.removeItem(at:folder) }
+        let file = folder.appendingPathComponent("加速度.html")
+        try Data("demo".utf8).write(to:file)
+        let answer = "### 🎬 [打开加速度动态演示（点击查看）](加速度.html)"
+        let parsed = MarkdownAnswer.parse(answer,size:16)!
+        let url = parsed.runs.compactMap(\.link).first!
+        let expected = OutputLink.Target.browser(file.standardizedFileURL)
+        precondition(OutputLink.target(url,folder:folder) == expected)
+        precondition(OutputLink.target(file,folder:folder) == expected)
+        precondition(OutputLink.target(file,folder:nil) == .finder(file.standardizedFileURL))
+        let alias = folder.appendingPathComponent("alias.html")
+        try fm.createSymbolicLink(at:alias,withDestinationURL:file)
+        for path in ["alias.html","%2E%2E/escape.html","sub/%2e%2e/escape.html","//example.org/f","file://remote/f","missing.html","javascript:bad"] {
+            precondition(OutputLink.target(URL(string:path)!,folder:folder) == .unavailable,path)
+        }
+        var turn = ChatSession.Turn(id:UUID(),question:"demo",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",notes:"",answer:answer)
+        turn.tools = [.init(name:"fixture",status:"completed",outputFolder:folder)]
+        let key = OutputLink.index(turn)
+        defer { try? fm.removeItem(at:key) }
+        OutputLink.remember(turn)
+        var saved = try JSONDecoder().decode(ChatSession.Turn.self,from:JSONEncoder().encode(turn))
+        precondition(saved.outputDirectory == nil)
+        precondition(OutputLink.target(url,folder:OutputLink.restored(saved)) == expected)
+        saved.answer += "changed"
+        precondition(OutputLink.restored(saved) == nil)
+        print("PASS: Chinese Markdown output, live and saved provenance, expired and unsafe links")
+    }
+
     static func main() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        try checkOutputLinks()
+        try await checkResources()
         try await checkOpenRouter()
         var legacy = ProviderConfig(id: UUID(), kind: .deepseek, label:"test",
             baseURL: ProviderConfig.defaultBaseURL(for:.deepseek),defaultModel:"deepseek-chat",keychainKeyId:nil)
@@ -88,6 +248,23 @@ import SwiftData
             let turns = try JSONDecoder().decode([ChatSession.Turn].self,from:JSONEncoder().encode(history.turns))
             let restored = ChatSession(id:history.id, turns:turns)
             precondition(restored.effortOverride(for:selected) == .off)
+            var saved = restored
+            saved.setEffort(nil, for:selected)
+            let unsent = saved.choice(selected)!
+            var reopened = restored
+            var changed = selected
+            changed.baseURL += "/another"
+            precondition(reopened.restoreChoice(unsent,providers:[changed]) == nil)
+            precondition(reopened.restoreChoice(unsent,providers:[selected]) != nil && reopened.effortOverride(for:selected) == nil)
+            precondition(restored.effortOverride(for:selected) == .off)
+            for agent in [AgentEngine.codex, .claudeCode, .openCode] {
+                let local = agent.configuration(model:"test-model")!
+                let choice = saved.choice(local)!
+                precondition(reopened.restoreChoice(choice,providers:[selected]) == local)
+                var unrelated = ChatSession(turns:turns)
+                precondition(unrelated.restoreChoice(choice,providers:[selected]) == nil)
+            }
+            print("PASS: unsent local and cloud choices scoped to chat, revision and destination")
             var pro = selected
             pro.defaultModel = "deepseek-v4-pro"
             first.chooseModel(pro)
@@ -169,16 +346,20 @@ import SwiftData
         precondition(migrated.elapsedSeconds == nil)
         turn.elapsedSeconds = 7
         turn.inputs = [.init(data:Data([1,2]),ocrOnly:false)]
-        turn.imageNames = ["scan.png", "April.csv"]
-        turn.liveExcerpt = "local contents"
+        turn.imageNames = ["scan.png"]
+        turn.fileReferences = ["/test/April.csv","/test/scan.png"]
+        turn.liveExcerpts = [.init(source:.file("/test/April.csv"),text:"local contents")]
         turn.tools = [.init(name:"fixture",status:"completed")]
         var chat = ChatSession(turns:[turn])
         for query in ["四月","APRIL","review","🔎"] {
             let matches = try await ChatSession.find(query,in:chat.turns)
             precondition(matches == [id])
         }
-        chat.removeAttachmentContext(id)
-        precondition(chat.turns[0].liveExcerpt == nil && chat.turns[0].inputs == nil)
+        precondition(chat.removeAttachmentContext(id,source:.file("/test/April.csv")))
+        precondition(!chat.turns[0].contextQuestion.contains("April.csv") && chat.turns[0].inputs?.count == 1)
+        precondition(chat.removeAttachmentContext(id,source:.image(0)))
+        precondition(chat.turns[0].liveExcerpts == nil && chat.turns[0].inputs == nil)
+        precondition(chat.turns[0].fileReferences == turn.fileReferences)
         precondition(chat.turns[0].attachments == ["April.csv","scan.png"])
         let saved = try JSONEncoder().encode(chat.turns)
         let restored = try JSONDecoder().decode([ChatSession.Turn].self,from:saved)
@@ -205,8 +386,47 @@ import SwiftData
         db.mainContext.insert(row)
         try db.mainContext.save()
         vm.session.restore(row,turns:restored,vm:vm)
+        // Exercise the same EquatableView boundary as the live toolbar.
+        // A multi-root body here used to silently stack the controls vertically.
+        for standard in [false, true] {
+            vm.standard = standard
+            for pinned in [false, true] {
+                vm.pinned = pinned
+                let bar = NSHostingView(rootView: HStack(spacing: 8) {
+                    WindowControls(viewModel:vm,dropping:false,onPinChanged:{ _ in }).equatable()
+                })
+                let size = bar.fittingSize
+                let buttons = standard ? 4 : 5
+                precondition(size.height == 26 && size.width >= CGFloat(buttons * 26), "Toolbar wrapped: \(size)")
+            }
+        }
+        vm.standard = false
+        vm.pinned = false
+        print("PASS: floating and standard window controls remain on one row")
         let controller = InputWindowController()
         controller.prepare(viewModel:vm,modelContainer:db,onOpenHistory:{})
+        let shell = controller.panel!
+        shell.contentView?.layoutSubtreeIfNeeded()
+        for _ in 0..<50 where shell.commandAnchor?.actions == nil {
+            try await Task.sleep(for:.milliseconds(10))
+            shell.contentView?.layoutSubtreeIfNeeded()
+        }
+        guard !shell.isVisible, let actions = shell.commandAnchor?.actions else { throw TaskIssue("Missing chat commands") }
+        for search in [false,true] {
+            let modes = actions(search).filter { $0.name == String(localized:"Show source") || $0.name == String(localized:"Show formatted text") }
+            precondition(modes.count == 1 && modes[0].enabled)
+        }
+        print("PASS: source command appears once in More and in the command palette")
+        let oldEditor = shell.initialFirstResponder
+        controller.retireIfHidden()
+        precondition(controller.panel == nil && shell.initialFirstResponder == nil && shell.contentView == nil)
+        controller.prepare(viewModel:vm,modelContainer:db,onOpenHistory:{})
+        precondition(controller.panel === shell && shell.initialFirstResponder !== oldEditor)
+        controller.retireIfHidden()
+        controller.retireIfHidden(reuse:false)
+        controller.prepare(viewModel:vm,modelContainer:db,onOpenHistory:{})
+        precondition(controller.panel !== shell)
+        print("PASS: reuse only empty panel, replace editor and drop shell on pressure")
         guard let panel = controller.panel, !panel.isVisible else { throw TaskIssue("Visible window") }
         vm.session.finding = true
         vm.session.findQuery = "April"
@@ -217,6 +437,69 @@ import SwiftData
         vm.session.finding = false
         vm.resetForFreshInput()
         precondition(!vm.session.finding && vm.session.findQuery.isEmpty)
+        let a = ChatSession.Turn(id:UUID(),question:"a",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",notes:"",answer:"alpha",codexThread:"original")
+        let b = ChatSession.Turn(id:UUID(),question:"b",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",notes:"",answer:"beta")
+        var large = b
+        large.answer = String(repeating:"x",count:4097)
+        let short = Array(repeating:a,count:33)
+        precondition(TranscriptScroll.liveTail(short) == 8)
+        precondition(TranscriptScroll.liveTail(short + [large]) == 1)
+        precondition(TranscriptScroll.liveTail([a,large]) == 2)
+        let original = ChatSession(turns:[a,b])
+        let fork = original.branch(before:b.id)!
+        precondition(fork.id != original.id && fork.turns.count == 1 && fork.checkpoint(.codex) == nil)
+        precondition(original.checkpoint(.codex) == "original" && fork.turns.first?.engine == .codex)
+        precondition(original.branch(before:UUID()) == nil)
+        var question = b
+        question.agentID = AgentEngine.richer.rawValue
+        precondition(question.canRegenerateText)
+        question.liveExcerpts = [.init(source:.file("/test"),text:"temporary text")]
+        precondition(!question.canRegenerateText)
+        question.liveExcerpts = nil
+        question.imageNames = ["photo.png"]
+        let draft = TaskSession()
+        draft.startBranch(original.branch(before:a.id)!,from:vm.session,question:question)
+        precondition(draft.chat.turns.isEmpty && draft.needsReattachment && !question.canRegenerateText)
+        question.imageNames = nil
+        question.tools = [.init(name:"tool",status:"completed")]
+        precondition(!question.canRegenerateText)
+        var rendered = a
+        rendered.pictures = [Data([1])]
+        rendered.textParts = ["left","right"]
+        rendered.tools = question.tools
+        draft.startBranch(ChatSession(turns:[rendered]),from:vm.session,question:b)
+        precondition(draft.privateTools && draft.pictures == rendered.pictures && draft.textParts == rendered.textParts)
+        print("PASS: branches retain multimedia and tool privacy, no source or tool replay")
+        vm.quoteAnswer("alpha\nbeta")
+        precondition(vm.inputText == "> alpha\n> beta\n\n")
+        precondition(SessionSummary.excerpt("a\nb\nhello 你好",term:"hello") == "a b hello 你好")
+        var changed = flash
+        changed.availableModels = ["other"]
+        precondition(flash.sameRequest(as:changed))
+        changed.baseURL += "/other"
+        precondition(!flash.sameRequest(as:changed))
+        changed.kind = .chatgpt
+        changed.defaultModel = "gpt-60-mock"
+        precondition(changed.effortOptions.isEmpty)
+        var chain = ChatSession()
+        let writerContext = db.mainContext
+        for n in 1...16 {
+            let turn = ChatSession.Turn(id:UUID(),question:"q\(n)",attachments:["\(n)"],skill:"Ask",skillID:"free",
+                model:"test",target:"",notes:"",answer:"a\(n)",fileReferences:["/synthetic/\(n)"])
+            chain.append(turn,provider:flash)
+            let ok = await HistoryWriter.record(in:writerContext,kind:.agent,original:turn.question,
+                result:turn.answer,modeOrTargetLang:"free",provider:flash,chat:chain)
+            precondition(ok)
+            let key = chain.id
+            let record = try writerContext.fetch(FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == key })).first!
+            let restored = try record.conversation()
+            precondition(restored.map(\.id) == chain.turns.map(\.id) && record.searchText.contains("a\(n)"))
+            if n == 13 { record.transcript = Data("[]".utf8) }
+            if n == 14 { precondition(chain.removeAttachmentContext(chain.turns[0].id,source:.file("/synthetic/1"))) }
+            if n > 14 { precondition(restored.first?.excludedNames == [0]) }
+        }
+        print("PASS: incremental history, prefix change, context invalidation and full decode")
+        print("PASS: branch isolation, quotes, snippets, capability boundaries and catalog refresh")
         print("PASS experience: find, context removal, progress, diff, hidden panel")
     }
 }

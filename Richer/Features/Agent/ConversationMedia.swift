@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 import ImageIO
 
 /// Keep image bytes out of text sent to history search, speech and model prompts.
@@ -52,10 +53,28 @@ struct VisualAnswer {
 }
 
 /// Decode a small display bitmap for the transcript. Open the full image only on demand.
+struct RemoveAttachmentAction: View {
+    let turnID: UUID
+    let source: ChatSession.Attachment
+    @Environment(InputViewModel.self) private var vm
+
+    var body: some View {
+        if vm.session.chat.pending?.id != turnID {
+            Button {
+                vm.session.removeAttachmentContext(turnID,source:source)
+            } label: {
+                Label("Remove from context",systemImage:"xmark.circle.fill")
+            }
+            .disabled(vm.session.running || vm.session.savingTemporary)
+        }
+    }
+}
+
 struct ConversationPicture: View {
     let data: Data
     var input = false
     var localPath: String?
+    var removal: RemoveAttachmentAction?
     @State private var expanded = false
     @State private var preview: CGImage?
     @State private var aspect: CGFloat?
@@ -89,6 +108,7 @@ struct ConversationPicture: View {
         .contextMenu {
             Button("View image") { expanded = true }
             PictureActions(data: data)
+            removal
         }
         .sheet(isPresented: $expanded) {
             ImageInspector(data:data)
@@ -300,6 +320,104 @@ struct VectorAnswer: View {
                   let image = await VectorPreview.render(item.svg, size: 2048),
                   !Task.isCancelled else { failed = !Task.isCancelled; return }
             picture = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        }
+    }
+}
+
+
+extension ChatSession.Turn {
+    var outputDirectory: URL? { tools?.last(where: { $0.outputFolder != nil })?.outputFolder }
+}
+
+/// Local provenance stays outside model text, transcripts and exported chats.
+/// Only an explicit click performs file lookup. The index expires with system temp files.
+enum OutputLink {
+    static func index(_ turn: ChatSession.Turn) -> URL {
+        var hash = SHA256()
+        hash.update(data: Data(turn.id.uuidString.utf8))
+        hash.update(data: Data(turn.answer.utf8))
+        let key = hash.finalize().map { String(format:"%02x",$0) }.joined()
+        return FileManager.default.temporaryDirectory.appendingPathComponent("RicherLink-" + key)
+    }
+
+    static func remember(_ turn: ChatSession.Turn) {
+        guard let folder = turn.outputDirectory, turn.answer.contains("]("),
+              let token = UUID(uuidString:String(folder.lastPathComponent.dropFirst(7))),
+              root(token) == folder.standardizedFileURL.resolvingSymlinksInPath().path else { return }
+        try? Data(token.uuidString.utf8).write(to:index(turn),options:.atomic)
+    }
+
+    private static func root(_ token: UUID) -> String {
+        FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("Richer-" + token.uuidString).path
+    }
+
+    static func restored(_ turn: ChatSession.Turn) -> URL? {
+        guard UserDefaults.standard.object(forKey:HistoryWriter.referencesKey) as? Bool != false,
+              let raw = try? String(contentsOf:index(turn),encoding:.utf8),
+              let token = UUID(uuidString:raw) else { return nil }
+        return URL(fileURLWithPath:root(token),isDirectory:true)
+    }
+
+    enum Target: Equatable { case browser(URL), finder(URL), unavailable }
+
+    static func target(_ url: URL, folder: URL?) -> Target {
+        guard url.scheme == nil || url.isFileURL, url.host?.isEmpty != false,
+              !url.absoluteString.hasPrefix("//"),
+              let path = url.path(percentEncoded:true).removingPercentEncoding,
+              !path.isEmpty, !path.contains("\0"), !path.contains("\\"),
+              !path.unicodeScalars.contains(where:{ $0.properties.isBidiControl || $0.properties.generalCategory == .control }),
+              !path.split(separator:"/").contains("..") else { return .unavailable }
+        // LocalShell uses realpath (/private/var), Foundation standardizes
+        // the corresponding file URL to /var. Compare in the same namespace.
+        let folder = folder?.standardizedFileURL
+        let absolute = path.hasPrefix("/")
+        guard absolute || !url.isFileURL else { return .unavailable }
+        let resolved: URL
+        if absolute {
+            resolved = URL(fileURLWithPath:path,isDirectory:false).standardizedFileURL
+        } else if let folder {
+            resolved = folder.appendingPathComponent(path,isDirectory:false).standardizedFileURL
+        } else { return .unavailable }
+        guard let folder, resolved.path.hasPrefix(folder.path + "/") else {
+            return absolute ? .finder(resolved) : .unavailable
+        }
+        guard resolved.resolvingSymlinksInPath().path == resolved.path,
+              let attrs = try? FileManager.default.attributesOfItem(atPath:resolved.path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              attrs[.referenceCount] as? Int == 1 else { return .unavailable }
+        return ["html","htm"].contains(resolved.pathExtension.lowercased()) ? .browser(resolved) : .finder(resolved)
+    }
+
+    @MainActor private static let shared = makeAction(folder:nil,turn:nil)
+
+    @MainActor static func action(folder: URL?, turn: ChatSession.Turn? = nil) -> OpenURLAction {
+        if folder == nil && turn?.tools?.isEmpty != false { return shared }
+        return makeAction(folder:folder,turn:turn)
+    }
+
+    @MainActor private static func makeAction(folder: URL?, turn: ChatSession.Turn?) -> OpenURLAction {
+        OpenURLAction { url in
+            if ["http","https"].contains(url.scheme?.lowercased() ?? "") { return .systemAction }
+            guard url.scheme == nil || url.isFileURL else { return .discarded }
+            let directory = folder ?? turn.flatMap(restored)
+            switch target(url,folder:directory) {
+            case .browser(let file):
+                if let browser = NSWorkspace.shared.urlForApplication(toOpen:URL(string:"https://example.com")!) {
+                    NSWorkspace.shared.open([file],withApplicationAt:browser,configuration:.init()) { _, error in
+                        if error != nil { DispatchQueue.main.async { NSWorkspace.shared.activateFileViewerSelecting([file]) } }
+                    }
+                } else { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+            case .finder(let file):
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            case .unavailable:
+                let alert = NSAlert()
+                alert.messageText = String(localized:"File unavailable")
+                alert.informativeText = String(localized:"The file may have moved or expired, or this chat has no local output folder.")
+                if let window = NSApp.keyWindow { alert.beginSheetModal(for:window) }
+                else { alert.runModal() }
+            }
+            return .handled
         }
     }
 }

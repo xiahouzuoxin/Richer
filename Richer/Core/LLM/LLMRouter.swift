@@ -97,6 +97,15 @@ struct ProviderConfig: Codable, Identifiable, Equatable, Sendable {
     var modelEfforts: [String:String]? = nil
     var thinkingDisabled: Set<String>? = nil
 
+    // A catalog refresh or editing another model's preferences cannot
+    // redirect queued work. Credentials, endpoint and effective effort can.
+    func sameRequest(as other:ProviderConfig?) -> Bool {
+        guard let other else { return false }
+        return id == other.id && kind == other.kind && baseURL == other.baseURL &&
+            keychainKeyId == other.keychainKeyId && defaultModel == other.defaultModel &&
+            label == other.label && effort == other.effort
+    }
+
     var directDeepSeek: Bool {
         kind == .deepseek && (baseURL.isEmpty || URL(string:baseURL)?.host?.lowercased() == "api.deepseek.com")
     }
@@ -107,7 +116,10 @@ struct ProviderConfig: Codable, Identifiable, Equatable, Sendable {
             return kind.defaultModels.contains(id) ? [.automatic,.off,.low,.high,.max] : []
         }
         guard kind == .chatgpt else { return [] }
-        if id.hasPrefix("gpt-6") || id.hasPrefix("gpt-5.") {
+        let family = id.split(separator:"-",maxSplits:2,omittingEmptySubsequences:false)
+        if family.count >= 2, family[0] == "gpt",
+           family[1] == "6" || (family[1].first == "5" || family[1].first == "6")
+            && family[1].dropFirst().first == "." && Int(family[1].dropFirst(2)) != nil {
             return [.automatic,.low,.medium,.high,.xhigh]
         }
         if id == "gpt-5" || ["gpt-5-mini","gpt-5-nano","o3","o4-mini"].contains(id) {

@@ -12,12 +12,18 @@ struct MCPServer: Identifiable, Codable, Equatable {
     var oauthClientID:String?
     var credentialRevision: UUID?
     var plugin: PluginKind?
+    var resourceAccess: Set<ResourceAccess>?
     var localAccess: LocalShell.Access?
     var desktop: DesktopPlugin?
     var disabled: Bool?
     var shortcutID: UUID?
     var account: String { "mcp." + id.uuidString + (oauth == true ? ".oauth" : "") }
     static let key = "richer.mcp.servers.v1"
+
+    static func load(from defaults:UserDefaults) -> [Self] {
+        guard let data = defaults.data(forKey:key) else { return [] }
+        return (try? JSONDecoder().decode([Self].self,from:data)) ?? []
+    }
 
     func validate() throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TaskIssue("Enter a server name.") }
@@ -80,10 +86,11 @@ struct MCPTool: Identifiable {
 final class MCPClient {
     typealias Object = [String: Any]
     let server: MCPServer
-    private let session: URLSession?
+    private var session: URLSession?
     private var process: AgentPipe?
     var activity: PluginActivity?
     var pluginState = PluginState()
+    @MainActor var callerID: UUID?
     @MainActor weak var host: Coordinator?
     @MainActor var preparedNative: NativeAction?
 
@@ -98,7 +105,6 @@ final class MCPClient {
     init(_ server:MCPServer, tokens:MCPTokenStore = .shared) {
         self.server = server
         self.tokens = tokens
-        session = server.local ? nil : DirectConnection.session()
     }
     deinit { session?.invalidateAndCancel() }
 
@@ -169,7 +175,7 @@ final class MCPClient {
                 guard let name = row["name"] as? String, !name.isEmpty, name.utf8.count <= 256,
                       let schema = row["inputSchema"] as? Object, names.insert(name).inserted,
                       found.count < 500 else { throw TaskIssue("Invalid or oversized MCP catalog.") }
-                found.append(MCPTool(name: name, hint: row["description"] as? String ?? "", schema: try Self.json(schema),
+                found.append(MCPTool(name: name, hint: row["description"] as? String ?? "", schema: try Self.json(schema,compact:true),
                     readOnly: MCPTool.declaresReadOnly(row["annotations"] as? Object),
                     taskSupport: (row["execution"] as? Object)?["taskSupport"] as? String,
                     runRole:RunIDAdapter.role(row,name:name)))
@@ -269,7 +275,9 @@ final class MCPClient {
     }
 
     private func post(_ data: Data, notify: Bool) async throws -> Object {
-        guard let session, let url = URL(string: server.endpoint) else { throw URLError(.badURL) }
+        guard !server.local, let url = URL(string: server.endpoint) else { throw URLError(.badURL) }
+        let session = self.session ?? DirectConnection.session()
+        self.session = session
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = data

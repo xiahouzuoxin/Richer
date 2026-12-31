@@ -71,7 +71,8 @@ struct ToolFailure: LocalizedError {
             throw ToolFailure("Image input unavailable. Use text output if appropriate.")
         }
         let reviewScope = target.map { label in completion.reviewNote.map { label + " · " + $0 } ?? label }
-        var trusted = false
+        let explicitlySelected = client.preparedNative?.explicitlySelected == true
+        var trusted = explicitlySelected
         var next: ObservationGrant?
         var observed: Readback?
         var verifyAfterSuccess: Readback?
@@ -82,7 +83,7 @@ struct ToolFailure: LocalizedError {
         var reused = false
         let skill = session.lastSkill?.id ?? session.skill.id
         let resolvedTool = client.reviewTool(tool,arguments)
-        if !resolvedTool.requiresConfirmation && runtime.automaticApprovals && server.trustReadOnly != false, let target = reviewScope {
+        if !trusted && !resolvedTool.requiresConfirmation && runtime.automaticApprovals && server.trustReadOnly != false, let target = reviewScope {
             let policy = reviewer.flatMap { model in
                 session.lastProvider.map { ActionReview(client:model,model:$0.defaultModel) }
             } ?? bridgeReview?()
@@ -134,12 +135,14 @@ struct ToolFailure: LocalizedError {
                 }
             }
         }
+        var manual = false
         func approve(_ title: String, _ detail: String) async throws {
             let id = UUID()
             pendingGrant = id
             defer { pendingGrant = nil }
             do {
                 let scope = title == label ? taskRead?.summary : nil
+                manual = true
                 remember = try await session.authorize(title, detail:detail, destination:server.approvalSource + " → " + destination,
                                             id:id, canSkip:true, taskRead:scope)
             } catch let error as ToolFailure {
@@ -170,10 +173,22 @@ struct ToolFailure: LocalizedError {
         }
         session.markToolUse()
         let record = session.toolRecords.count
-        session.toolRecords.append(.init(name: label, status: "failed"))
+        let started = ContinuousClock.now
+        let executionID = session.chat.latestID
+        session.toolRecords.append(.init(name: label, status: "running"))
+        defer {
+            if executionID == session.chat.latestID, session.toolRecords.indices.contains(record) {
+                let time = started.duration(to:.now).components
+                session.toolRecords[record].durationMS = Int(time.seconds * 1000 + time.attoseconds / 1_000_000_000_000_000)
+                session.toolRecords[record].approval = manual ? "manual" : explicitlySelected ? "Explicit reference" : reused ? "reused" : "automatic"
+                if ["running","pending"].contains(session.toolRecords[record].status) {
+                    session.toolRecords[record].status = "unconfirmed"
+                }
+            }
+        }
         session.status = label
         session.steps.append(label)
-        let (reply, image) = try await client.executeApproved(tool.name, arguments: args)
+        let (reply, image, sources) = try await client.executeApproved(tool.name, arguments: args)
         try runtime.verify()
         let result = try await completion.resolve(reply,client:client,session:session,runtime:runtime,
                                                   record:record,pause:pause,approve:approve)
@@ -200,10 +215,10 @@ struct ToolFailure: LocalizedError {
             grant = ObservationGrant(read.key,singleUse:true)
         }
         if session.toolRecords.indices.contains(record) {
-            session.toolRecords[record].status = "completed"
+            session.toolRecords[record].status = session.toolRecords[record].runID == nil ? "completed" : "verified"
+            session.toolRecords[record].sources = sources
             session.toolRecords[record].outputFolder = client.outputFolder(tool,arguments)
         }
-        if reused { NSLog("[Richer] Approval reused for scoped observation") }
         if let image { receiveImage?(image) }
         return result
     }

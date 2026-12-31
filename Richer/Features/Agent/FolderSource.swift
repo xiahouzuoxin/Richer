@@ -105,7 +105,11 @@ final class FolderSource: @unchecked Sendable {
         return result
     }
 
-    func run(_ q: Query) async throws -> String {
+    func run(_ q: Query, reportFailure:Bool = false) async throws -> String {
+        func failure(_ message:String) throws -> String {
+            if reportFailure { throw ToolFailure(message) }
+            return message
+        }
         try Task.checkCancellation()
         var path = q.path ?? ""
         if path.hasPrefix("./") { path.removeFirst(2) }
@@ -121,7 +125,7 @@ final class FolderSource: @unchecked Sendable {
         guard (readFile || search || namesOnly || q.action == "list"), parts.count <= 24,
               parts.allSatisfy(Self.permitted), !readFile || !parts.isEmpty,
               !search || (!needle.isEmpty && needle.utf8.count <= 200),
-              (1...2_000_000).contains(first), limit > 0 else { return "Invalid folder request." }
+              (1...2_000_000).contains(first), limit > 0 else { return try failure("Invalid folder request.") }
         var fd = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { throw Self.unavailable }
         defer { close(fd) }
@@ -130,10 +134,10 @@ final class FolderSource: @unchecked Sendable {
         for (index, name) in parts.enumerated() {
             rules = addingRules(rules, at: fd, prefix: prefix)
             let lower = name.lowercased()
-            if rules.contains(where: { $0.matches(lower, path: prefix + lower) }) { return "Excluded path." }
+            if rules.contains(where: { $0.matches(lower, path: prefix + lower) }) { return try failure("Excluded path.") }
             prefix += lower + "/"
             guard let next = child(name, at: fd, directory: !readFile || index < parts.count - 1) else {
-                return "Unavailable or excluded path."
+                return try failure("Unavailable or excluded path.")
             }
             close(fd)
             fd = next

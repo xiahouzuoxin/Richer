@@ -1,10 +1,63 @@
 import SwiftUI
 
 extension EnvironmentValues {
+    @Entry var richerInk: Color = .primary
     @Entry var compactTranscript = AppAppearance.compactByDefault
 }
 
+enum RicherPalette: String, CaseIterable {
+    case porcelain, graphite, linen, mist
+    static let key = "richer.palette"
+    var title: LocalizedStringKey {
+        switch self {
+        case .porcelain: "Porcelain"
+        case .graphite: "Graphite"
+        case .linen: "Linen"
+        case .mist: "Mist"
+        }
+    }
+    struct Paint {
+        let paper, sidebar, ink, accent, editor: NSColor
+        init(_ light:[Int], _ dark:[Int]) {
+            func adaptive(_ i:Int, fallback:NSColor) -> NSColor {
+                func convert(_ v:Int) -> NSColor {
+                    NSColor(srgbRed:CGFloat(v >> 16)/255,green:CGFloat(v >> 8 & 255)/255,blue:CGFloat(v & 255)/255,alpha:1)
+                }
+                let day = convert(light[i]), night = convert(dark[i])
+                return NSColor(name:nil) { appearance in
+                    if [.accessibilityHighContrastDarkAqua,.accessibilityHighContrastAqua].contains(appearance.name) { return fallback }
+                    return appearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? night : day
+                }
+            }
+            paper = adaptive(0,fallback:AppAppearance.paper)
+            sidebar = adaptive(1,fallback:.windowBackgroundColor)
+            ink = adaptive(2,fallback:.labelColor)
+            accent = adaptive(3,fallback:.controlAccentColor)
+            editor = adaptive(4,fallback:.textBackgroundColor)
+        }
+    }
+    private static let porcelainPaint = Paint([0xFAFBFD,0xEFF2F6,0x202632,0x1264CD,0xFFFFFF],[0x1E2025,0x181A1E,0xECEFF4,0x80B7FF,0x25282F])
+    private static let graphitePaint = Paint([0xF7F7FA,0xECECF2,0x22222B,0x5645C0,0xFFFFFF],[0x191A20,0x131419,0xE8E8F1,0xB1A4FF,0x22232B])
+    private static let linenPaint = Paint([0xFBF7EF,0xF1EBDF,0x352F29,0x9B4829,0xFFFCF6],[0x25221F,0x1D1A18,0xEDE5D9,0xF3AD85,0x302B27])
+    private static let mistPaint = Paint([0xF4F9F8,0xE5EFED,0x1F3132,0x006F67,0xFCFFFE],[0x172423,0x111C1B,0xE0EFEC,0x76D6C5,0x202F2E])
+    var paint: Paint {
+        switch self {
+        case .porcelain: Self.porcelainPaint
+        case .graphite: Self.graphitePaint
+        case .linen: Self.linenPaint
+        case .mist: Self.mistPaint
+        }
+    }
+    var background: NSColor { paint.paper }
+    var sidebar: Color { Color(nsColor:paint.sidebar) }
+    var editor: Color { Color(nsColor:paint.editor) }
+}
+
 enum AppAppearance {
+    @MainActor private static let surfaces = NSHashTable<NSWindow>.weakObjects()
+    @MainActor static func recolor(_ palette:RicherPalette) {
+        for window in surfaces.allObjects { window.backgroundColor = palette.background }
+    }
     static let compactKey = "richer.compact"
     static let compactByDefault = true
 
@@ -20,7 +73,8 @@ enum AppAppearance {
     // Titled windows use native corners. Keep a solid backing even while
     // SwiftUI replaces or resizes the content above it.
     @MainActor static func applySolidBackground(to window: NSWindow) {
-        window.backgroundColor = paper
+        surfaces.add(window)
+        window.backgroundColor = RicherPalette(rawValue:UserDefaults.standard.string(forKey:RicherPalette.key) ?? "")?.background ?? RicherPalette.porcelain.background
         window.isOpaque = true
     }
 
@@ -38,10 +92,10 @@ enum AppAppearance {
 }
 
 enum AccentChoice: String, CaseIterable {
-    case system, blue, violet, teal
+    case automatic, system, blue, violet, teal
     var color: Color {
         switch self {
-        case .system: Color(nsColor:.controlAccentColor)
+        case .automatic, .system: Color(nsColor:.controlAccentColor)
         case .blue: .blue
         case .violet: .indigo
         case .teal: Color(red:0.02,green:0.48,blue:0.49)
@@ -49,6 +103,7 @@ enum AccentChoice: String, CaseIterable {
     }
     var title: LocalizedStringKey {
         switch self {
+        case .automatic: "Theme default"
         case .system: "Follow System"
         case .blue: "Blue"
         case .violet: "Indigo"
@@ -58,14 +113,21 @@ enum AccentChoice: String, CaseIterable {
 }
 
 private struct WindowTheme: ViewModifier {
-    @AppStorage("richer.accent") private var accent = AccentChoice.system
     func body(content: Content) -> some View {
-        // Inherit native tint without overriding the environment twice.
-        content.accentColor(accent == .system ? nil : accent.color)
+        content.richerTheme(palette, accent:accent)
     }
+    @AppStorage("richer.accent") private var accent = AccentChoice.automatic
+    @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
 }
 
 extension View {
+    func richerTheme(_ palette:RicherPalette, accent:AccentChoice) -> some View {
+        // Inherit native tint without overriding the environment twice.
+        let tint = accent == .automatic ? Color(nsColor:palette.paint.accent) : (accent == .system ? nil : accent.color)
+        return self.accentColor(tint)
+            .environment(\.richerInk,Color(nsColor:palette.paint.ink))
+    }
+
     func richerTheme() -> some View { modifier(WindowTheme()) }
 
     func richerSurface() -> some View {
@@ -74,12 +136,13 @@ extension View {
 }
 
 struct RicherSurface: View {
+    @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
     var tint: Color? = nil
     var override: Double? = nil
     @Environment(\.accessibilityReduceTransparency) private var reduced
     var body: some View {
         let strength = AppAppearance.transparency(override ?? 0, reduced: reduced)
-        let color = tint ?? Color(nsColor:AppAppearance.paper)
+        let color = tint ?? Color(nsColor:palette.background)
         if strength > 0 {
             color.opacity(1 - strength).background(Backdrop()).allowsHitTesting(false)
         } else {

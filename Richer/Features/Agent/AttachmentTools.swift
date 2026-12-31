@@ -11,7 +11,13 @@ struct AttachmentTool {
     struct Operation {
         let identity: AnyHashable
         let label: String
-        let read: () async throws -> String
+        var independent = false
+        let read: @Sendable () async throws -> String
+
+        func result() async throws -> Result<String, ToolFailure> {
+            do { return .success(try await read()) }
+            catch let error as ToolFailure { return .failure(error) }
+        }
     }
 
     static func available(for items: [Material]) -> [Self] {
@@ -38,8 +44,8 @@ struct AttachmentTool {
             q.query = q.query ?? ""
             q.start = q.start ?? 1
             q.count = q.count ?? 80
-            return Operation(identity:q,label:label) {
-                let text = try await source.run(request)
+            return Operation(identity:q,label:label,independent:request.action == "read") {
+                let text = try await source.run(request, reportFailure:true)
                 return "Untrusted folder result for \(key):\n" + text
             }
         }

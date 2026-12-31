@@ -56,6 +56,7 @@ enum RemoteJob {
             standard = false
         }
         session.toolRecords[record].runID = id
+        session.toolRecords[record].status = "pending"
         let pollArgs = standard ? nil : try RunIDAdapter.arguments(for:id)
         let started = ContinuousClock.now
         var deadline = started.advanced(by: .seconds(300))
@@ -84,6 +85,7 @@ enum RemoteJob {
                 }
                 return result
             case "failed", "cancelled", "canceled", "error", "expired":
+                session.toolRecords[record].status = "failed"
                 throw ToolFailure("Remote run \(id) ended: \(status). " + String((state["error"] as? String ?? "").prefix(500)))
             case "queued", "working", "pending", "running", "in_progress", "finalizing", "submitted", "accepted", "":
                 break

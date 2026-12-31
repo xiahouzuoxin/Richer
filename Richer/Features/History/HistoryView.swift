@@ -1,9 +1,62 @@
 import SwiftData
 import SwiftUI
 
+private struct TemporaryChatLimit: View {
+    let coordinator: Coordinator
+    @State private var text = ""
+    @State private var proposed: Int?
+    @FocusState private var editing: Bool
+
+    private func change(_ value: Int?) {
+        let old = coordinator.temporaryLimit
+        guard proposed == nil else { return }
+        guard let value, Coordinator.temporaryRange.contains(value), value != old else {
+            text = String(old)
+            return
+        }
+        if value < old && coordinator.liveSessions.lazy.filter(\.eligibleForTemporaryLimit).prefix(value + 1).count > value {
+            proposed = value
+            text = String(old)
+        } else {
+            coordinator.setTemporaryLimit(value)
+            text = String(value)
+        }
+    }
+
+    var body: some View {
+        LabeledContent("Temporary chat limit") {
+            HStack(spacing:5) {
+                TextField("",text:$text).labelsHidden().textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing).monospacedDigit().frame(width:42)
+                    .accessibilityLabel("Temporary chat limit").focused($editing)
+                    .onSubmit { change(Int(text)) }
+                    .onChange(of:editing) { _,active in if !active { change(Int(text)) } }
+                Stepper("Temporary chat limit",value:Binding(
+                    get:{ coordinator.temporaryLimit }, set:{ change($0) }
+                ),in:Coordinator.temporaryRange).labelsHidden()
+                Text("Max 20").font(.caption).foregroundStyle(.secondary).fixedSize().padding(.leading,3)
+            }
+        }
+        .onAppear { text = String(coordinator.temporaryLimit) }
+        .help("Active tasks, approvals, queued messages and drafts don’t count toward this limit.")
+        .confirmationDialog("Reduce temporary chat limit?", isPresented:Binding(
+            get:{ proposed != nil }, set:{ if !$0 { proposed = nil } }
+        ), titleVisibility:.visible, presenting:proposed) { value in
+            Button("Apply limit",role:.destructive) {
+                coordinator.setTemporaryLimit(value)
+                text = String(value)
+            }
+            Button("Cancel",role:.cancel) {}
+        } message: { _ in
+            Text("Older completed temporary chats above the new limit will be discarded. This cannot be undone.")
+        }
+    }
+}
+
 struct HistoryPreferences: View {
+    @Environment(Coordinator.self) private var coordinator
     @Environment(\.modelContext) private var context
-    @AppStorage(HistoryWriter.floatingTemporaryKey) private var floatingTemporary = true
+    @AppStorage(HistoryWriter.temporaryByDefaultKey) private var temporaryByDefault = false
     @AppStorage(HistoryWriter.retentionKey) private var days = 0
     @AppStorage(HistoryWriter.enabledKey) private var save = true
     @AppStorage(HistoryWriter.toolsKey) private var tools = true
@@ -18,9 +71,10 @@ struct HistoryPreferences: View {
         Group {
             Section {
                 Toggle("Save chat history", isOn:$save)
-                Toggle("Start floating windows in temporary chat", isOn: $floatingTemporary).disabled(!save)
-                Text(save ? "Temporary chats stay out of history unless you choose Save chat after a reply." : "All new chats are temporary while history is off. Existing chats are kept.")
+                Toggle("Start new chats in temporary mode", isOn: $temporaryByDefault).disabled(!save)
+                Text(save ? "Applies to both windows. Choose Save chat to keep a temporary chat." : "All new chats are temporary while history is off. Existing chats are kept.")
                     .font(.caption).foregroundStyle(.secondary)
+                TemporaryChatLimit(coordinator:coordinator)
                 Toggle("Save chats that use MCP tools", isOn:$tools).disabled(!save)
                 Toggle("Keep compressed copies of attached images", isOn:$images).disabled(!save)
                 Toggle("Remember where attached files are stored", isOn:$paths).disabled(!save)
@@ -66,19 +120,41 @@ struct SessionSummary: Identifiable, Sendable {
     let date: Date
     let agent: String
     let pinned: Bool
+    var snippet: String? = nil
+
+    static func excerpt(_ index:String, term:String) -> String? {
+        guard !term.isEmpty, let hit = index.range(of:term) else { return nil }
+        let start = index.index(hit.lowerBound,offsetBy:-20,limitedBy:index.startIndex) ?? index.startIndex
+        return (start == index.startIndex ? "" : "…") + index[start...].prefix(88).split(whereSeparator: \.isNewline).joined(separator:" ")
+    }
 
     // Read only the sidebar projection. Full transcripts are fetched on selection.
-    static func page(_ db: ModelContainer, query: String, limit: Int, offset:Int = 0) async throws -> [Self] {
+    struct Scope: Sendable {
+        let caller:UUID
+        let start:Date
+        let end:Date
+        let agent:String
+    }
+
+    static func page(_ db: ModelContainer, query: String, limit: Int, offset:Int = 0,scope:Scope? = nil) async throws -> [Self] {
         let context = ModelContext(db)
         context.autosaveEnabled = false
         let term = query.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
         var request = FetchDescriptor<HistoryEntry>(sortBy: [
             SortDescriptor(\.pinnedAt,order:.reverse), SortDescriptor(\.timestamp,order:.reverse)
         ])
-        if !term.isEmpty {
+        if let scope {
+            let caller = scope.caller, start = scope.start, end = scope.end, agent = scope.agent
+            let allAgents = agent.isEmpty, allText = term.isEmpty
+            request.predicate = #Predicate { row in
+                row.id != caller && row.timestamp >= start && row.timestamp < end &&
+                (allAgents || row.agentKey == agent) && (allText || row.searchText.contains(term))
+            }
+        } else if !term.isEmpty {
             request.predicate = #Predicate { $0.searchText.contains(term) }
         }
         request.propertiesToFetch = [\.id,\.displayTitle,\.customTitle,\.timestamp,\.agentKey,\.pinnedAt]
+        if !term.isEmpty { request.propertiesToFetch.append(\.searchText) }
         request.fetchLimit = limit
         request.fetchOffset = offset
         try Task.checkCancellation()
@@ -86,8 +162,14 @@ struct SessionSummary: Identifiable, Sendable {
             try Task.checkCancellation()
             let name = row.customTitle ?? row.displayTitle ?? String(row.originalText.prefix(100))
             return Self(id:row.id,title:name.isEmpty ? "Richer" : name,date:row.timestamp,
-                        agent:row.agentKey ?? "richer",pinned:row.pinnedAt != nil)
+                        agent:row.agentKey ?? "richer",pinned:row.pinnedAt != nil,
+                        snippet:term.isEmpty || name.localizedStandardContains(term) ? nil : excerpt(row.searchText,term:term))
         }
+    }
+
+    static func resources(_ db:ModelContainer,query:String,limit:Int,offset:Int,caller:UUID,start:Date,end:Date,agent:String = "") async throws -> [Self] {
+        try await page(db,query:query,limit:limit,offset:offset,
+                       scope:Scope(caller:caller,start:start,end:end,agent:agent))
     }
 
     static func migrate(_ db: ModelContainer) async throws -> Bool {
@@ -112,6 +194,7 @@ struct SessionSummary: Identifiable, Sendable {
 }
 
 struct SessionSidebar: View {
+    @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
     let state: SidebarState
     @Environment(Coordinator.self) private var coordinator
     @Environment(\.modelContext) private var context
@@ -131,11 +214,29 @@ struct SessionSidebar: View {
     @State private var title = ""
     @State private var choosing = false
     @State private var marked = Set<UUID>()
+    @State private var discarding = Set<UUID>()
     @State private var removing = Set<UUID>()
     @State private var rename: UUID?
     @State private var failure: String?
     @FocusState private var focused: Bool
     private struct Load: Equatable { let query: String; let limit, revision: Int; let submissions: Int }
+    // Filter transient titles in memory only. Never index a temporary transcript.
+    private var liveMatches: [InputViewModel] {
+        let term = query.trimmingCharacters(in:.whitespacesAndNewlines)
+        return coordinator.liveSessions.filter { vm in
+            guard vm.inProgress || vm.listedTemporary else { return false }
+            return term.isEmpty || (vm.session.temporary && LiveChatLabel(vm:vm,savedTitle:nil).title.localizedStandardContains(term))
+        }
+    }
+    private var firstMatch: UUID? {
+        if !query.isEmpty {
+            let matches = liveMatches
+            if let vm = matches.first(where:\.awaitingApproval) ?? matches.first(where:\.executing) ?? matches.first {
+                return vm.session.chat.id
+            }
+        }
+        return rows.first?.id
+    }
     private var visible: ArraySlice<SessionSummary> { rows.prefix(loadedQuery == query ? limit : 0) }
 
     var body: some View {
@@ -158,7 +259,7 @@ struct SessionSidebar: View {
                 TextField("Search chats",text:$query).textFieldStyle(.plain).focused($focused)
                     .onSubmit {
                         if loadedQuery == query {
-                            if let row = rows.first { select(row.id) }
+                            if let id = firstMatch { select(id) }
                         } else { submittedQuery = query; submissions += 1 }
                     }
                 if !query.isEmpty {
@@ -171,11 +272,12 @@ struct SessionSidebar: View {
                 get: { pendingID ?? state.selected },
                 set: { if let id = $0, !choosing { select(id) } }
             )) {
-                let live = query.isEmpty ? coordinator.liveSessions.filter(\.inProgress) : []
-                if query.isEmpty {
+                let live = liveMatches
+                if !live.isEmpty {
                     liveGroup("Needs approval", live.filter(\.awaitingApproval))
                     liveGroup("In progress", live.filter { !$0.awaitingApproval && $0.executing })
-                    liveGroup("Drafts", live.filter { !$0.executing && !$0.awaitingApproval })
+                    liveGroup("Temporary chats", live.filter(\.listedTemporary).sorted { $0.temporaryLastUse > $1.temporaryLastUse })
+                    liveGroup("Drafts", live.filter { !$0.executing && !$0.awaitingApproval && !$0.session.temporary })
                 }
                 let active = Set(live.lazy.map { $0.session.chat.id })
                 let groups = Dictionary(grouping:visible.filter { !active.contains($0.id) && !removing.contains($0.id) },by:group)
@@ -186,14 +288,16 @@ struct SessionSidebar: View {
                 }
                 if loadedQuery == query && rows.count > limit {
                     Button("Load more chats") { limit += 30 }.buttonStyle(.link).selectionDisabled()
-                } else if loadedQuery == query && rows.isEmpty && (live.isEmpty || !query.isEmpty) {
+                } else if loadedQuery == query && rows.isEmpty && live.isEmpty {
                     Text(query.isEmpty ? "No history yet" : "No matching chats").foregroundStyle(.secondary)
                 }
             }.listStyle(.sidebar).scrollContentBackground(.hidden)
                 .activateHistoryOnClick()
                 .environment(\.defaultMinListRowHeight,compact ? 25 : 31)
                 .contextMenu(forSelectionType: UUID.self) { ids in
-                    if let row = visible.first(where:{ ids.contains($0.id) }) { actions(row) }
+                    if let vm = coordinator.liveSessions.first(where:{ ids.contains($0.session.chat.id) && $0.listedTemporary }) {
+                        temporaryActions(vm)
+                    } else if let row = visible.first(where:{ ids.contains($0.id) }) { actions(row) }
                 } primaryAction: { ids in
                     guard !choosing, let row = visible.first(where:{ ids.contains($0.id) }) else { return }
                     title = row.title
@@ -213,7 +317,7 @@ struct SessionSidebar: View {
                 Label("Settings…",systemImage:"gearshape").frame(maxWidth:.infinity,alignment:.leading)
             }.buttonStyle(.plain).padding(.horizontal,14).padding(.vertical,compact ? 9 : 14)
         }
-        .background(Color.primary.opacity(0.036))
+        .background(palette.sidebar)
         .overlay(alignment:.trailing) {
             Color.primary.opacity(0.085).frame(width:1).allowsHitTesting(false)
         }.richerTheme()
@@ -285,9 +389,16 @@ struct SessionSidebar: View {
                 loadedQuery = query
                 if submittedQuery == query {
                     submittedQuery = nil
-                    if focused, let first = rows.first { select(first.id) }
+                    if focused, let id = firstMatch { select(id) }
                 }
             } catch is CancellationError {} catch { failure = error.localizedDescription }
+        }
+        .confirmationDialog("Discard selected temporary chats?",isPresented:Binding(
+            get:{ !discarding.isEmpty },set:{ if !$0 { discarding = [] } }),titleVisibility:.visible,presenting:discarding) { ids in
+            Button("Discard",role:.destructive) { coordinator.discardTemporary(ids) }
+            Button("Cancel",role:.cancel) {}
+        } message: { ids in
+            Text("This will remove \(ids.count) temporary chats and their drafts. This cannot be undone.")
         }
         .alert("Rename chat",isPresented:Binding(get:{ rename != nil },set:{ if !$0 { rename = nil } })) {
             TextField("Title",text:$title)
@@ -303,6 +414,28 @@ struct SessionSidebar: View {
         .alert("History",isPresented:Binding(get:{ failure != nil },set:{ _ in failure = nil })) {
             Button("OK") { failure = nil }
         } message: { Text(failure ?? "") }
+    }
+
+    @ViewBuilder private func temporaryActions(_ vm:InputViewModel) -> some View {
+        let id = vm.session.chat.id
+        Button("Save chat") {
+            Task { @MainActor in
+                guard vm.session.chat.id == id, vm.listedTemporary else { return }
+                await vm.session.saveTemporary(in:context)
+                if vm.session.temporary && vm.session.chat.id == id {
+                    failure = vm.session.error ?? String(localized:"Could not save chat.")
+                }
+            }
+        }.disabled(vm.session.savingTemporary || vm.session.chat.turns.isEmpty || vm.session.chat.provider == nil)
+        Divider()
+        Button("Discard temporary chat",role:.destructive) { discarding = [id] }
+            .disabled(!vm.canDiscardTemporary)
+        let clearable = coordinator.liveSessions.filter { $0.listedTemporary && $0.canDiscardTemporary }
+        if clearable.count > 1 {
+            Button("Clear temporary chats…",role:.destructive) {
+                discarding = Set(clearable.map { $0.session.chat.id })
+            }
+        }
     }
 
     private func stageDelete(_ ids:Set<UUID>) {
@@ -385,7 +518,12 @@ struct SessionSidebar: View {
                     if on { marked.insert(row.id) } else { marked.remove(row.id) }
                 })).toggleStyle(.checkbox).labelsHidden()
             }
-            (query.isEmpty ? Text(verbatim:row.title) : Text(highlighted(row.title))).lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
+            VStack(alignment:.leading,spacing:2) {
+                (query.isEmpty ? Text(verbatim:row.title) : Text(highlighted(row.title))).lineLimit(1)
+                if !query.isEmpty, let snippet = row.snippet {
+                    Text(highlighted(snippet)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)
         }
         .frame(maxWidth:.infinity,minHeight:compact ? 25 : 31,alignment:.leading)
         .contentShape(Rectangle()).tag(row.id)
@@ -393,6 +531,12 @@ struct SessionSidebar: View {
     }
 
     @ViewBuilder private func actions(_ row: SessionSummary) -> some View {
+        if coordinator.canReferenceChats {
+            Button("Reference in new chat") {
+                coordinator.openInputWindow()
+                coordinator.inputController.viewModel?.addReference(row)
+            }
+        }
         Button("Rename chat") { title = row.title; rename = row.id }
         Button(row.pinned ? "Unpin" : "Pin") { edit(row.id) { $0.pinnedAt = row.pinned ? nil : Date() } }
         Button("New draft from last message") { edit(row.id) { coordinator.rerun(entry:$0) } }
@@ -414,7 +558,7 @@ private struct LiveChatLabel: View {
 
     let savedTitle: String?
 
-    private var title: String {
+    var title: String {
         if let savedTitle { return savedTitle }
         let session = vm.session
         let first = session.chat.turns.first ?? session.chat.pending
@@ -423,7 +567,7 @@ private struct LiveChatLabel: View {
     }
 
     var body: some View {
-        Label(title, systemImage:vm.awaitingApproval ? "hand.raised" : vm.executing ? "ellipsis.circle" : "pencil")
+        Label(title, systemImage:vm.awaitingApproval ? "hand.raised" : vm.executing ? "ellipsis.circle" : vm.session.temporary ? "eye.slash" : "pencil")
             .lineLimit(1).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
     }
 }

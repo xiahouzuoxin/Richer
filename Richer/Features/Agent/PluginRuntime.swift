@@ -4,7 +4,7 @@ import CryptoKit
 // A plugin can expose a remote MCP connection or a small, fixed native adapter.
 // Keep using MCPServer.id for credentials, permissions and in-flight invalidation.
 enum PluginKind: String, Codable, CaseIterable, Identifiable {
-    case web, browser, shortcut, cua, commander, shell, capture, captions, dictionary
+    case web, browser, shortcut, cua, commander, shell, capture, captions, dictionary, richer
     var isDesktop: Bool { self == .cua || self == .commander }
     var documentation: URL {
         URL(string:self == .cua ? "https://cua.ai/docs/cua-driver" : "https://github.com/wonderwhy-er/DesktopCommanderMCP")!
@@ -12,6 +12,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
+        case .richer: "Richer"
         case .capture: String(localized:"Capture")
         case .captions: String(localized:"Captions")
         case .dictionary: String(localized:"Dictionary")
@@ -25,6 +26,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     }
     var icon: String {
         switch self {
+        case .richer: "bubble.left.and.text.bubble.right"
         case .capture: "camera.viewfinder"
         case .captions: "captions.bubble"
         case .dictionary: "book"
@@ -38,6 +40,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     }
     var summary: String {
         switch self {
+        case .richer: String(localized:"Read saved chats and app information on demand. Temporary chats stay private.")
         case .capture: String(localized:"Capture an image or read text from a display, window or region. Recognize text in attachments.")
         case .captions: String(localized:"Control live captions, translate speech in segments and share recent text with permission.")
         case .dictionary: String(localized:"Look up words in the configured dictionary.")
@@ -69,7 +72,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
         server.plugin = self
         server.local = self != .web
         switch self {
-        case .capture, .captions, .dictionary: server.endpoint = "native:" + rawValue
+        case .capture, .captions, .dictionary, .richer: server.endpoint = "native:" + rawValue
         case .shell: server.endpoint = LocalShell.binary; server.localAccess = .all
         case .web: server.endpoint = Self.webEndpoint
         case .browser: server.endpoint = BrowserPackage.binary.path
@@ -82,7 +85,7 @@ enum PluginKind: String, Codable, CaseIterable, Identifiable {
     func install() async throws -> MCPServer {
         let server = preset()
         switch self {
-        case .shell, .capture, .captions, .dictionary: try server.validate()
+        case .shell, .capture, .captions, .dictionary, .richer: try server.validate()
         case .web:
             let tools = try await MCPClient(server).connect()
             guard Set(tools.map(\.name)) == Self.webNames else { throw TaskIssue("Parallel tools unavailable.") }
@@ -113,6 +116,7 @@ extension MCPServer {
     var deferredDriver:Bool { plugin == .cua && endpoint == Self.managedDriver }
     var capability: String {
         switch plugin {
+        case .richer: "Richer: " + ResourceAccess.hint(resourceAccess ?? [])
         case .capture: "Automatically screenshot or OCR a screen area, current or named window. OCR attached images."
         case .captions: "Start, pause or stop microphone captions, translate live, read recent transcript."
         case .dictionary: "Look up a word, pronunciation and definitions."

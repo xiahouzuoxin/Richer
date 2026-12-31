@@ -10,6 +10,7 @@ struct RicherTextEditor: NSViewRepresentable {
     @Binding var text: String
     var fontSize: CGFloat
     var placeholder = ""
+    var focusRequest:UInt64 = 0
     var onSubmit: () -> Void
     var onPaste: ((NSPasteboard) -> Bool)? = nil
     var onEscape: (() -> Void)? = nil
@@ -56,6 +57,11 @@ struct RicherTextEditor: NSViewRepresentable {
         }
         if !textView.hasMarkedText(), textView.font?.pointSize != fontSize {
             textView.font = .systemFont(ofSize: fontSize)
+        }
+        if focusRequest != context.coordinator.parent.focusRequest,
+           let window = textView.window, window.isKeyWindow, !textView.hasMarkedText() {
+            window.makeFirstResponder(textView)
+            textView.setSelectedRange(NSRange(location:textView.string.utf16.count,length:0))
         }
         context.coordinator.parent = self
     }

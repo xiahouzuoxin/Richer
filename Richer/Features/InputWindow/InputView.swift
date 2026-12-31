@@ -6,6 +6,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct InputView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("richer.accent") private var accentChoice = AccentChoice.automatic
+    @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
     @Bindable var viewModel: InputViewModel
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openSettings) private var openSettings
@@ -35,7 +38,7 @@ struct InputView: View {
     @State private var pausedCaption = false
     private var session: TaskSession { viewModel.session }
     private var hasFiles: Bool { !session.materials.items.isEmpty }
-    private var hasResult: Bool { session.running || !session.status.isEmpty || !session.output.isEmpty }
+    private var hasResult: Bool { session.running || !session.status.isEmpty || !session.output.isEmpty || !session.chat.turns.isEmpty }
     @State private var expandedDraft = false
     private var editorHeight: CGFloat {
         if !expandedDraft && viewModel.inputText.utf8.count >= 4096 { return 76 }
@@ -95,6 +98,7 @@ struct InputView: View {
         if session.materials.notice != nil { height += 38 }
         if session.materials.items.contains(where: { $0.error != nil || ($0.ready && !$0.usable) }) { height += 28 }
         if session.error != nil { height += 42 }
+        if session.needsReattachment && !hasFiles { height += 24 }
         return height
     }
 
@@ -138,6 +142,10 @@ struct InputView: View {
                         Button { dismissSetup = true } label: { Image(systemName:"xmark") }.help("Dismiss")
                     }.font(.callout).foregroundStyle(.secondary)
                 }
+                if !hasResult && session.retry == nil && session.needsReattachment && session.materials.items.isEmpty {
+                    Label("Reattach files to use their original contents.",systemImage:"paperclip")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 inputBlock
                 attachments
                 if !viewModel.standard { completions.layoutPriority(-1) }
@@ -157,7 +165,7 @@ struct InputView: View {
             .background {
                 if viewModel.standard {
                     RoundedRectangle(cornerRadius:20, style:.continuous)
-                        .fill(Color(nsColor:.textBackgroundColor).opacity(0.65))
+                        .fill(palette.editor)
                         .strokeBorder(Color.primary.opacity(0.15), lineWidth:0.5)
                 }
             }
@@ -167,7 +175,7 @@ struct InputView: View {
         }
         .padding(.horizontal,compact ? 15 : 21).padding(.top,compact ? 6 : 8).padding(.bottom,compact ? 10 : 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .richerTheme()
+        .richerTheme(palette,accent:accentChoice)
         .ignoresSafeArea(.container, edges: .top)
         .overlay {
             if dropping {
@@ -186,8 +194,8 @@ struct InputView: View {
         .confirmationDialog("Discard this temporary chat?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard temporary chat", role: .destructive) {
                 guard session.temporary, !viewModel.executing, !session.savingTemporary else { return }
-                viewModel.resetForFreshInput()
-                session.temporary = true
+                if let host = viewModel.pluginHost { host.discardTemporary([session.chat.id]) }
+                else { viewModel.resetForFreshInput(); session.temporary = HistoryWriter.temporaryByDefault }
             }
         }
         .onChange(of:engine, initial:true) { _, _ in
@@ -299,14 +307,15 @@ struct InputView: View {
         let text = viewModel.inputText
         guard browse || !text.isEmpty else { composer.dismiss(); return }
         // Avoid bridging the editor string and consulting the input method for ordinary typing.
-        if !browse && !nativeAgent && !text.hasPrefix("/") && !text.utf8.contains(36) && (workspace == nil || !text.utf8.contains(64)) { composer.dismiss(); return }
+        if !browse && !nativeAgent && !text.hasPrefix("/") && !text.utf8.contains(36) && !text.utf8.contains(64) { composer.dismiss(); return }
         let editor = composer.editor
         guard editor?.hasMarkedText() != true else { return }
         let range = editor?.string == text ? editor?.selectedRange() : nil
         composer.update(text,selection:range ?? NSRange(location:text.utf16.count,length:0),
                         folder:workspace,engine:engine ?? .richer,
                         skills:(nativeAgent ? [] : [.free]) + viewModel.pickerSkills,
-                        servers:session.running ? [] : viewModel.pickerTools,browse:browse)
+                        servers:session.running ? [] : viewModel.pickerTools,browse:browse,
+                        chats:text.utf8.contains(64) && viewModel.pluginHost?.canReferenceChats == true ? viewModel.matchingChats : nil)
     }
 
     private func openCLI(_ command: String) {
@@ -374,6 +383,8 @@ struct InputView: View {
 
     private func accept(_ row: CodexSuggestion) {
         switch row.action {
+        case .chat(let chat):
+            if composer.replace("",vm:viewModel) { viewModel.addReference(chat) }
         case .attach: chooseWorkspace()
         case .file(let path): composer.replace(CodexComposer.reference(path),vm:viewModel)
         case .richer(let skill):
@@ -474,8 +485,8 @@ struct InputView: View {
         session.prepare(viewModel, context: modelContext, clearDraft: true, snapshot:viewModel.liveAttachment())
     }
 
-    @State private var showingContext = false
     @State private var choosingSkill = false
+    @State private var managingAttachments = false
     private func skillChoice(_ skill: Skill) -> some View {
         let checked = session.routing.pluginID == nil && session.codexOptions.skill == nil && session.skill.id == skill.id
         return Button {
@@ -570,41 +581,12 @@ struct InputView: View {
         @Bindable var session = session
         return HStack(spacing: 8) {
             if viewModel.standard {
-                iconButton(systemName: "sidebar.left", help: "Toggle sidebar", action: viewModel.toggleSidebar)
+                Self.iconButton(systemName: "sidebar.left", help: "Toggle sidebar", action: viewModel.toggleSidebar)
             }
             Text(hasResult ? session.lastSkill?.displayName ?? "Richer" : "Richer")
                 .font(.system(size: 14, weight: .semibold)).lineLimit(1)
-            if HistoryWriter.offline {
-                Label("History unavailable. Temporary chat", systemImage:"exclamationmark.triangle")
-                    .font(.caption).help("Quit and reopen Richer to retry opening history.")
-            } else if session.temporary {
-                if session.chat.turns.isEmpty {
-                    Label("Temporary chat", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Button {
-                        Task { @MainActor in
-                            await session.saveTemporary(in: modelContext)
-                        }
-                    } label: {
-                        Label("Save chat", systemImage: "tray.and.arrow.down")
-                            .font(.callout).lineLimit(1)
-                    }
-                    .buttonStyle(.bordered).controlSize(.small).buttonBorderShape(.capsule)
-                    .disabled(viewModel.executing || session.savingTemporary)
-                    .help("Save this temporary chat to history")
-                }
-            } else if hasResult {
-                Text(session.lastProvider?.label ?? "").foregroundStyle(.secondary).lineLimit(1)
-            } else {
-                Text("New task").foregroundStyle(.secondary)
-            }
-            Spacer()
-            if hasResult && !session.running && !session.chat.turns.isEmpty {
-                iconButton(systemName: markdown ? "chevron.left.forwardslash.chevron.right" : "text.alignleft",
-                           help: markdown ? "Show source" : "Automatic", active: !markdown) { markdown.toggle() }
-            }
             if session.skill.writing {
-                iconButton(systemName: "slider.horizontal.3", help: "Writing options") { writingOptions = true }
+                Self.iconButton(systemName: "slider.horizontal.3", help: "Writing options") { writingOptions = true }
                     .windowPopover(isPresented: $writingOptions) {
                         VStack(alignment: .leading, spacing: 12) {
                             let skill = session.skill
@@ -624,27 +606,38 @@ struct InputView: View {
                         }.padding().frame(width: 390)
                     }.disabled(session.running)
             }
-            HStack(spacing: 4) {
-                iconButton(systemName: "square.and.pencil", help: "New task") {
-                    if let newTask = viewModel.newTask { newTask() } else { viewModel.resetForFreshInput() }
+            if session.chat.hasSentAttachments {
+                Self.iconButton(systemName:"paperclip", help:"Manage chat attachments", active:managingAttachments) {
+                    managingAttachments.toggle()
                 }
-                iconButton(systemName: "chevron.left", help: "Previous task", enabled: viewModel.previousTask != nil) {
-                    viewModel.previousTask?()
-                }
-                iconButton(systemName: "chevron.right", help: "Next task", enabled: viewModel.nextTask != nil) {
-                    viewModel.nextTask?()
-                }
-            }.fixedSize().disabled(pendingDrops > 0 || viewModel.isRecording)
-            iconButton(systemName: viewModel.standard ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                       help: viewModel.standard ? "Switch to floating window" : "Open standard window",
-                       enabled: pendingDrops == 0, action: viewModel.switchWindow)
-            if !viewModel.standard {
-                iconButton(systemName: viewModel.pinned ? "pin.fill" : "pin",
-                           help: viewModel.pinned ? "Unpin" : "Keep window on top", active: viewModel.pinned) {
-                    viewModel.pinned.toggle()
-                    onPinChanged(viewModel.pinned)
+                .windowPopover(isPresented:$managingAttachments) {
+                    SentAttachments(session:session).environment(viewModel)
                 }
             }
+            if HistoryWriter.offline {
+                Label("History unavailable. Temporary chat", systemImage:"exclamationmark.triangle")
+                    .font(.caption).help("Quit and reopen Richer to retry opening history.")
+            } else if session.temporary {
+                if session.chat.turns.isEmpty {
+                    Label("Temporary chat", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Button {
+                        Task { @MainActor in
+                            await session.saveTemporary(in: modelContext)
+                        }
+                    } label: {
+                        Label("Save chat", systemImage: "tray.and.arrow.down")
+                            .font(.callout).lineLimit(1)
+                    }
+                    .buttonStyle(.bordered).controlSize(.small).buttonBorderShape(.capsule)
+                    .disabled(viewModel.executing || session.savingTemporary)
+                    .help("Save this temporary chat to history")
+                }
+            } else if !hasResult {
+                Text("New task").foregroundStyle(.secondary)
+            }
+            Spacer()
+            WindowControls(viewModel:viewModel,dropping:pendingDrops > 0,onPinChanged:onPinChanged).equatable()
             ActionButton(actions:chatActions).fixedSize()
         }
     }
@@ -665,9 +658,11 @@ struct InputView: View {
             items.append(.init(String(localized:"Manage plugins…"),"puzzlepiece.extension") {
                 SettingsNavigator.shared.show(.init(pane:.plugins),using:openSettings)
             })
+            if session.chat.hasSentAttachments {
+                items.append(.init(String(localized:"Manage chat attachments"),"paperclip") { managingAttachments = true })
+            }
             if !session.chat.turns.isEmpty {
                 items.append(.init(String(localized:"Find in chat") + "     ⌘F","text.magnifyingglass") { session.requestFindFocus = true; session.finding = true })
-                items.append(.init(String(localized:"Chat context"),"paperclip") { showingContext = true })
             }
             if let host = viewModel.pluginHost {
                 items.append(.init(String(localized:"Resume last task"),"arrow.uturn.backward") { host.resumeLastTask() })
@@ -705,11 +700,12 @@ struct InputView: View {
                     }
                 }
             }
-            if hasResult && !session.running && !session.chat.turns.isEmpty {
-                items.append(.init(markdown ? String(localized:"Show source") : String(localized:"Automatic"),"text.alignleft") { markdown.toggle() })
-            }
             items.append(.init(viewModel.standard ? String(localized:"Switch to floating window") : String(localized:"Open standard window"),
                                "arrow.up.left.and.arrow.down.right",enabled:pendingDrops == 0,perform:viewModel.switchWindow))
+        }
+        if hasResult && !session.running && !session.chat.turns.isEmpty {
+            items.append(.init(markdown ? String(localized:"Show source") : String(localized:"Show formatted text"),
+                               markdown ? "chevron.left.forwardslash.chevron.right" : "text.alignleft") { markdown.toggle() })
         }
         if !session.running && session.chat.turns.isEmpty && session.pending == nil && session.retry == nil && session.lastInput.isEmpty {
             items.append(.init(String(localized:"Temporary chat"),session.temporary ? "checkmark.circle.fill" : "eye.slash") { session.temporary.toggle() })
@@ -736,7 +732,7 @@ struct InputView: View {
         items.append(.init(String(localized:"Settings…"),"gearshape") { SettingsNavigator.shared.show(nil,using:openSettings) })
         if session.temporary && !session.chat.turns.isEmpty {
             items.append(.init(String(localized:"Discard temporary chat"),"trash",
-                enabled:!viewModel.executing && !session.savingTemporary && !viewModel.isRecording && pendingDrops == 0,destructive:true) {
+                enabled:viewModel.canDiscardTemporary && pendingDrops == 0,destructive:true) {
                 confirmDiscard = true
             })
         }
@@ -761,7 +757,7 @@ struct InputView: View {
 
     private var dictationControl: some View {
         HStack(spacing: 2) {
-            iconButton(
+            Self.iconButton(
                 systemName: viewModel.isRecording ? "mic.fill" : "mic",
                 help: viewModel.isRecording ? "Stop dictating" : "Dictate"
             ) {
@@ -835,7 +831,7 @@ struct InputView: View {
 
     @ViewBuilder private var attachments: some View {
             if hasFiles || session.materials.notice != nil {
-                MaterialsBar(materials: session.materials, codex:engine == .codex ? session.codexOptions : nil, agent:engine)
+                MaterialsBar(materials: session.materials, codex:engine == .codex ? session.codexOptions : nil, agent:engine,openChat:viewModel.openReference)
             }
     }
 
@@ -850,6 +846,7 @@ struct InputView: View {
                 text: $viewModel.inputText,
                 fontSize: CGFloat(size),
                 placeholder: placeholder,
+                focusRequest: viewModel.focusRequest,
                 onSubmit: submit,
                 onPaste: { board in
                     let items = Material.pasteboard(board)
@@ -921,6 +918,12 @@ struct InputView: View {
                 WindowMenu {
                     ForEach(viewModel.followUps) { item in
                         Section(String(item.text.prefix(60))) {
+                            if viewModel.followUps.count > 1 {
+                                Button("Move up") { viewModel.moveFollowUp(item.id,by:-1) }
+                                    .disabled(item.id == first.id)
+                                Button("Move down") { viewModel.moveFollowUp(item.id,by:1) }
+                                    .disabled(item.id == viewModel.followUps.last?.id)
+                            }
                             Button("Move to input") { viewModel.removeFollowUp(item.id,edit:true) }
                                 .disabled(viewModel.hasDraft)
                             Button("Remove") { viewModel.removeFollowUp(item.id) }
@@ -935,12 +938,6 @@ struct InputView: View {
     private var actionRow: some View {
         HStack(spacing: compact ? 7 : 10) {
             attachButton
-            if !session.chat.turns.isEmpty {
-                iconButton(systemName:"doc.on.doc",help:"Chat context") { showingContext = true }
-                    .windowPopover(isPresented:$showingContext,arrowEdge:.bottom) {
-                        ContextInspector(session:session,attach:attachFiles)
-                    }
-            }
             skillMenu
             connection
             dictationControl
@@ -964,7 +961,7 @@ struct InputView: View {
                     .help(activeMicName)
             }
             if session.running {
-                iconButton(systemName:"stop.circle", help:"Stop") {
+                Self.iconButton(systemName:"stop.circle", help:"Stop") {
                     session.stop()
                 }
             }
@@ -973,7 +970,7 @@ struct InputView: View {
             Button(action: submit) {
                 Image(systemName:viewModel.isRecording ? "checkmark" : "arrow.up")
                     .font(.system(size:16,weight:.semibold)).frame(width:31,height:31)
-                    .foregroundStyle(canSubmit ? Color.white : .secondary)
+                    .foregroundStyle(canSubmit ? (colorScheme == .dark && accentChoice == .automatic ? Color.black : .white) : .secondary)
                     .background(canSubmit ? Color.accentColor : Color.primary.opacity(0.085), in:Circle())
             }.buttonStyle(.plain).disabled(!canSubmit).help(sendLabel).accessibilityLabel(sendLabel)
         }
@@ -982,6 +979,13 @@ struct InputView: View {
     private var attachButton: some View {
         WindowMenu {
             Button("Attach files or folders…",action:attachFiles)
+            if viewModel.pluginHost?.canReferenceChats == true {
+                Button("Reference chat…") {
+                    let text = viewModel.inputText
+                    viewModel.editDraft(text + (text.isEmpty || text.last?.isWhitespace == true ? "@" : " @"))
+                    refreshCompletion()
+                }.disabled(session.running)
+            }
             Button("Attach screenshot",action:viewModel.onScreenshot).disabled(session.running)
             Divider()
             if let model = viewModel.caption() {
@@ -1064,13 +1068,15 @@ struct InputView: View {
 
     // MARK: - Helpers
 
-    private func iconButton(systemName: String, help: LocalizedStringKey, active: Bool = false, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+    fileprivate static func iconButton(systemName: String, help: LocalizedStringKey, active: Bool = false, enabled: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(active ? Color.accentColor : Color.secondary)
                 .frame(width: 26, height: 26)
-                .background(active ? Color.accentColor.opacity(0.13) : .clear, in: .rect(cornerRadius: 7))
+                .background {
+                    if active { RoundedRectangle(cornerRadius:7).fill(Color.accentColor.opacity(0.13)) }
+                }
                 .contentShape(.rect)
         }
         .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.35)
@@ -1085,38 +1091,39 @@ enum LanguageOptions {
     ]
 }
 
-private struct ContextInspector: View {
-    let session: TaskSession
-    let attach: () -> Void
-    @Environment(\.dismiss) private var dismiss
+// Keep navigation out of the editor's per-keystroke invalidation path.
+// Window and navigation changes are observed here, on the owning VM.
+struct WindowControls: View, Equatable {
+    let viewModel:InputViewModel
+    let dropping:Bool
+    let onPinChanged:(Bool) -> Void
+
+    nonisolated static func == (lhs:Self, rhs:Self) -> Bool {
+        lhs.viewModel === rhs.viewModel && lhs.dropping == rhs.dropping
+    }
     var body: some View {
-        VStack(alignment:.leading,spacing:10) {
-            Text("Chat context").font(.headline)
-            Text("Earlier messages may be shortened. Removing images or excerpts here only affects future Richer requests in this window. External agents keep their own sessions.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            ScrollView {
-                LazyVStack(alignment:.leading,spacing:8) {
-                    ForEach(session.materials.items) { file in
-                        Text(verbatim:file.name + " · " + file.pageInfo)
-                    }
-                    ForEach(session.chat.turns.reversed()) { turn in
-                        let names = turn.attachments + (turn.imageNames ?? [])
-                        if !names.isEmpty || turn.inputs?.isEmpty == false {
-                            Divider()
-                            Text(verbatim:names.isEmpty ? String(localized:"Image") : names.joined(separator:", ")).lineLimit(3)
-                            Text(verbatim:turn.attribution).font(.caption).foregroundStyle(.secondary)
-                            if let ranges = turn.readRanges {
-                                Text(verbatim:ranges.joined(separator:" · ")).font(.caption)
-                            }
-                            if turn.liveExcerpt != nil || turn.inputs?.isEmpty == false {
-                                Button("Remove retained images and excerpts") { session.removeAttachmentContext(turn.id) }
-                                    .buttonStyle(.link).disabled(session.running)
-                            } else { Text("Reference only").foregroundStyle(.secondary) }
-                        }
-                    }
+        HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                InputView.iconButton(systemName: "square.and.pencil", help: "New task") {
+                    if let newTask = viewModel.newTask { newTask() } else { viewModel.resetForFreshInput() }
                 }
-            }.frame(maxHeight:230)
-            Button("Attach files…") { dismiss(); DispatchQueue.main.async { attach() } }
-        }.padding().frame(width:330)
+                InputView.iconButton(systemName: "chevron.left", help: "Previous task", enabled: viewModel.previousTask != nil) {
+                    viewModel.previousTask?()
+                }
+                InputView.iconButton(systemName: "chevron.right", help: "Next task", enabled: viewModel.nextTask != nil) {
+                    viewModel.nextTask?()
+                }
+            }.fixedSize().disabled(dropping || viewModel.isRecording)
+            InputView.iconButton(systemName: viewModel.standard ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                       help: viewModel.standard ? "Switch to floating window" : "Open standard window",
+                       enabled: !dropping, action: viewModel.switchWindow)
+            if !viewModel.standard {
+                InputView.iconButton(systemName: viewModel.pinned ? "pin.fill" : "pin",
+                           help: viewModel.pinned ? "Unpin" : "Keep window on top", active: viewModel.pinned) {
+                    viewModel.pinned.toggle()
+                    onPinChanged(viewModel.pinned)
+                }
+            }
+        }.fixedSize()
     }
 }

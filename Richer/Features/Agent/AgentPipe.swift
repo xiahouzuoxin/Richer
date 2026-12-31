@@ -80,6 +80,7 @@ class AgentPipe {
             if process.isRunning { process.terminate() }
             return
         }
+        guard process.isRunning else { return }
         let child = process
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
             if child.isRunning { child.terminate() }

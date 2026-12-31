@@ -45,7 +45,37 @@ final class Coordinator {
     private var cleanup: Task<Void, Never>?
     private var retentionObserver: NSObjectProtocol?
     let providerStore: ProviderStore
-    private let nativeDefaults: UserDefaults
+    static let temporaryLimitKey = "richer.temporaryChatLimit"
+    static let temporaryRange = 1...20
+    private(set) var temporaryLimit: Int
+
+    func setTemporaryLimit(_ value: Int) {
+        guard Self.temporaryRange.contains(value), value != temporaryLimit else { return }
+        temporaryLimit = value
+        nativeDefaults.set(value,forKey:Self.temporaryLimitKey)
+        trimTemporaryChats()
+    }
+
+    // No duplicate LRU store. Reopening and background completion both count
+    // as use. Only completed chats consume a slot, including the visible one.
+    func trimTemporaryChats() {
+        guard back.count + forward.count + 1 > temporaryLimit else { return }
+        let current = inputController.viewModel
+        var candidates = liveSessions.filter(\.eligibleForTemporaryLimit)
+        let overflow = candidates.count - temporaryLimit
+        guard overflow > 0 else { return }
+        candidates.removeAll { $0 === current }
+        candidates.sort { $0.temporaryLastUse < $1.temporaryLastUse }
+        discardTemporary(Set(candidates.prefix(overflow).map { $0.session.chat.id }))
+    }
+
+    let nativeDefaults: UserDefaults
+    var resourceAccess: Set<ResourceAccess> {
+        didSet {
+            nativeDefaults.set(resourceAccess.map(\.rawValue),forKey:ResourceAccess.key)
+            if let server = PluginKind.builtins.first(where:{ $0.plugin == .richer }) { PluginActivity.revoke(server.id) }
+        }
+    }
     var disabledNativeTools: Set<String> {
         didSet {
             nativeDefaults.set(Array(disabledNativeTools),forKey:"richer.disabledNativeTools")
@@ -57,7 +87,10 @@ final class Coordinator {
     }
 
     init(providerStore: ProviderStore? = nil, defaults:UserDefaults = .standard) {
+        let limit = defaults.integer(forKey:Self.temporaryLimitKey)
+        temporaryLimit = Self.temporaryRange.contains(limit) ? limit : 5
         nativeDefaults = defaults
+        resourceAccess = ResourceAccess.load(defaults)
         disabledNativeTools = Set(defaults.stringArray(forKey:"richer.disabledNativeTools") ?? [])
         skills = SkillLibrary(defaults:defaults)
         self.providerStore = providerStore ?? ProviderStore()
@@ -86,7 +119,8 @@ final class Coordinator {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     NotificationCenter.default.post(name: TranscriptLayout.pressure, object:nil)
-                    self.inputController.retireIfHidden()
+                    for vm in self.liveSessions { vm.discardPresentationCache() }
+                    self.inputController.retireIfHidden(reuse:false)
                     self.parkSavedSession()
                 }
             }
@@ -256,7 +290,7 @@ final class Coordinator {
     private func slot(_ vm: InputViewModel) -> TaskSlot {
         let session = vm.session
         let unsent = !session.materials.items.isEmpty
-        if (session.error != nil && !session.lastInput.isEmpty) || session.savingTemporary || session.saveFailed || !session.agentInput.unconfirmed.isEmpty || !vm.followUps.isEmpty || !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
+        if vm.awaitingApproval || !session.agentInput.pending.isEmpty || session.agentInput.active != nil || (session.error != nil && !session.lastInput.isEmpty) || session.savingTemporary || session.saveFailed || !session.agentInput.unconfirmed.isEmpty || !vm.followUps.isEmpty || !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
             || (session.temporary && !session.chat.turns.isEmpty) || unsent || vm.isRecording
             || (session.output.isEmpty && !session.notes.isEmpty) { return .draft(vm) }
         if !session.chat.turns.isEmpty { return .saved(session.chat.id) }
@@ -264,6 +298,7 @@ final class Coordinator {
     }
 
     private func clearNavigation() {
+        choices.removeAll()
         presentation = UUID()
         restoreRequest = UUID()
         for case .draft(let vm) in back + forward {
@@ -335,7 +370,7 @@ final class Coordinator {
         switch older ? back.last : forward.last {
         case .blank:
             let vm = makeInput()
-            vm.session.temporary = inputController.window == nil && HistoryWriter.floatingTemporary
+            vm.session.temporary = HistoryWriter.temporaryByDefault
             move(vm)
         case .draft(let vm): move(vm)
         default:
@@ -386,6 +421,7 @@ final class Coordinator {
         cooling?.cancel()
         guard let vm = inputController.viewModel else { return }
         vm.discardPresentationCache()
+        if vm.session.temporary { trimTemporaryChats() }
         guard case .saved = slot(vm) else { return }
         cooling = Task { [weak self, weak vm] in
             do { try await Task.sleep(for:.seconds(5), tolerance:.seconds(1)) } catch { return }
@@ -422,6 +458,10 @@ final class Coordinator {
                 self.completedInBackground = vm.session.chat.id
             }
             self.compact(vm)
+            if vm.session.temporary {
+                vm.temporaryLastUse = .now
+                self.trimTemporaryChats()
+            }
             if self.inputController.viewModel === vm {
                 self.inputController.retireIfHidden()
                 if self.inputController.window == nil && self.inputController.panel == nil { self.windowRetired() }
@@ -442,6 +482,27 @@ final class Coordinator {
                       let self, let vm, self.inputController.viewModel === vm,
                       vm.session.chat.id == id else { return }
                 vm.previousTask = { [weak self] in self?.navigate(older:true) }
+            }
+        }
+        vm.branchQuestion = { [weak self,weak vm] id, model, send in
+            guard let self, let vm, self.inputController.viewModel === vm,
+                  !vm.executing, !vm.isRecording, let db = self.modelContainer,
+                  let question = vm.session.chat.turns.first(where:{ $0.id == id }),
+                  let prefix = vm.session.chat.branch(before:id) else { return }
+            let draft = self.makeInput()
+            let skill = vm.library.list.first { $0.enabled && $0.id == question.skillID }
+            draft.select(skill ?? .free)
+            draft.session.startBranch(prefix,from:vm.session,question:question)
+            if let selected = model ?? vm.session.provider(vm.providerStore) {
+                draft.chooseModel(selected)
+            }
+            draft.inputText = question.question
+            self.select(draft,updateDetail:vm.standard)
+            // Never silently replay tool effects, captured audio, or lost file inputs.
+            if send, skill != nil || question.skillID == "free",
+               question.canRegenerateText, !draft.session.privateTools,
+               draft.session.provider(draft.providerStore)?.kind.isRicherConnection == true {
+                draft.session.prepare(draft,context:db.mainContext,clearDraft:true)
             }
         }
         vm.newCodexTask = { [weak self] choice in
@@ -566,7 +627,7 @@ final class Coordinator {
             return
         }
         let input = makeInput()
-        input.session.temporary = HistoryWriter.floatingTemporary
+        input.session.temporary = HistoryWriter.temporaryByDefault
         input.inputText = text
         let viewModel = PopupViewModel(input: input, intent: intent)
         viewModel.onExpand = { [weak self, weak input] in
@@ -583,19 +644,27 @@ final class Coordinator {
         popupController.show(viewModel: viewModel, at: NSEvent.mouseLocation, modelContainer: modelContainer)
     }
 
+    private var choices: [ChatSession.ModelChoice] = []
+
     private func makeInput() -> InputViewModel {
-        InputViewModel(
-            providerStore: providerStore,
-            library: skills)
+        let vm = InputViewModel(providerStore:providerStore, library:skills)
+        vm.session.choiceChanged = { [weak self] choice in
+            guard let self else { return }
+            self.choices.removeAll { $0.chatID == choice.chatID }
+            if self.choices.count >= 32 { self.choices.removeFirst() }
+            self.choices.append(choice)
+        }
+        return vm
     }
 
     func openInputWindow(skill: Skill? = nil, prefilledText: String? = nil, transferred: InputViewModel? = nil,
                          returning: Bool = false, updateDetail: Bool = false) {
         guard let modelContainer else { return }
+        let leavingTemporary = inputController.viewModel?.session.temporary == true
         let base = returning ? inputController.viewModel : beginTask()
         let vm = transferred ?? base ?? makeInput()
         if !returning && transferred == nil {
-            vm.session.temporary = inputController.window == nil && HistoryWriter.floatingTemporary
+            vm.session.temporary = HistoryWriter.temporaryByDefault
         }
         if let skill { vm.select(skill) }
         if !returning && transferred == nil && (skill == nil || skill?.id == "free"),
@@ -612,6 +681,8 @@ final class Coordinator {
         inputController.show(
             viewModel: vm, modelContainer: modelContainer, updateDetail: updateDetail,
             onOpenHistory: { [weak self] in self?.openHistoryWindow() })
+        if vm.session.temporary { vm.temporaryLastUse = .now }
+        if leavingTemporary || vm.session.temporary { trimTemporaryChats() }
         events.emitEvent("Panel presented")
     }
 
@@ -631,8 +702,8 @@ final class Coordinator {
         guard let modelContainer else { return }
         if inputController.window == nil {
             let vm = inputController.viewModel ?? makeInput()
-            if HistoryWriter.offline { vm.session.temporary = true }
             if inputController.viewModel == nil {
+                vm.session.temporary = HistoryWriter.temporaryByDefault
                 vm.session.override = providerStore.configuration(providerStore.defaultAgent)
             }
             configureNavigation(vm)
@@ -674,15 +745,54 @@ final class Coordinator {
         return result
     }
 
-    func selectSession(_ id: UUID, context: ModelContext) async throws {
+    // IDs are captured when the user requests removal. Recheck eligibility at
+    // confirmation, and never mutate a stored entry or cancel a running task.
+    func discardTemporary(_ ids:Set<UUID>) {
+        let targets = liveSessions.filter { ids.contains($0.session.chat.id) && $0.canDiscardTemporary }
+        guard !targets.isEmpty else { return }
+        let removed = Set(targets.map { $0.session.chat.id })
+        func matches(_ slot:TaskSlot) -> Bool {
+            if case .draft(let vm) = slot { return removed.contains(vm.session.chat.id) }
+            return false
+        }
+        back.removeAll(where:matches)
+        forward.removeAll(where:matches)
+        choices.removeAll { removed.contains($0.chatID) }
+        if let id = completedInBackground, removed.contains(id) {
+            completedInBackground = nil
+            attentionChanged?()
+        }
+        let current = inputController.viewModel
+        for vm in targets {
+            vm.resetForFreshInput()
+            if vm === current {
+                presentation = UUID()
+                restoreRequest = UUID()
+                navigation?.cancel()
+                vm.session.temporary = HistoryWriter.temporaryByDefault
+                vm.session.override = providerStore.configuration(providerStore.defaultAgent)
+            }
+        }
+        if let current { configureNavigation(current) }
+        inputController.scheduleMemoryRelief()
+    }
+
+    func selectSession(_ id: UUID, context: ModelContext, savedAfter cutoff: Date? = nil) async throws {
         try Task.checkCancellation()
         restoreRequest = UUID()
-        if inputController.viewModel?.session.chat.id == id { return }
-        if let vm = liveSessions.first(where: { $0.session.chat.id == id }) {
-            select(vm, updateDetail:true)
-        } else if let entry = try context.fetch(FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == id })).first {
-            try await resume(entry, updateDetail:true)
+        let current = inputController.viewModel?.session.chat.id == id
+        if current && cutoff == nil { return }
+        let live = liveSessions.first { $0.session.chat.id == id }
+        if cutoff == nil, let live { select(live,updateDetail:true); return }
+        var request = FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == id })
+        request.fetchLimit = 1
+        guard let entry = try context.fetch(request).first, !entry.isDeleted,
+              cutoff.map({ entry.timestamp > $0 }) ?? true else {
+            throw ToolFailure(String(localized:"This chat was deleted or has expired."))
         }
+        if current { return }
+        if let live { select(live,updateDetail:true) }
+        else { try await resume(entry,updateDetail:true) }
     }
 
     func select(_ vm: InputViewModel, updateDetail: Bool = false) {
@@ -718,6 +828,9 @@ final class Coordinator {
         guard !turns.isEmpty, !entry.isDeleted else { throw TaskIssue("Chat unavailable.") }
         let vm = makeInput()
         vm.session.restore(entry, turns:turns, vm:vm)
+        if let choice = choices.last(where:{ $0.chatID == entry.id }) {
+            vm.session.restoreChoice(choice,store:providerStore)
+        }
         return vm
     }
 

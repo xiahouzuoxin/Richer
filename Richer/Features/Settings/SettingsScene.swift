@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SettingsScene: View {
+    @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
     @Environment(Coordinator.self) private var coordinator
     @State private var closed = false
     @State private var pane: Pane?
@@ -83,7 +84,7 @@ struct SettingsScene: View {
             .listStyle(.inset).scrollContentBackground(.hidden)
             .frame(width: 173)
             .padding(.vertical, 8)
-            .background(Color.primary.opacity(0.032))
+            .background(palette.sidebar)
             // SwiftUI keeps the settings window alive after close. Drop the
             // form and its observers, keeping the selected destination.
             Group {

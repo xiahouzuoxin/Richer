@@ -34,7 +34,7 @@ enum MarkdownBlock {
                 var j = i
                 if line.count < 4 || !line.hasSuffix(close) {
                     j += 1
-                    while j < lines.count && lines[j].trimmingCharacters(in:.whitespaces) != close { j += 1 }
+                    while j < lines.count && !lines[j].trimmingCharacters(in:.whitespaces).hasSuffix(close) { j += 1 }
                 }
                 guard j < lines.count else { return nil }
                 let raw = lines[i...j].joined(separator:"\n").trimmingCharacters(in:.whitespaces)
@@ -62,7 +62,11 @@ enum MarkdownBlock {
                 if let graph = FlowGraph(code) { result.append(.diagram(graph,code)) }
                 else { result.append(.code(language,code,nil)) }
             case "math","latex","tex":
-                result.append(.equation(code,code))
+                let trimmed = code.trimmingCharacters(in:.whitespacesAndNewlines)
+                if trimmed.count > 4 && ((trimmed.hasPrefix("$$") && trimmed.hasSuffix("$$")) ||
+                    (trimmed.hasPrefix("\\[") && trimmed.hasSuffix("\\]"))) {
+                    result.append(.equation(String(trimmed.dropFirst(2).dropLast(2)),code))
+                } else { result.append(.equation(code,code)) }
             case "svg": result.append(.svg(code))
             default: result.append(.code(language,code,CodeStyle.highlight(code, language:language.lowercased())))
             }
@@ -88,7 +92,7 @@ enum CodeStyle {
         switch language {
         case "sql", "postgresql", "mysql": tokens = sql
         case "python", "py", "sh", "zsh", "bash", "ruby", "yaml", "toml": tokens = hash
-        case "swift", "java", "js", "ts", "javascript", "typescript", "go", "c", "cpp", "rust", "json": tokens = slash
+        case "swift", "java", "js", "ts", "tsx", "jsx", "javascript", "typescript", "kotlin", "scala", "csharp", "c++", "go", "c", "cpp", "rust", "json": tokens = slash
         default: tokens = generic
         }
         let output = NSMutableAttributedString(string:source)

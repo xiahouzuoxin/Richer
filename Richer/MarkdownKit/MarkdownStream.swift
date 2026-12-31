@@ -69,6 +69,16 @@ final class MarkdownStream {
             scanned = cursor
         }
         previous = source
+        // A final fence may have no newline. Preview it without advancing the
+        // cursor, since another delta may turn the delimiter back into text.
+        if let marker = closer, completed.count < 96, scanned < bytes.count,
+           bytes.count - scanned <= 256 {
+            let line = slice(scanned,bytes.count).trimmingCharacters(in:.whitespacesAndNewlines)
+            if language == nil ? line == marker : (line.hasPrefix(marker) && line.allSatisfy { $0 == marker.first }) {
+                return Snapshot(completed:completed + [slice(start,bytes.count).trimmingCharacters(in:.newlines)],
+                                tail:"",fence:nil)
+            }
+        }
         if completed.count >= 96 && closer != nil {
             return Snapshot(completed:completed,tail:slice(start,bytes.count),fence:nil)
         }

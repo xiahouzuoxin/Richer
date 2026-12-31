@@ -28,7 +28,7 @@ actor OCRService {
             else {
                 busy = false
                 retirement = Task {
-                    do { try await Task.sleep(for:.seconds(3)) } catch { return }
+                    do { try await Task.sleep(for:.seconds(ProcessInfo.processInfo.isLowPowerModeEnabled ? 1 : 3),tolerance:.milliseconds(200)) } catch { return }
                     if !Task.isCancelled && !busy { shutdown() }
                 }
             }
@@ -58,6 +58,8 @@ actor OCRService {
             let dimensions = [UInt32(width).bigEndian, UInt32(height).bigEndian]
             try await worker.sendBytes(dimensions.withUnsafeBytes { Data($0) })
             try await worker.sendBytes(bytes)
+            // Vision owns its own copy while recognition is running.
+            bytes = Data()
             response = try await worker.receive(until:.now.advanced(by:.seconds(60)))
         } catch {
             shutdown()

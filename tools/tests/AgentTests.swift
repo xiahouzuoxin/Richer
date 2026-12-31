@@ -113,6 +113,21 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(props["service"]?["enum"] as? [Int] == Array(servers.indices))
             precondition(AgentLoop.discoverySpecs(servers,remaining:[]).isEmpty)
         }
+        let catalogServices = (0..<48).map { MCPServer(name:"service\($0) " + String(repeating:"目录",count:100)) }
+        let menu = AgentLoop.discoverySpecs(catalogServices,remaining:Array(catalogServices.indices))[0]
+        precondition(menu.hint.utf8.count < 3400 && menu.hint.contains("47 service47"))
+        precondition(AgentLoop.discoverySpecs(catalogServices,remaining:[47])[0].hint.utf8.count > 200)
+        let synthetic = (0..<60).map { FunctionSpec(name:"tool_\($0)",hint:"Inspect item",
+            schema:#"{"type":"object","description":"\#(String(repeating:"a",count:1200))"}"#) }
+        let pages = ToolCatalog.pages(synthetic)
+        precondition(pages.count > 1 && pages.flatMap{$0}.map(\.name) == synthetic.map(\.name))
+        let projected = ToolCatalog.menu(pages,selected:0)
+        func bytes(_ items:[FunctionSpec]) -> Int {
+            items.reduce(0) { $0 + $1.schema.utf8.count + $1.name.utf8.count + $1.hint.utf8.count }
+        }
+        precondition(projected.last?.name == ToolCatalog.selector && bytes(projected) < bytes(synthetic)/3)
+        precondition(ToolCatalog.menu(pages,selected:1).first?.name == pages[1][0].name)
+        print("PASS: large catalog bytes",bytes(synthetic),"->",bytes(projected))
         var budget = LLMRequest(model:"small",messages:[.init(role:.system,content:"policy"),
             .init(role:.user,content:"old"),.init(role:.assistant,content:String(repeating:"a",count:130000)),
             .init(role:.user,content:"attachment"),.init(role:.user,content:"current")])
@@ -758,6 +773,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
                 for _ in 0..<300 where dialog.running { try await Task.sleep(for: .milliseconds(5)) }
                 precondition(dialog.chat.turns.count == index + 1 && dialog.error == nil)
                 precondition(dialog.output == "Part " + String(index + 1))
+                precondition(dialog.chat.turns.last?.usage?.requests == 1 && dialog.chat.turns.last?.usage?.firstTextMS != nil)
             }
             precondition(dialog.chat.messages.map(\.content) == ["Start", "Part 1", "Continue", "Part 2", "Shorten it", "Part 3"])
             let reopened = ModelContext(container)
@@ -768,6 +784,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             }
             let restored = TaskSession { _, _ in EchoFixture() }
             restored.restore(row, turns: try row.conversation(), vm: vm)
+            precondition(restored.chat.turns.map(\.usage) == dialog.chat.turns.map(\.usage))
             precondition(restored.chat.messages.map(\.content) == dialog.chat.messages.map(\.content))
             vm.inputText = "One more"
             let next = try restored.makePlan(vm)
@@ -1052,7 +1069,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             coordinator.openInputWindow()
             precondition(coordinator.inputController.viewModel === warm && warm.session.chat.turns.isEmpty)
             precondition(warm.inputText.isEmpty && warm.session.output.isEmpty && warm.session.skill.id == "free")
-            precondition(warm.session.temporary)
+            precondition(!warm.session.temporary)
             let sharedPanel = coordinator.inputController.panel!
             warm.previousTask?()
             for _ in 0..<200 where coordinator.inputController.viewModel === warm {
@@ -1106,7 +1123,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             if let editor = standard.initialFirstResponder as? NSTextView {
                 precondition(editor.convert(editor.bounds,to:nil).midY < 200, "Bottom composer")
             } else { preconditionFailure("Missing editor") }
-            precondition(draftVM.session.temporary && standard.level == .normal)
+            precondition(!draftVM.session.temporary && standard.level == .normal)
             let ime = standard.initialFirstResponder as! RicherInputTextView
             standard.makeFirstResponder(ime)
             let end = (ime.string as NSString).length
@@ -1215,7 +1232,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(coordinator.liveSessions.filter { $0.inProgress && $0.session.chat.id == activeID }.count == 1)
             pendingVM.newTask?()
             precondition(coordinator.inputController.viewModel?.session.temporary == false)
-            print("PASS: floating defaults to temporary, standard saves, restored chats keep policy")
+            print("PASS: both windows save by default, restored chats keep policy")
             precondition(coordinator.liveSessions.filter { $0.inProgress && $0.session.chat.id == activeID }.count == 1)
             precondition(coordinator.inputController.viewModel !== pendingVM)
             try await coordinator.selectSession(activeID,context:container.mainContext)
@@ -1249,6 +1266,10 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
                 queueVM.inputText = message
                 queueVM.enqueue(container.mainContext)
             }
+            let lastQueued = queueVM.followUps.last!.id
+            queueVM.moveFollowUp(lastQueued,by:-1)
+            precondition(queueVM.followUps.first?.text == "后续")
+            queueVM.moveFollowUp(lastQueued,by:1)
             queueVM.inputText = "unsent"
             for _ in 0..<300 where queueSession.running { try await Task.sleep(for:.milliseconds(10)) }
             precondition(queueSession.chat.turns.map { $0.question } == ["会议","再简短一点","后续"])
@@ -1282,10 +1303,10 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             pendingVM.inputText = "preserved from standard"
             coordinator.openFloatingWindow()
             precondition(coordinator.inputController.window == nil && coordinator.inputController.panel?.isVisible == true)
-            precondition(coordinator.inputController.viewModel?.session.temporary == true)
+            precondition(coordinator.inputController.viewModel?.session.temporary == false)
             coordinator.inputController.viewModel?.previousTask?()
             precondition(coordinator.inputController.viewModel === pendingVM && pendingVM.inputText == "preserved from standard")
-            print("PASS: floating action opens a fresh temporary task and preserves the previous standard draft")
+            print("PASS: floating action opens a fresh saved-mode task and preserves the previous standard draft")
             let older = HistoryEntry(kind:.agent,originalText:"old",resultText:"old",
                                      modeOrTargetLang:"free",providerLabel:preview.label,modelID:preview.defaultModel)
             older.transcript = record.transcript
@@ -1709,6 +1730,37 @@ extension AgentTests {
         vm.fillFromClipboard(board)
         precondition(vm.inputText.isEmpty)
         print("PASS: isolated clipboard text, screenshot, draft protection, concealed type and no auto-send")
+        do {
+            let window = NSWindow(contentRect:NSRect(x:0,y:0,width:400,height:400),styleMask:.borderless,backing:.buffered,defer:true)
+            AppAppearance.applySolidBackground(to:window)
+            let original = window.backgroundColor
+            for item in RicherPalette.allCases {
+                AppAppearance.recolor(item)
+                for name in [NSAppearance.Name.aqua,.darkAqua,.accessibilityHighContrastDarkAqua,.accessibilityHighContrastAqua] {
+                    NSAppearance(named:name)!.performAsCurrentDrawingAppearance {
+                        let bg = window.backgroundColor.usingColorSpace(.sRGB)!
+                        let fg = (item.paint.ink).usingColorSpace(.sRGB)!
+                        precondition(abs(bg.greenComponent-fg.greenComponent) > 0.5)
+                    }
+                }
+            }
+            AppAppearance.recolor(.porcelain)
+            precondition(original == window.backgroundColor)
+            print("PASS: adaptive colors and reset")
+            let meter = RunMeter()
+            let request = LLMRequest(model:"sample",messages:[])
+            for index in 0..<8 {
+                meter.outbound(request,review:index == 0).reportUsage?(55,23,33)
+            }
+            precondition(request.reportUsage == nil)
+            meter.recordReviewTime(.milliseconds(321))
+            meter.recordReviewTime(.seconds(1))
+            precondition(meter.snapshot?.reviewTokens == 78 && meter.snapshot?.reviewMS == 1321)
+            meter.firstText()
+            let usage = meter.snapshot!
+            precondition(usage.input == 440 && usage.output == 184 && usage.cached == 264 && usage.requests == 8 && usage.reviews == 1)
+            print("PASS: eight exchanges counted once each with no observer retained in the next request")
+        }
         AppAppearance.apply("dark")
         precondition(NSApp.appearance?.name == .darkAqua)
         AppAppearance.apply("light")
@@ -1723,6 +1775,9 @@ extension AgentTests {
               case .table(let t) = blocks[1] else { fatalError("Mixed table") }
         precondition(t.rows[0][0] == "A|B" && t.rows[1] == ["`x|y`","","—"] && t.alignment(1) == .trailing)
         precondition(AnswerTable.blocks("```md\n" + table + "\n```") == nil)
+        let columns = "a|b|c|d|e|f\n--|--|--|--|--|--\n$99.04|(+2.0%)|—|**42**|12月|٣\n-|1,200| |¥520|1|9"
+        guard case .table(let mixedNumbers) = AnswerTable.blocks(columns)?.first else { fatalError("Numeric table") }
+        precondition((0..<6).map { mixedNumbers.alignment($0) } == [.trailing,.trailing,.leading,.trailing,.leading,.trailing])
         let incremental = AnswerTable.Stream()
         for sample in [table + "\n| a\\|b | 中文 |\n|x|2|\n", mixedTable + "\n|a|b|\n\nmore",
                        table + "\r\n|a|b|\r\n", table + "\n|1|2|\u{2028}|3|4|\n",
@@ -1995,6 +2050,17 @@ extension AgentTests {
                                   .init(id:"c",name:"read_folder",arguments:#"{"folder":9,"action":"list"}"#)],request:&req)
         precondition(req.exchanges.map(\.failed) == [false,true,true])
         precondition(req.exchanges[0].output.contains("2: return 42") && !req.exchanges[0].output.contains("NEVER_SEND"))
+        let batch = AgentLoop(runtime:plan.runtime!,session:scratch,destination:"offline",reviewer:RepositoryFixture())
+        var pair = plan.requests[0]
+        try batch.configure(&pair)
+        let missing = args.replacingOccurrences(of:"value.swift",with:"missing.swift")
+        try await batch.advance([.init(id:"p1",name:"read_folder",arguments:missing),
+                                 .init(id:"p2",name:"read_folder",arguments:args)],request:&pair)
+        precondition(pair.exchanges.map(\.failed) == [true,false])
+        precondition(pair.exchanges.last?.sameResponse == true && pair.exchanges.last!.output.contains("return 42"))
+        try await batch.advance([.init(id:"p3",name:"read_folder",arguments:missing)],request:&pair)
+        precondition(pair.exchanges.last!.failed && !pair.exchanges.last!.output.contains("Already read"))
+        print("PASS: independent reads preserve order, isolate errors and never mark a failed range read")
         print("PASS: native attachment isolation, duplicate rejection and single fallback instructions")
         let offline = MCPClient(MCPServer(name:"Offline",endpoint:"https://example.invalid"))
         scratch.toolRecords.append(.init(name:"test",status:"failed"))
@@ -2616,7 +2682,7 @@ extension AgentTests {
         let trimmed = AgentContext.history(history,remaining:4000)
         precondition(trimmed.count == 11 && trimmed.suffix(10) == rows.suffix(10))
         let expected = rows[82..<90].map { $0.role.rawValue + ": " + AgentContext.excerpt($0.content, bytes:220) }
-        precondition(trimmed.first?.content == "Earlier conversation excerpts, for reference only:\n" + expected.joined(separator:"\n"))
+        precondition(trimmed.first?.content == "Earlier conversation excerpts, for reference only:\n" + "Initial request: " + AgentContext.excerpt(rows[0].content,bytes:512) + "\n" + expected.joined(separator:"\n"))
         print("PASS: four native tool formats, fragment safety and context compaction")
         let label = NSTextField(labelWithString:"分析最近一个礼拜的转化率，画成图给我。Data Copilot 测试 Richer 2026")
         label.font = .systemFont(ofSize:12)
@@ -2685,13 +2751,15 @@ extension AgentTests {
         let store = ProviderStore(defaults:prefs)
         store.add(config)
         let host = Coordinator(providerStore:store,defaults:prefs)
-        precondition(host.nativeServers.compactMap { $0.plugin } == [.capture,.captions,.dictionary])
+        precondition(host.nativeServers.compactMap { $0.plugin } == [.capture,.captions,.dictionary,.richer])
         precondition(host.captionController.viewModel == nil)
         host.disabledNativeTools.insert(PluginKind.capture.rawValue)
         let restored = Coordinator(providerStore:store,defaults:prefs)
-        precondition(restored.nativeServers.compactMap { $0.plugin } == [.captions,.dictionary])
+        precondition(restored.nativeServers.compactMap { $0.plugin } == [.captions,.dictionary,.richer])
         host.disabledNativeTools.remove(PluginKind.capture.rawValue)
         print("PASS: native tools available by default without recording, explicit opt-out survives restart")
+        precondition(host.nativeServers.first { $0.plugin == .captions }!.localCatalog!.allSatisfy { $0.name != "get_transcript" })
+        host.resourceAccess.insert(.captions)
         try await liveSourceTest(host,store,prefs,config)
         let vm = InputViewModel(providerStore:store,library:host.skills,toolDefaults:prefs)
         vm.pluginHost = host
@@ -2701,7 +2769,7 @@ extension AgentTests {
         session.lastInput = "Check captions and read the attached fixture"
         vm.inputText = session.lastInput
         let servers = vm.mcpServers
-        precondition(servers.count == 3 && Set(servers.map(\.id)).count == 3)
+        precondition(servers.count == 4 && Set(servers.map(\.id)).count == 4)
         let capture = servers.first { $0.plugin == .capture }!
         let captions = servers.first { $0.plugin == .captions }!
         let dictionary = servers.first { $0.plugin == .dictionary }!

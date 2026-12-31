@@ -56,13 +56,16 @@ struct ActionReview {
         let remember = canRemember ? "\nTASK = ALLOW plus exact taskRead repeats this task only if necessary and safe even as content changes. Never for writes." : ""
         var request = LLMRequest(model:model,messages:[
             .init(role:.system,content:Self.instructions + scope + remember), .init(role:.user,content:body)
-        ], temperature:0,maxTokens:256)
+        ], temperature:0,maxTokens:512)
         let start = ContinuousClock.now
-        request.reportUsage = { input,output,cached in
+        let measuring = CommandLine.arguments.contains("--measure-streams")
+        if measuring { request.reportUsage = { input,output,cached in
             NSLog("[Richer] Approval tokens input=%ld output=%ld cached=%ld",input,output,cached)
-        }
-        defer { NSLog("[Richer] Approval elapsed=%@",String(describing:start.duration(to:.now))) }
-        let reviewRequest = request
+        } }
+        defer { if measuring { NSLog("[Richer] Approval elapsed=%@",String(describing:start.duration(to:.now))) } }
+        let meter = RunMeter.current
+        defer { meter?.recordReviewTime(start.duration(to:.now)) }
+        let reviewRequest = meter?.outbound(request,review:true) ?? request
         return await withTaskGroup(of:Verdict.self) { group in
             group.addTask {
                 do {

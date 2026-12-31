@@ -3,6 +3,16 @@ import XCTest
 @testable import RicherMarkdown
 
 final class RenderingTests: XCTestCase {
+    func testDisplayBoundariesAndContrast() throws {
+        for source in ["\\[a+\nb\\]", "$$a+\nb$$", "```tex\n\\[a+\nb\\]\n```"] {
+            let blocks = try XCTUnwrap(MarkdownBlock.parse(source,size:14))
+            guard case .equation(let body,_) = blocks.first else { return XCTFail(source) }
+            XCTAssertEqual(body,"a+\nb")
+        }
+        XCTAssertEqual(FlowGraph.contrastingInk(.blue),NSColor.white)
+        XCTAssertEqual(FlowGraph.contrastingInk(.yellow),NSColor.black)
+    }
+
     func testFences() throws {
         let code = "let 名字 = \"🙂\"\n  return 1"
         let source = "**前文**\n```swift\n\(code)\n```\nAfter"
@@ -40,6 +50,16 @@ final class RenderingTests: XCTestCase {
         XCTAssertEqual(parser.read("é\n\nEnd").completed.first?.utf8.count,2)
         XCTAssertEqual(parser.read("e\u{301}\n\nEnd").completed.first?.utf8.count,3)
         XCTAssertEqual(parser.read(String(repeating:"a\n\n",count:300)).completed.count,96)
+    }
+
+    func testStreamingFinalDelimiter() {
+        for (open, close) in [("~~~mermaid","~~~"),("~~~svg","~~~~"),("$$","$$"),("\\[","\\]")] {
+            let parser = MarkdownStream()
+            let block = open + "\nx\n" + close
+            XCTAssertEqual(parser.read(block).completed,[block])
+            XCTAssertTrue(parser.read(block + "more").completed.isEmpty)
+            XCTAssertEqual(parser.read(block + "\nnext").tail,"next")
+        }
     }
 
     func testGraph() throws {

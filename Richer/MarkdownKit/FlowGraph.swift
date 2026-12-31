@@ -428,6 +428,15 @@ extension FlowGraph {
     cg.drawPath(using: parent ? .fillStroke : .fill)
   }
 
+  static func contrastingInk(_ color:NSColor) -> NSColor {
+    guard let rgb = color.usingColorSpace(.sRGB) else { return .labelColor }
+    func linear(_ c:CGFloat) -> CGFloat {
+      c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+    }
+    let lum = 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
+    return lum < 0.179 ? .white : .black
+  }
+
   private func drawFlow(_ cg: CGContext) {
     for (e, points) in zip(edges, routes) { line(points, e.line, cg) }
     for (e, points) in zip(edges, routes) where !e.label.isEmpty {
@@ -470,7 +479,7 @@ extension FlowGraph {
       let width = min(190, box.width / (shape == .decision ? 1.75 : 1) - 10)
       let ink =
         paint?.ink ?? paint?.fill.map {
-          $0.brightnessComponent < 0.55 ? NSColor.white : NSColor.black
+          Self.contrastingInk($0)
         } ?? .labelColor
       text(
         names[i], in: CGRect(x: p.x - width / 2, y: box.minY, width: width, height: box.height),

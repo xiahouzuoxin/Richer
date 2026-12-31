@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import SwiftData
 @testable import Richer
 
@@ -48,7 +49,7 @@ private struct LocalModel: LLMClient {
         }
         var row = turn("intervening content")
         row.inputs = [.init(data:jpeg,ocrOnly:false,localPath:"/test/one"),.init(data:png,ocrOnly:true)]
-        row.liveExcerpt = "do not save"
+        row.liveExcerpts = [.init(source:.file("/test/one"),text:"do not save")]
         row.fileReferences = ["/test/one"]
         row.pictures = [png]
         chat.append(row,provider:provider)
@@ -58,7 +59,7 @@ private struct LocalModel: LLMClient {
         let entry = try fresh.fetch(FetchDescriptor<HistoryEntry>()).first!
         let loaded = try entry.conversation()
         precondition(entry.transcript!.count < 10000 && entry.images?.count == 3)
-        precondition(loaded.last?.inputs?.first?.data == jpeg && loaded.last?.pictures == [png] && loaded.last?.liveExcerpt == nil)
+        precondition(loaded.last?.inputs?.first?.data == jpeg && loaded.last?.pictures == [png] && loaded.last?.liveExcerpts == nil)
         let vm = InputViewModel(providerStore:store,library:SkillLibrary(defaults:prefs),toolDefaults:prefs)
         vm.session.restore(entry,turns:loaded,vm:vm)
         vm.inputText = "Follow up"
@@ -96,7 +97,69 @@ private struct LocalModel: LLMClient {
         precondition(local.materials.items.isEmpty && local.hasPrivateContext)
         let rowsWithFile = try context.fetch(FetchDescriptor<HistoryEntry>())
         let reference = try rowsWithFile.first { $0.id == local.chat.id }!.conversation()
-        precondition(reference[0].fileReferences == [file.path] && reference[0].liveExcerpt == nil)
+        precondition(reference[0].fileReferences == [file.path] && reference[0].liveExcerpts == nil)
+        let panel = NSHostingView(rootView:SentAttachments(session:local).environment(routed))
+        let size = panel.fittingSize
+        precondition(size.width == 380 && size.height >= 60 && size.height <= 100, "Single attachment panel: \(size)")
+        var heights = [size.height]
+        let fixture = TaskSession { _,_ in LocalModel() }
+        let preview = InputViewModel(providerStore:store,library:vm.library,session:fixture,toolDefaults:prefs)
+        for count in [2, 12, 100] {
+            let turns = (0..<count).map { index in
+                var item = turn("Group " + String(index))
+                item.attachments = ["notes.txt"]
+                return item
+            }
+            fixture.restore(rowsWithFile[0],turns:turns,vm:preview)
+            let host = NSHostingView(rootView:SentAttachments(session:fixture).environment(preview))
+            heights.append(host.fittingSize.height)
+        }
+        print("PASS: chat attachment manager heights for 1, 2, 12, 100 groups: \(heights)")
+        precondition(heights[0] < heights[1] && heights[1] < heights[2] && heights[2] == heights[3] && heights[3] < 340)
+        let firstID = local.chat.turns[0].id
+        local.running = true
+        local.removeAttachmentContext(firstID,source:.file(file.path))
+        precondition(local.hasPrivateContext)
+        local.running = false
+        local.removeAttachmentContext(firstID,source:.file(file.path))
+        precondition(!local.hasPrivateContext && local.chat.turns[0].fileReferences == [file.path])
+        precondition(!local.chat.turns[0].contextQuestion.contains("Reference text"))
+        var mixed = turn("mixed")
+        let paths = ["/folderA/same.pdf","/folderB/same.pdf"]
+        var docs = Material.files(paths.map { URL(fileURLWithPath:$0) })
+        docs[0].text = "first-only" + String(repeating:"x",count:25000)
+        docs[1].text = "second-only"
+        var photo = Material(name:"a.png",source:.image(jpeg))
+        photo.jpeg = jpeg
+        photo.includeImage = true
+        var scan = Material(name:"b.png",source:.image(png))
+        scan.jpeg = png
+        scan.text = "OCR-only"
+        mixed.inputs = [.init(data:jpeg,ocrOnly:false),.init(data:png,ocrOnly:true)]
+        mixed.imageNames = ["a.png","b.png"]
+        mixed.attachments = ["same.pdf","same.pdf"]
+        mixed.fileReferences = paths
+        mixed.retainExcerpts([docs[0],photo,docs[1],scan])
+        var archived = mixed
+        archived.imageNames = nil
+        archived.attachments += ["a.png","b.png"]
+        archived.liveExcerpts = nil
+        var restoredChat = ChatSession(turns:[archived])
+        precondition(!ChatSession().hasSentAttachments && restoredChat.hasSentAttachments)
+        precondition(restoredChat.turns[0].savedImageNames.count == 2)
+        precondition(restoredChat.removeAttachmentContext(archived.id,source:.image(0)))
+        precondition(restoredChat.turns[0].inputs?.first?.data == png && restoredChat.turns[0].imageNames == ["b.png"] && !restoredChat.turns[0].contextQuestion.contains("a.png"))
+        var sample = ChatSession(turns:[mixed])
+        precondition(sample.turns[0].contextQuestion.contains("first-only"))
+        precondition(sample.removeAttachmentContext(mixed.id,source:.file(paths[0])))
+        precondition(!sample.removeAttachmentContext(mixed.id,source:.file(paths[0])))
+        precondition(!sample.turns[0].contextQuestion.contains("first-only"))
+        precondition(sample.removeAttachmentContext(mixed.id,source:.image(0)))
+        precondition(sample.turns[0].inputs?.first?.data == png && sample.turns[0].contextQuestion.contains("OCR-only"))
+        precondition(sample.removeAttachmentContext(mixed.id,source:.image(0)))
+        precondition(!sample.turns[0].contextQuestion.contains("OCR-only"))
+        precondition(sample.turns[0].contextQuestion.contains("second-only") && sample.turns[0].fileReferences == paths)
+        print("PASS: per-file removal isolates duplicate filenames, photos and OCR and preserves links")
         print("PASS: MCP routing preserves submitted file links without attaching original documents again")
         UserDefaults.standard.setVolatileDomain([HistoryWriter.imagesKey:false,HistoryWriter.referencesKey:false],forName:UserDefaults.argumentDomain)
         chat.append(turn("Next"),provider:provider)
@@ -119,6 +182,7 @@ private struct LocalModel: LLMClient {
         temp.override = provider
         temp.temporary = true
         let originalID = temp.chat.id
+        precondition(!draft.listedTemporary)
         for message in ["First", "Second", "After saving"] {
             draft.inputText = message
             temp.run(try temp.makePlan(draft),store:store,context:context)
@@ -126,9 +190,9 @@ private struct LocalModel: LLMClient {
             precondition(temp.error == nil && temp.chat.id == originalID)
             if message == "Second" {
                 let before = try context.fetchCount(FetchDescriptor<HistoryEntry>())
-                precondition(before == 0 && temp.temporary)
+                precondition(before == 0 && temp.temporary && draft.listedTemporary)
                 await temp.saveTemporary(in:context)
-                precondition(!temp.temporary && !temp.saveFailed)
+                precondition(!temp.temporary && !temp.saveFailed && !draft.listedTemporary)
             }
         }
         let promoted = try ModelContext(db).fetch(FetchDescriptor<HistoryEntry>())
@@ -137,6 +201,94 @@ private struct LocalModel: LLMClient {
         precondition(promoted.count == 1 && promoted[0].id == originalID &&
                      promotedTurns.map(\.question) == ["First", "Second", "After saving"])
         print("PASS: saving temporary chat preserves all turns, ID and subsequent writes")
+        let coordinator = Coordinator(providerStore:store,defaults:prefs)
+        let scratch = TaskSession { _,_ in LocalModel() }
+        let live = InputViewModel(providerStore:store, library:vm.library, session:scratch,toolDefaults:prefs)
+        coordinator.inputController.browser.current = live
+        scratch.temporary = true
+        scratch.override = provider
+        live.inputText = "Unsaved"
+        let scratchID = scratch.chat.id
+        scratch.prepare(live,context:context,clearDraft:true)
+        precondition(!live.listedTemporary && !live.canDiscardTemporary)
+        coordinator.discardTemporary([scratchID])
+        precondition(scratch.running && scratch.chat.id == scratchID)
+        for _ in 0..<200 where scratch.running { try await Task.sleep(for:.milliseconds(10)) }
+        precondition(live.listedTemporary && live.canDiscardTemporary && !live.inProgress)
+        precondition(coordinator.liveSessions.first === live)
+        live.inputText = "draft"
+        coordinator.discardTemporary([UUID()])
+        precondition(scratch.chat.id == scratchID)
+        coordinator.discardTemporary([scratchID])
+        precondition(!live.listedTemporary && live.inputText.isEmpty && scratch.chat.turns.isEmpty && scratch.chat.id != scratchID)
+        let savedAfterDiscard = try ModelContext(db).fetch(FetchDescriptor<HistoryEntry>())
+        precondition(savedAfterDiscard.map(\.id) == [originalID])
+        print("PASS: running task protected, temporary completion visible, stale discard ignored, current chat cleared without deleting saved history")
+        do {
+            let host = Coordinator(providerStore:store, defaults:prefs)
+            precondition(host.temporaryLimit == 5)
+            let browser = host.inputController.browser
+            func visit(_ chat:InputViewModel) {
+                if browser.current != nil { host.select(chat) }
+                browser.current = chat
+                chat.temporaryLastUse = .now
+                host.trimTemporaryChats()
+            }
+            func completed() -> InputViewModel {
+                let item = InputViewModel(providerStore:store,library:host.skills,toolDefaults:prefs)
+                let row = HistoryEntry(kind:.agent,originalText:"test",resultText:"test",modeOrTargetLang:"free",providerLabel:"Test",modelID:"test")
+                item.session.restore(row,turns:promotedTurns,vm:item)
+                item.session.temporary = true
+                visit(item)
+                return item
+            }
+            let running = completed()
+            running.session.running = true
+            let approving = completed()
+            approving.session.grant = ToolGrant(id:UUID(),title:"Test",detail:"",destination:"")
+            let queued = completed()
+            queued.session.running = true
+            queued.inputText = "still waiting"
+            queued.enqueue(context)
+            queued.session.running = false
+            let draft = completed()
+            draft.inputText = "unsent"
+            let files = completed()
+            files.session.materials.add([Material(name:"draft",source:.selection("text"))])
+            let cli = completed()
+            cli.session.agentInput.begin(UUID())
+            cli.session.agentInput.submit("pending")
+            cli.session.agentInput.close()
+            let saved = completed()
+            saved.session.temporary = false
+            var oldest: InputViewModel? = completed()
+            weak var released = oldest
+            let recent = (0..<4).map { _ in completed() }
+            oldest = nil
+            precondition(released != nil)
+            visit(recent[0])
+            let newest = completed()
+            precondition(released == nil && host.liveSessions.filter(\.eligibleForTemporaryLimit).count == 5)
+            precondition(newest.session.chat.turns.count == 3 && !saved.session.chat.turns.isEmpty)
+            host.setTemporaryLimit(2)
+            precondition(host.liveSessions.contains { $0 === recent[0] } && recent[1].session.chat.turns.isEmpty)
+            host.setTemporaryLimit(1)
+            host.setTemporaryLimit(0)
+            host.setTemporaryLimit(21)
+            precondition(host.temporaryLimit == 1 && browser.current === newest && !newest.session.chat.turns.isEmpty)
+            precondition(Coordinator(providerStore:store,defaults:prefs).temporaryLimit == 1)
+            for item in [running,approving,queued,draft,files,cli] {
+                precondition(host.liveSessions.contains { $0 === item } && !item.session.chat.turns.isEmpty)
+            }
+            precondition(queued.followUps.count == 1 && draft.inputText == "unsent" && !files.session.materials.items.isEmpty)
+            precondition(running.executing && approving.awaitingApproval && !cli.session.agentInput.unconfirmed.isEmpty)
+            host.setTemporaryLimit(20)
+            running.session.running = false
+            host.trimTemporaryChats()
+            precondition(host.liveSessions.filter(\.eligibleForTemporaryLimit).count == 2)
+            prefs.removeObject(forKey:Coordinator.temporaryLimitKey)
+            print("PASS: temporary chat LRU, limits, active window, draft, file, pending CLI, approval, queue and running task protection")
+        }
         let target = InputViewModel(providerStore:store, library:vm.library, toolDefaults:prefs)
         let rev = target.session.materials.revision
         precondition(target.acceptsSelection(rev))
@@ -234,11 +386,13 @@ private struct LocalModel: LLMClient {
         }
         print("PASS: 54 pointer placements, corners, negative origins, small screens and growing replies")
         print("PASS: text preferred over image fallback, ignore invisible selection placeholders")
-        precondition(HistoryWriter.floatingTemporary)
-        UserDefaults.standard.setVolatileDomain([HistoryWriter.floatingTemporaryKey:false],forName:UserDefaults.argumentDomain)
-        precondition(!HistoryWriter.floatingTemporary)
-        UserDefaults.standard.setVolatileDomain([HistoryWriter.floatingTemporaryKey:false,HistoryWriter.enabledKey:false],forName:UserDefaults.argumentDomain)
-        precondition(HistoryWriter.floatingTemporary && !HistoryWriter.savesChats)
-        print("PASS: floating default, persisted chat preference and history opt-out")
+        precondition(!HistoryWriter.temporaryByDefault)
+        UserDefaults.standard.setVolatileDomain([HistoryWriter.temporaryByDefaultKey:true],forName:UserDefaults.argumentDomain)
+        precondition(HistoryWriter.temporaryByDefault)
+        UserDefaults.standard.setVolatileDomain([HistoryWriter.temporaryByDefaultKey:false],forName:UserDefaults.argumentDomain)
+        precondition(!HistoryWriter.temporaryByDefault)
+        UserDefaults.standard.setVolatileDomain([HistoryWriter.temporaryByDefaultKey:false,HistoryWriter.enabledKey:false],forName:UserDefaults.argumentDomain)
+        precondition(HistoryWriter.temporaryByDefault && !HistoryWriter.savesChats)
+        print("PASS: shared saved default, temporary opt-in, persisted chat preference and history opt-out")
     }
 }

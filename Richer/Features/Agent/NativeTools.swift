@@ -2,10 +2,10 @@ import AppKit
 import ImageIO
 
 extension PluginKind {
-    var inProcess: Bool { self == .capture || self == .captions || self == .dictionary }
+    var inProcess: Bool { self == .capture || self == .captions || self == .dictionary || self == .richer }
 
     // Stable identities without inserting pseudo-connections in the user's MCP registry.
-    static let builtins: [MCPServer] = [PluginKind.capture, .captions, .dictionary].enumerated().map { index, kind in
+    static let builtins: [MCPServer] = [PluginKind.capture, .captions, .dictionary, .richer].enumerated().map { index, kind in
         var server = kind.preset()
         server.id = UUID(uuidString:"15D79260-02E5-4338-90AD-2AD9F6703D0\(index)")!
         return server
@@ -13,6 +13,7 @@ extension PluginKind {
 
     private static let captureTools = PluginKind.capture.makeNativeCatalog()
     private static let captionTools = PluginKind.captions.makeNativeCatalog()
+    static let captionControls = captionTools.filter { $0.name != "get_transcript" }
     private static let dictionaryTools = PluginKind.dictionary.makeNativeCatalog()
     var nativeCatalog: [MCPTool] {
         switch self {
@@ -63,9 +64,19 @@ extension PluginKind {
 
 extension Coordinator {
     var nativeServers: [MCPServer] {
-        PluginKind.builtins.filter { server in
-            guard let kind = server.plugin, !disabledNativeTools.contains(kind.rawValue) else { return false }
-            return kind != .dictionary || skills.list.contains { $0.id == "dictionary" && $0.enabled }
+        PluginKind.builtins.compactMap { server -> MCPServer? in
+            guard let kind = server.plugin, !disabledNativeTools.contains(kind.rawValue) else { return nil }
+            if kind == .captions && (!resourceAccess.contains(.captions) || disabledNativeTools.contains(PluginKind.richer.rawValue)) {
+                var scoped = server
+                scoped.resourceAccess = []
+                return scoped
+            }
+            if kind == .richer {
+                var scoped = server
+                scoped.resourceAccess = resourceAccess
+                return scoped
+            }
+            return kind != .dictionary || skills.list.contains { $0.id == "dictionary" && $0.enabled } ? server : nil
         }
     }
 }
@@ -79,8 +90,10 @@ extension Coordinator {
     struct Output {
         let text:String
         var jpeg:Data? = nil
+        var sources:ChatSession.Sources? = nil
     }
     let returnsImage:Bool
+    var explicitlySelected = false
     let run: @MainActor () async throws -> Output
 
     static func prepare(_ host:Coordinator,_ server:MCPServer,_ name:String,_ args:MCPClient.Object,
@@ -249,7 +262,7 @@ extension MCPClient {
         let result = try await action.run()
         try Task.checkCancellation()
         guard host.nativeServers.contains(server) else { throw CancellationError() }
-        return .init(text:AgentContext.excerpt(result.text,bytes:12000),jpeg:result.jpeg)
+        return .init(text:AgentContext.excerpt(result.text,bytes:12000),jpeg:result.jpeg,sources:result.sources)
     }
 }
 

@@ -1034,7 +1034,7 @@ extension Coordinator {
     func canMonitor(_ session:TaskSession) -> Bool {
         guard nativeDefaults.bool(forKey:"tg.enabled"), !session.temporary,
               telegram.visible(session.chat.id) else { return false }
-        return taskDelivery(session.chat.id) ?? telegram.macAccess
+        return taskDelivery(session.chat.id) ?? true
     }
 
     private func awayFinished(_ vm:InputViewModel,_ completed:Bool) {

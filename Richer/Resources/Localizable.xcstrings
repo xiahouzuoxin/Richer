@@ -1,7 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Allow Mac chat access": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "允许访问 Mac 会话"}}}},
+    "Open Telegram": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "打开 Telegram"}}}},
     "Allow this account to submit tasks, read and continue saved chats, stop tasks, and see and approve tool requests. Temporary chats are excluded.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "允许此账号提交任务、读取和继续已保存的会话、停止任务，以及查看和逐次批准工具请求。临时会话除外。"}}}},
     "Run history": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "运行记录"}}}},
     "Schedule deleted": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"定时任务已删除"}}}},
@@ -72,8 +72,7 @@
     "Bot token": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "机器人令牌"}}}},
     "Retry Keychain access": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "重试访问钥匙串"}}}},
     "Save and pair again": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "保存并重新配对"}}}},
-    "New code": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "更换配对码"}}}},
-    "Send this code privately to your bot within five minutes.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请在五分钟内将此配对码私发给机器人。"}}}},
+    "Tap Start in Telegram to finish pairing.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在 Telegram 中点「开始」完成配对。"}}}},
     "Usage": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "用量"}}}},
     "Usage \u00b7 Activity, tasks and tokens": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "用量 · 活跃度、任务与 Token"}}}},
     "Last 365 days": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "最近 365 天"}}}},

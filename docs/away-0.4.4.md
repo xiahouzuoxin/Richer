@@ -5,8 +5,8 @@ Richer must be running and the Mac awake. Closing the chat is fine. Neither feat
 ## Telegram
 
 1. Create a dedicated bot with [BotFather](https://t.me/BotFather). Use a bot with no webhook or other polling client.
-2. In **Settings → Messaging → Telegram**, enter its token. Send the eight-digit code to the bot in a private conversation within five minutes. Verify the numeric user ID on the Mac before confirming. The test message confirms pairing.
-3. Confirming a new pairing grants access to saved chats, running tasks and individual tool approvals. For an existing pairing choose **Allow Mac chat access** once under Channels. Until then, older message links are unavailable and Mac history and local tasks stay private.
+2. In **Settings → Messaging → Telegram**, enter the bot token. Choose **Open Telegram** and tap **Start** in your own account. Keep the link private. It expires after five minutes and opening a fresh link replaces it.
+3. Existing pairs work immediately. The paired private account can read saved chats, continue conversations, stop tasks and review tool requests. Each approval still requires a separate decision.
 4. Ordinary Mac chats only push approval requests. Use /tasks for active work and /chats for saved answers. Phone requests still send results. New schedules default to sending results when paired. Each schedule controls its own delivery. Temporary chats, local-only schedule logs and logs retired when a schedule is removed are excluded.
 5. Use **Disconnect and forget token** to unpair. Revoke a compromised token in BotFather too. Messages already delivered remain in Telegram.
 

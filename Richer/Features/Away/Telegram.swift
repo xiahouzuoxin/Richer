@@ -84,17 +84,11 @@ final class BotAPI {
     private var api:BotAPI?
     @ObservationIgnored private var poll:Task<Void,Never>?
     private(set) var recipient:Int64?
-    private(set) var candidate:Int64?
-    private(set) var code = ""
+    private(set) var botName:String?
+    private var pairingCommand:String?
     private var expiry = Date.distantPast
     private(set) var status = "Disconnected"
     private var current:UUID?
-    private(set) var macAccess = false
-    func allowMac(_ user:Int64) {
-        guard recipient == user else { return }
-        defaults.set(String(user),forKey:"tg.macUser")
-        macAccess = true
-    }
     private var links:[Int:UUID] = [:]
     private struct Ticket {
         let grant:UUID
@@ -111,10 +105,8 @@ final class BotAPI {
         needsCredential = CommandLine.arguments.contains("--repair-telegram") && defaults.bool(forKey:"tg.enabled")
         if needsCredential { status = "Pair Telegram again" }
         recipient = defaults.string(forKey:"tg.user").flatMap(Int64.init)
-        macAccess = recipient != nil && defaults.string(forKey:"tg.macUser") == defaults.string(forKey:"tg.user")
-        for key in ["tg.mode","tg.chats"] where defaults.object(forKey:key) != nil { defaults.removeObject(forKey:key) }
-        if !macAccess { defaults.removeObject(forKey:"tg.links") }
-        if macAccess, let data = defaults.data(forKey:"tg.links"),
+        for key in ["tg.mode","tg.chats","tg.macUser"] where defaults.object(forKey:key) != nil { defaults.removeObject(forKey:key) }
+        if recipient != nil, let data = defaults.data(forKey:"tg.links"),
            let saved = try? JSONDecoder().decode([Int:UUID].self,from:data) { links = saved }
     }
 
@@ -133,8 +125,7 @@ final class BotAPI {
     private func reset() {
         stop()
         recipient = nil
-        macAccess = false
-        for key in ["tg.macUser","tg.links","tg.user","tg.offset","tg.enabled"] { defaults.removeObject(forKey:key) }
+        for key in ["tg.links","tg.user","tg.offset","tg.enabled"] { defaults.removeObject(forKey:key) }
     }
     func disconnect() {
         reset()
@@ -151,25 +142,21 @@ final class BotAPI {
         links.removeAll()
         current = nil
         proposal = nil
-        code = ""
-        candidate = nil
+        pairingCommand = nil
+        botName = nil
         status = "Disconnected"
     }
-    func pair() {
-        guard recipient == nil else { return }
-        code = String(Int.random(in:10000000...99999999))
+
+    // A token identifies the bot. Only a private /start from this Mac's
+    // single-use link identifies the user's Telegram account.
+    func pairingLink() -> URL? {
+        guard recipient == nil, let botName else { return nil }
+        let nonce = UUID().uuidString
+        pairingCommand = "/start " + nonce
         expiry = .now.addingTimeInterval(300)
-        candidate = nil
+        return URL(string:"https://t.me/" + botName + "?start=" + nonce)
     }
-    func confirm() {
-        guard let candidate, expiry > .now, recipient == nil else { pair(); return }
-        recipient = candidate
-        defaults.set(String(candidate),forKey:"tg.user")
-        allowMac(candidate)
-        self.candidate = nil
-        code = ""
-        test()
-    }
+
     func start() {
         guard poll == nil, defaults.bool(forKey:"tg.enabled") else { return }
         needsCredential = false
@@ -185,10 +172,15 @@ final class BotAPI {
     func listen(_ bot:BotAPI) async {
         self.status = "Connecting…"
         self.api = bot
-        if self.recipient == nil { self.pair() }
         var delay = 2
         while !Task.isCancelled {
             do {
+                if recipient == nil && botName == nil {
+                    struct Identity:Decodable { let username:String }
+                    let identity:Identity = try await bot.call("getMe",[:])
+                    guard api === bot else { return }
+                    botName = identity.username
+                }
                 let batch:[TelegramUpdate] = try await bot.call("getUpdates",[
                     "offset":self.defaults.integer(forKey:"tg.offset"),"timeout":50,"limit":20,
                     "allowed_updates":["message","callback_query"]])
@@ -220,7 +212,7 @@ final class BotAPI {
             if let chat {
                 if links.count >= 256, let first = links.keys.min() { links[first] = nil }
                 links[result.message_id] = chat
-                if macAccess, let data = try? JSONEncoder().encode(links) { defaults.set(data,forKey:"tg.links") }
+                if let data = try? JSONEncoder().encode(links) { defaults.set(data,forKey:"tg.links") }
             }
             return result.message_id
         } catch { if self.api === api { status = "Delivery failed" }; return nil }
@@ -299,7 +291,12 @@ final class BotAPI {
     private func receive(_ update:TelegramUpdate,_ bot:BotAPI) async {
         guard let owner, let user = update.sender(now:.now) else { return }
         if recipient == nil {
-            if !code.isEmpty, expiry > .now, update.message?.text == code { candidate = user; code = "" }
+            guard let pairingCommand, expiry > .now, update.message?.text == pairingCommand else { return }
+            self.pairingCommand = nil
+            botName = nil
+            recipient = user
+            defaults.set(String(user),forKey:"tg.user")
+            test()
             return
         }
         guard user == recipient else { return }
@@ -310,6 +307,7 @@ final class BotAPI {
         }
         guard let message = update.message, let text = message.text?.trimmingCharacters(in:.whitespacesAndNewlines),
               !text.isEmpty else { return }
+        if text.hasPrefix("/start ") { return }
         if text == "/new" { current = nil; result(nil,text:"Next message starts a new chat."); return }
         if text == "/chats" { await chats(owner,bot,offset:0); return }
         if text == "/tasks" { await tasks(owner,offset:0); return }
@@ -392,8 +390,6 @@ extension TelegramService {
 }
 
 extension TelegramService {
-    private var accessHint:String { "On Mac, open Settings → Channels → Allow Mac chat access." }
-
     func visible(_ id:UUID) -> Bool {
         guard let owner, let recipient, !owner.schedules.retiredLogs.contains(id), !HistoryWriter.offline, HistoryWriter.savesChats,
               !owner.pendingDeletion.contains(id),
@@ -442,18 +438,16 @@ extension TelegramService {
         }
         if active.count > offset+10 { buttons.append(button("Next →","tasks:\(offset+10)")) }
         if lines.isEmpty { lines.append("No active tasks. Finished tasks leave this list. Use /chats for saved results.") }
-        if !macAccess { lines.append(accessHint) }
         _ = await send(lines.joined(separator:"\n\n"),buttons:buttons)
     }
 
     private func chats(_ owner:Coordinator,_ bot:BotAPI,offset:Int) async {
-        guard macAccess else { result(nil,text:accessHint); return }
         guard let db = owner.modelContainer, HistoryWriter.savesChats, !HistoryWriter.offline else {
             result(nil,text:"Saved history unavailable."); return
         }
         do {
             let rows = try await SessionSummary.page(db,query:"",limit:11,offset:offset,recent:true)
-            guard api === bot, macAccess, owner.modelContainer === db else { return }
+            guard api === bot, owner.modelContainer === db else { return }
             let live = owner.liveSessions.map(\.session)
             let oldest = cutoff
             var lines = ["Recent chats"], buttons = [[String:String]]()
@@ -500,14 +494,14 @@ extension TelegramService {
                          button("Stop","stop:"+key+":"+stamp)])
             return ""
         }
-        guard macAccess, let row = entry(id) else { return "Unavailable" }
+        guard let row = entry(id) else { return "Unavailable" }
         if action == "continue" { current = id; return "Next message continues this chat." }
         var body = row.resultText
         var buttons = [button("Continue","continue:"+key),button("Chats","chats:0")]
         if action == "history" {
             guard let index = Int(parts.last ?? ""), let bytes = row.transcript,
                   let turns = try? await Self.readTurn(bytes,index:index),
-                  api === bot, macAccess, entry(id) === row else { return "Unavailable" }
+                  api === bot, entry(id) === row else { return "Unavailable" }
             body = turns
             if index > 0 { buttons.insert(button("Earlier","history:"+key+":\(index-1)"),at:0) }
         } else if action == "chat" || action == "task" {

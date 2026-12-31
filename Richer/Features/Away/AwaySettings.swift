@@ -45,23 +45,14 @@ struct MessagingSettings:View {
                             token = ""
                         }.disabled(token.isEmpty)
                     }
-                } else if let user = bot.candidate {
+                } else if bot.recipient == nil, bot.botName != nil {
                     HStack {
-                        Text("Pair with " + String(user) + "?")
+                        Text("Tap Start in Telegram to finish pairing.")
                         Spacer()
-                        Button("Reject") { bot.pair() }
-                        Button("Confirm") { bot.confirm() }
+                        Button("Open Telegram") {
+                            if let url = bot.pairingLink() { NSWorkspace.shared.open(url) }
+                        }
                     }
-                } else if bot.recipient == nil {
-                    HStack {
-                        Text("Send this code privately to your bot within five minutes.")
-                        Spacer()
-                        Text(bot.code).font(.headline.monospacedDigit()).textSelection(.enabled)
-                        Button("New code") { bot.pair() }
-                    }
-                }
-                if enabled, let user = bot.recipient, !bot.macAccess, !bot.needsCredential {
-                    Button("Allow Mac chat access") { bot.allowMac(user) }
                 }
             } header: { Text("Channels") } footer: {
                 Text("Allow this account to submit tasks, read and continue saved chats, stop tasks, and see and approve tool requests. Temporary chats are excluded.")

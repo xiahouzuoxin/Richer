@@ -59,6 +59,7 @@ private final class BotFixture:URLProtocol {
         } else { body = try! JSONSerialization.jsonObject(with:data) as! [String:Any] }
         let response:Any = Self.lock.withLock {
             switch url.lastPathComponent {
+            case "getMe": return ["username":"RicherTestBot"]
             case "getUpdates":
                 precondition(body["timeout"] as? Int == 50)
                 defer { Self.updates.removeAll() }
@@ -156,14 +157,9 @@ private final class BotFixture:URLProtocol {
             w.commandAnchor?.actions?(search).first { $0.name == String(localized:"Telegram notifications") }
         }
         precondition(notification() == nil && notification(true) == nil)
-        precondition(!c.telegram.macAccess && !c.canMonitor(vm.session))
-        c.telegram.allowMac(8)
-        precondition(!c.telegram.macAccess)
         prefs.set(Data(),forKey:"tg.chats")
-        c.telegram.allowMac(7)
-        precondition(TelegramService(c,defaults:prefs).macAccess && prefs.data(forKey:"tg.chats") == nil)
-        prefs.removeObject(forKey:"tg.macUser")
-        print("PASS: old pairing requires Mac consent, no chat actions")
+        precondition(c.canMonitor(vm.session) && prefs.data(forKey:"tg.chats") == nil)
+        print("PASS: existing pair works without another prompt, no chat actions")
         ctrl.browser.scheduled = true
         try await settle()
         precondition(ctrl.browser.selected == nil && !c.isViewing(vm.session.chat.id))
@@ -315,13 +311,20 @@ private final class BotFixture:URLProtocol {
         let bot = host.telegram
         let worker = Task { await bot.listen(BotAPI("123:fixture",config:config)) }
         defer { worker.cancel(); bot.stop() }
-        try await wait { !bot.code.isEmpty }
-        var pair = message(7)
-        pair["text"] = bot.code
-        BotFixture.lock.withLock { BotFixture.updates = [["update_id":1,"message":pair]] }
-        try await wait { bot.candidate == 7 }
+        try await wait { bot.botName != nil }
+        let old = bot.pairingLink()!
+        let link = bot.pairingLink()!
+        precondition(link.path == "/RicherTestBot" && old != link)
+        var stranger = message(9)
+        stranger["text"] = "/start " + String(old.query!.dropFirst(6))
+        BotFixture.lock.withLock { BotFixture.updates = [["update_id":0,"message":stranger]] }
+        try await wait { prefs.integer(forKey:"tg.offset") == 1 }
         precondition(bot.recipient == nil)
-        bot.confirm()
+        var pair = message(7)
+        pair["text"] = "/start " + String(link.query!.dropFirst(6))
+        BotFixture.lock.withLock { BotFixture.updates = [["update_id":1,"message":pair]] }
+        try await wait { bot.recipient == 7 }
+        precondition(bot.pairingLink() == nil)
         try await wait { BotFixture.lock.withLock { BotFixture.sent.count == 1 } }
         prefs.set(true,forKey:"tg.enabled")
         host.inputController.browser.current = vm
@@ -330,7 +333,7 @@ private final class BotFixture:URLProtocol {
         precondition(browser.selected == nil && browser.current === vm && !host.isViewing(id))
         browser.scheduled = false
         precondition(browser.selected == id)
-        precondition(bot.macAccess && host.canMonitor(session))
+        precondition(host.canMonitor(session))
         session.didFinish?(true)
         try await Task.sleep(for:.milliseconds(80))
         precondition(BotFixture.lock.withLock { BotFixture.sent.count == 1 })

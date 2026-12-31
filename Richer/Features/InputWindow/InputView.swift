@@ -147,7 +147,16 @@ struct InputView: View {
                     .environment(\.automaticAnswer,markdown)
                 if !viewModel.standard && floatingCaptions == nil { Divider() }
             } else if viewModel.standard {
-                Spacer(minLength: 0)
+                if !completing && !hasFiles && session.pending == nil && session.error == nil &&
+                    !session.needsReattachment && !viewModel.isRecording && dockedCaptions == nil && floatingCaptions == nil {
+                    ChatStart(vm:viewModel, selected:skillTitle, schedule:{
+                        scheduleSource = nil
+                        var item = Schedule(prompt:viewModel.inputText)
+                        item.agent = (engine ?? .richer).rawValue
+                        viewModel.requestedSchedule = item
+                    },
+                              browse:{ refreshCompletion(browse:true) })
+                } else { Spacer(minLength:0) }
             }
             if let model = floatingCaptions, let host = viewModel.pluginHost {
                 floatingCaptionRow(model,host)
@@ -1183,5 +1192,97 @@ struct WindowControls: View, Equatable {
                 }
             }
         }.fixedSize()
+    }
+}
+
+private struct ChatStart: View {
+    let vm:InputViewModel
+    let selected:String
+    let schedule:()->Void
+    let browse:()->Void
+    @State private var hovered:String?
+
+    private struct Choice:Identifiable {
+        let id:String
+        let title:String
+        let icon:String
+        let action:()->Void
+    }
+
+    private var choices:[Choice] {
+        let skills = vm.pickerSkills
+        let tools = vm.pickerTools
+        var result = skills.prefix(4).map { skill in
+            Choice(id:skill.id,title:skill.displayName,icon:skill.symbol) { vm.select(skill) }
+        }
+        if vm.pluginHost != nil {
+            result.append(.init(id:"/schedule",title:String(localized:"Scheduled"),icon:"calendar.badge.plus",action:schedule))
+        }
+        for tool in tools where result.count < 7 {
+            result.append(.init(id:tool.id.uuidString,title:tool.displayName,icon:tool.plugin?.icon ?? "puzzlepiece.extension") {
+                vm.selectPlugin(tool.id)
+            })
+        }
+        result.append(.init(id:"/more",title:String(localized:"All plugins"),icon:"square.grid.2x2",action:browse))
+        return result
+    }
+
+    var body:some View {
+        GeometryReader { proxy in
+            let short = proxy.size.height < 280
+            let idle = vm.session.skill.id == Skill.free.id && vm.session.routing.pluginID == nil && vm.session.codexOptions.skill == nil
+            let options = choices
+            let columns = min(4,options.count)
+            VStack(spacing:short ? 12 : 21) {
+                VStack(spacing:8) {
+                    if !short {
+                        Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:56,height:56).accessibilityHidden(true)
+                    }
+                    Text(idle ? String(localized:"What can I help you with?") : selected)
+                        .font(.system(size:short ? 19 : 24,weight:.semibold,design:.rounded)).lineLimit(1)
+                }
+                if proxy.size.height >= 150 {
+                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:9),count:columns),spacing:9) {
+                        ForEach(options) { option in
+                            let active = option.id == (vm.session.routing.pluginID?.uuidString ?? vm.session.skill.id)
+                            let emphasis = active || hovered == option.id
+                            Button {
+                                option.action()
+                                if !option.id.hasPrefix("/") { vm.editDraft(vm.inputText) }
+                            } label: {
+                                HStack(spacing:6) {
+                                    Image(systemName:option.icon).foregroundStyle(Color.accentColor)
+                                    Text(verbatim:option.title).lineLimit(1).minimumScaleFactor(0.82)
+                                }
+                                .interfaceFont(.body).padding(.horizontal,5)
+                                .frame(maxWidth:.infinity).frame(height:short ? 33 : 39)
+                                .background(Color.accentColor.opacity(emphasis ? 0.09 : 0),in:.rect(cornerRadius:10))
+                                .overlay(RoundedRectangle(cornerRadius:10).stroke(emphasis ? Color.accentColor.opacity(0.5) : Color.primary.opacity(0.13)))
+                                .contentShape(Rectangle())
+                            }.buttonStyle(.plain).help(option.title)
+                            .onHover { inside in hovered = inside ? option.id : (hovered == option.id ? nil : hovered) }
+                        }
+                    }
+                }
+                if proxy.size.height >= 215 {
+                    if idle {
+                        let example = String(localized:"Help me plan a productive week in three steps.")
+                        Button { if vm.inputText.isEmpty { vm.editDraft(example) } } label: {
+                            HStack(spacing:7) {
+                                Image(systemName:"lightbulb").foregroundStyle(.orange)
+                                Text(verbatim:example).lineLimit(1)
+                                Image(systemName:"arrow.down.right").font(.caption)
+                            }.foregroundStyle(.secondary)
+                        }.buttonStyle(.plain)
+                        .opacity(vm.inputText.isEmpty ? 1 : 0)
+                        .disabled(!vm.inputText.isEmpty)
+                    } else {
+                        Button("Back to Ask") { vm.select(.free); vm.editDraft(vm.inputText) }.buttonStyle(.link)
+                    }
+                }
+            }
+            .frame(maxWidth:560)
+            .frame(width:proxy.size.width,height:proxy.size.height)
+        }.frame(minHeight:0).clipped()
     }
 }

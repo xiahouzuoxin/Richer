@@ -1,6 +1,10 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Back to Ask": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "返回自由提问"}}}},
+    "Help me plan a productive week in three steps.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "帮我把这周的工作计划拆成三个步骤。"}}}},
+    "All plugins": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "全部插件"}}}},
+    "What can I help you with?": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "今天想做点什么？"}}}},
     "Name (optional)": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"名称（选填）"}}}},
     "Scheduled": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "定时任务"}}}},
     "Task": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "任务"}}}},

@@ -563,6 +563,13 @@ private struct QuestionCommands: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(question,forType:.string)
             }
+            if vm.pluginHost != nil {
+                Button("Schedule task…") {
+                    var draft = Schedule(prompt:question)
+                    draft.agent = (vm.session.override?.kind.engine ?? .richer).rawValue
+                    vm.requestedSchedule = draft
+                }
+            }
             if !answer.isEmpty {
                 BranchCommands(vm:vm,id:id,answer:answer)
                 Button("Edit as follow-up") { vm.editDraft(question) }

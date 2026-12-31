@@ -4,6 +4,7 @@ import Observation
 struct Schedule: Codable, Identifiable {
     enum Rule: String, Codable, CaseIterable { case once, daily, weekdays, weekly, custom, interval }
     var id = UUID()
+    var title:String?
     var prompt = ""
     var rule = Rule.daily
     var start = Date.now.addingTimeInterval(3600)

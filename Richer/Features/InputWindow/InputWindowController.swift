@@ -28,7 +28,8 @@ enum FloatingPlacement {
     var searchRequest = 0
     var searchText = ""
     var current: InputViewModel?
-    var selected: UUID? { current?.session.chat.id }
+    var scheduled = false
+    var selected: UUID? { scheduled ? nil : current?.session.chat.id }
 }
 
 // The sidebar owns its separator. No painted divider can outlive the pane.
@@ -217,6 +218,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         retirement = nil
         relief?.cancel()
         relief = nil
+        browser.scheduled = false
         viewModel.session.presentationHidden = false
         if host != nil && self.viewModel === viewModel {
             if panel != nil { preparePanelSize(for:viewModel) }
@@ -319,6 +321,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
         afterFullScreen = nil
         if window == nil { toggleMode() } else { present() }
         guard search, window != nil else { return }
+        browser.scheduled = false
         if sidebar?.superview == nil { toggleSidebar() }
         browser.searchText = query
         browser.searchRequest += 1
@@ -506,6 +509,7 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
     func windowDidFailToExitFullScreen(_ window: NSWindow) { afterFullScreen = nil }
 
     private func releaseWindow() {
+        browser.scheduled = false
         saveWorkspaceFrame()
         savedFrame = nil
         changingSpace = false

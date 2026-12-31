@@ -208,6 +208,7 @@ final class Coordinator {
 
     private(set) var completedInBackground: UUID?
     func isViewing(_ id: UUID) -> Bool {
+        if inputController.browser.scheduled { return false }
         guard let vm = inputController.viewModel, vm.session.chat.id == id,
               let window = (inputController.window as NSWindow?) ?? inputController.panel else { return false }
         // The nonactivating floating panel can be key while another app is active.
@@ -1012,11 +1013,17 @@ extension Coordinator {
         return id
     }
 
+    // Telegram commands and scheduled runs carry an explicit destination.
+    func taskDelivery(_ id:UUID) -> Bool? {
+        guard away[id] != nil else { return nil }
+        return delivery[id] != nil && delivery[id] == telegram.recipient
+    }
+
     private func shouldSend(_ session:TaskSession) -> Bool {
         guard !session.temporary, nativeDefaults.bool(forKey:"tg.enabled") else { return false }
         let id = session.chat.id
-        if away[id] != nil { return delivery[id] != nil && delivery[id] == telegram.recipient }
-        if telegram.follows(id) { return true }
+        if let task = taskDelivery(id) { return task }
+        if let override = telegram.chatPreference(id) { return override }
         let mode = nativeDefaults.integer(forKey:"tg.mode")
         return mode == 2 || (mode == 1 && !isViewing(id))
     }

@@ -128,6 +128,11 @@ struct CodexSuggestion: Identifiable {
                 let exact = "/" + query.lowercased()
                 rows = commands.filter { $0.title == exact } + rows + commands.filter { $0.title != exact }
             }
+            if next.marker == "/", !browse, "schedule".hasPrefix(query.lowercased()) {
+                let schedule = CodexSuggestion(title:"/schedule",detail:String(localized:"Schedule a task"),
+                                               symbol:"clock",action:.command("schedule"))
+                rows.insert(schedule,at:query.isEmpty ? min(1,rows.count) : 0)
+            }
             if next.marker == "/" || engine != .codex {
                 if rows.isEmpty { dismiss() }
                 return

@@ -72,10 +72,13 @@ final class BotAPI {
     private var expiry = Date.distantPast
     private(set) var status = "Disconnected"
     private var current:UUID?
-    private var followed:Set<UUID> = []
-    func follows(_ id:UUID) -> Bool { followed.contains(id) }
-    func toggle(_ id:UUID) {
-        if !followed.insert(id).inserted { followed.remove(id) }
+    private var preferences:[UUID:Bool] = [:]
+    func chatPreference(_ id:UUID) -> Bool? { preferences[id] }
+    func setPreference(_ value:Bool?,for id:UUID) {
+        guard recipient != nil else { return }
+        preferences[id] = value
+        if value == false { clearGrant(id) }
+        defaults.set(try? JSONEncoder().encode(preferences),forKey:"tg.chats")
     }
     private var links:[Int:UUID] = [:]
     private struct Ticket {
@@ -93,6 +96,9 @@ final class BotAPI {
         needsCredential = CommandLine.arguments.contains("--repair-telegram") && defaults.bool(forKey:"tg.enabled")
         if needsCredential { status = "Pair Telegram again" }
         recipient = defaults.string(forKey:"tg.user").flatMap(Int64.init)
+        if recipient != nil, let data = defaults.data(forKey:"tg.chats") {
+            preferences = (try? JSONDecoder().decode([UUID:Bool].self,from:data)) ?? [:]
+        }
         if recipient != nil, let data = defaults.data(forKey:"tg.links"),
            let saved = try? JSONDecoder().decode([Int:UUID].self,from:data) { links = saved }
     }
@@ -112,7 +118,8 @@ final class BotAPI {
     private func reset() {
         stop()
         recipient = nil
-        for key in ["tg.links","tg.user","tg.offset","tg.enabled","tg.remote","tg.approve","tg.mode"] { defaults.removeObject(forKey:key) }
+        preferences.removeAll()
+        for key in ["tg.chats","tg.links","tg.user","tg.offset","tg.enabled","tg.remote","tg.approve","tg.mode"] { defaults.removeObject(forKey:key) }
     }
     func disconnect() {
         reset()
@@ -127,7 +134,6 @@ final class BotAPI {
         api = nil
         tickets.removeAll()
         links.removeAll()
-        followed.removeAll()
         current = nil
         proposal = nil
         code = ""

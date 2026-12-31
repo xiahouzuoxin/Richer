@@ -23,6 +23,7 @@ struct InputView: View {
     @AppStorage("richer.dismissSetup") private var dismissSetup = false
     @State private var confirmDiscard = false
     @State private var showCodex = false
+    @State private var scheduleSource:String?
     @State private var composer = CodexComposer()
     private var workspace: Material? { session.materials.items.first { $0.directory != nil } }
     private var completing: Bool { composer.token != nil }
@@ -112,6 +113,29 @@ struct InputView: View {
     }
 
     var body: some View {
+        Group {
+            if viewModel.standard, let host = viewModel.pluginHost, host.inputController.browser.scheduled {
+                ScheduledTasks(owner:host).richerTheme().ignoresSafeArea(.container,edges:.top)
+            } else { chatContent }
+        }
+        .onChange(of: session.running) { wasRunning, running in
+            guard wasRunning && !running else { return }
+            defer { nextSkill = nil }
+            if session.error == nil && !session.output.isEmpty && session.status != "Stopped"
+            {
+                if let nextSkill {
+                    viewModel.select(nextSkill)
+                } else if session.skill.id != "dictionary" {
+                    if !session.skill.writing && session.skill.id != "free" && session.routing == TaskRouting() {
+                        session.override = session.lastProvider
+                        session.skill = .free
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var chatContent: some View {
         @Bindable var session = session
         VStack(alignment: .leading, spacing: compact ? 4 : 7) {
             topToolbar.frame(height: viewModel.standard ? Self.toolbarHeight : nil)
@@ -213,6 +237,14 @@ struct InputView: View {
             refreshCompletion()
         }
         .onChange(of:workspace?.id) { _, _ in refreshCompletion() }
+        .sheet(item:$viewModel.requestedSchedule,onDismiss:{ scheduleSource = nil }) { draft in
+            if let owner = viewModel.pluginHost {
+                ScheduleEditor(owner:owner,item:draft,interpret:scheduleSource.flatMap(Schedule.command)?.isEmpty == false && engine == nil &&
+                    session.provider(owner.providerStore)?.scheduleKey == owner.providerStore.activeProvider?.scheduleKey) {
+                    if let scheduleSource, viewModel.inputText == scheduleSource { viewModel.editDraft("") }
+                }
+            }
+        }
         .sheet(item: $session.pending) { plan in
             SendReview(plan: plan, session: session) {
                 session.run(plan, store: viewModel.providerStore, context: modelContext)
@@ -256,21 +288,7 @@ struct InputView: View {
                 before.defaultModel != after.defaultModel && choice.defaultModel == before.defaultModel else { return }
             session.override = after
         }
-        .onChange(of: session.running) { wasRunning, running in
-            guard wasRunning && !running else { return }
-            defer { nextSkill = nil }
-            if session.error == nil && !session.output.isEmpty && session.status != "Stopped"
-            {
-                if let nextSkill {
-                    viewModel.select(nextSkill)
-                } else if session.skill.id != "dictionary" {
-                    if !session.skill.writing && session.skill.id != "free" && session.routing == TaskRouting() {
-                        session.override = session.lastProvider
-                        session.skill = .free
-                    }
-                }
-            }
-        }
+
     }
 
     private func receive(_ providers: [NSItemProvider]) {
@@ -419,6 +437,8 @@ struct InputView: View {
             session.routing = TaskRouting()
             session.codexOptions.skill = skill
             composer.replace("",vm:viewModel)
+        case .command("schedule"):
+            composer.replace("/schedule ",vm:viewModel)
         case .command(let name):
             let draft = viewModel.inputText
             let suffix = composer.token.map { (draft as NSString).substring(from:NSMaxRange($0.range)) } ?? ""
@@ -475,14 +495,23 @@ struct InputView: View {
         return session.usesLatestAnswer || hasFiles
     }
 
+    private func beginSchedule(_ draft:String) {
+        composer.dismiss()
+        guard let request = Schedule.command(draft) else { return }
+        scheduleSource = viewModel.inputText
+        var item = Schedule(prompt:request.isEmpty ? session.chat.turns.last?.question ?? "" : request)
+        item.agent = (engine ?? .richer).rawValue
+        viewModel.requestedSchedule = item
+    }
+
     private func submit() {
         guard canSubmit else { return }
         if viewModel.isRecording {
             viewModel.toggleDictation()
             return
         }
-        if viewModel.inputText.hasPrefix("/schedule ") {
-            SettingsNavigator.shared.show(.init(pane:.schedules,schedule:viewModel.inputText),using:openSettings)
+        if Schedule.command(viewModel.inputText) != nil {
+            beginSchedule(viewModel.inputText)
             return
         }
         if complete() { return }
@@ -661,6 +690,9 @@ struct InputView: View {
                 Text("New task").foregroundStyle(.secondary)
             }
             Spacer()
+            if !session.temporary, !HistoryWriter.offline, let owner = viewModel.pluginHost {
+                ChatDelivery(owner:owner,chat:session.chat.id,running:session.running)
+            }
             WindowControls(viewModel:viewModel,dropping:pendingDrops > 0,onPinChanged:onPinChanged).equatable()
             ActionButton(actions:chatActions).fixedSize()
         }
@@ -745,16 +777,6 @@ struct InputView: View {
                 items.append(.init(String(localized:"Dock in chat"),"captions.bubble") { viewModel.pluginHost?.captionController.dock() })
             }
         }
-        if !session.temporary, let host = viewModel.pluginHost, host.nativeDefaults.bool(forKey:"tg.enabled"),
-           host.telegram.recipient != nil {
-            let chat = session.chat.id
-            let title = host.telegram.follows(chat) ? String(localized:"Remove Telegram subscription") : String(localized:"Send updates to Telegram")
-            items.append(.init(title,"paperplane") { host.telegram.toggle(chat) })
-        }
-        items.append(.init(String(localized:"Schedule task…"),"clock") {
-            let text = viewModel.inputText.isEmpty ? session.chat.turns.last?.question ?? "" : viewModel.inputText
-            SettingsNavigator.shared.show(.init(pane:.schedules,schedule:text),using:openSettings)
-        })
         items.append(.init(String(localized:"Save as plugin…"),"sparkles",perform:saveSkill))
         if !viewModel.inputText.isEmpty {
             items.append(.init(String(localized:"Read aloud"),"speaker.wave.2") { SpeechSynthesizer.shared.toggle(viewModel.inputText) })

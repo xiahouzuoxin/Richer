@@ -67,7 +67,49 @@ private final class BotFixture:URLProtocol {
         throw TaskIssue("Timed out waiting for fixture at \(line)")
     }
 
+    @MainActor static func checkScheduleEditor(_ prefs:UserDefaults) async throws {
+        let c = Coordinator(providerStore:ProviderStore(defaults:prefs),defaults:prefs)
+        let db = try ModelContainer(for:HistoryEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        c.modelContainer = db
+        let vm=InputViewModel(providerStore:c.providerStore,library:c.skills,toolDefaults:prefs)
+        vm.pluginHost = c
+        let ctrl=c.inputController
+        ctrl.prepare(viewModel:vm,modelContainer:db,openingStandard:true,onOpenHistory:{})
+        ctrl.attachWorkspace()
+        guard let w = ctrl.window else { throw TaskIssue("no window") }
+        func settle() async throws {
+          try await Task.sleep(for:.milliseconds(300))
+          w.contentView?.layoutSubtreeIfNeeded()
+        }
+        vm.inputText="draft"
+        try await settle()
+        ctrl.browser.scheduled = true
+        try await settle()
+        precondition(ctrl.browser.selected == nil && !c.isViewing(vm.session.chat.id))
+        ctrl.browser.scheduled = false
+        try await settle()
+        precondition(vm.inputText=="draft" && ctrl.browser.selected==vm.session.chat.id)
+        guard let e = w.initialFirstResponder as? RicherInputTextView, e.window === w,
+            w.makeFirstResponder(e) else { throw TaskIssue("Editor not restored") }
+        vm.inputText="/sch"
+        try await settle()
+        e.setSelectedRange(NSRange(location:4,length:0))
+        try await settle()
+        e.doCommand(by:#selector(NSResponder.insertTab(_:)))
+        try await settle()
+        guard vm.inputText=="/schedule " else { throw TaskIssue("Unexpected completion: "+vm.inputText) }
+        e.doCommand(by:#selector(NSResponder.insertNewline(_:)))
+        try await settle()
+        guard vm.requestedSchedule != nil, !vm.session.running, c.schedules.items.isEmpty else { throw TaskIssue("Expected schedule editor") }
+        vm.requestedSchedule=nil
+        try await settle()
+        precondition(vm.inputText=="/schedule " && !vm.session.running)
+        ctrl.close()
+        print("PASS: Scheduled navigation, draft, restored focus, Tab completion, Return and cancel")
+    }
+
     @MainActor static func main() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
         var cal = Calendar(identifier:.gregorian)
         cal.timeZone = TimeZone(identifier:"America/Los_Angeles")!
         func date(_ day:Int,_ hour:Int) -> Date {
@@ -96,9 +138,21 @@ private final class BotFixture:URLProtocol {
         for _ in 0..<10000 { precondition(item.nextDate(after:now)! > now) }
         print("10k interval calculations",start.duration(to:.now))
 
+        precondition(Schedule.command("/schedule") == "")
+        precondition(Schedule.command("/schedule   每天 9 点发简报") == "每天 9 点发简报")
+        precondition(Schedule.command("/Schedule\nweekly report") == "weekly report")
+        precondition(Schedule.command("/scheduler") == nil && Schedule.command("use /schedule") == nil)
+        precondition(SettingsScene.Pane(rawValue:"schedules") == nil && SettingsScene.Pane(rawValue:"telegram") == nil)
+        precondition(SettingsScene.Pane.allCases.contains(.channels))
+        for engine in AgentEngine.allCases {
+            let composer = CodexComposer()
+            composer.update("/sch",selection:NSRange(location:4,length:0),folder:nil,engine:engine)
+            precondition(composer.rows.first?.title == "/schedule")
+        }
         let suite = "test.away." + UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
         defer { prefs.removePersistentDomain(forName:suite) }
+        try await checkScheduleEditor(prefs)
         let model = ProviderConfig(id:UUID(),kind:.ollama,label:"Local",baseURL:"http://localhost:11434",defaultModel:"test",keychainKeyId:nil)
         let store = ProviderStore(defaults:prefs)
         store.add(model)
@@ -186,6 +240,20 @@ private final class BotFixture:URLProtocol {
         prefs.set(true,forKey:"tg.approve")
         prefs.set(2,forKey:"tg.mode")
         host.inputController.browser.current = vm
+        let browser = host.inputController.browser
+        browser.scheduled = true
+        precondition(browser.selected == nil && browser.current === vm && !host.isViewing(id))
+        browser.scheduled = false
+        precondition(browser.selected == id)
+        bot.setPreference(false,for:id)
+        precondition(TelegramService(host,defaults:prefs).chatPreference(id) == false)
+        precondition(bot.chatPreference(UUID()) == nil)
+        session.didFinish?(true)
+        try await Task.sleep(for:.milliseconds(80))
+        precondition(BotFixture.lock.withLock { BotFixture.sent.count == 1 })
+        bot.setPreference(true,for:id)
+        precondition(TelegramService(host,defaults:prefs).chatPreference(id) == true)
+        prefs.set(0,forKey:"tg.mode")
         for (index,allow) in [true,false].enumerated() {
             let grant = Task { try await session.authorize("Fixture",detail:"Test",destination:"Local") }
             try await wait { BotFixture.lock.withLock { BotFixture.sent.count >= index+2 } }
@@ -207,6 +275,8 @@ private final class BotFixture:URLProtocol {
             precondition(session.grant == nil)
         }
         precondition(BotFixture.lock.withLock { BotFixture.callbacks == ["Approved once","Expired","Denied","Expired"] })
+        bot.setPreference(nil,for:id)
+        precondition(TelegramService(host,defaults:prefs).chatPreference(id) == nil)
         // Reply to a mapped result while another chat could be active. Use the
         // injected offline client, then replay the same update to verify offset handling.
         prefs.set(true,forKey:"tg.remote")

@@ -11,6 +11,7 @@ final class InputViewModel {
     let session: TaskSession
     let library: SkillLibrary
     @ObservationIgnored var selectionTarget: SelectionTarget?
+    var requestedSchedule:Schedule?
     var onScreenshot: () -> Void = {}
 
     @ObservationIgnored private(set) var editRevision: UInt64 = 0

@@ -939,9 +939,11 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             precondition(content.bounds.height == 520)
             let commandEditor = window.initialFirstResponder as! RicherInputTextView
             window.makeFirstResponder(commandEditor)
-            let pluginCount = vm.pickerSkills.count + vm.pickerTools.count
-            let mention = CodexSuggestion.commands.firstIndex { $0.title == "/mention" }!
-            for _ in 0..<(pluginCount + mention) {
+            let shortcuts = CodexComposer()
+            shortcuts.update("/",selection:NSRange(location:1,length:0),folder:nil,engine:.codex,
+                             skills:vm.pickerSkills,servers:vm.pickerTools)
+            let mention = shortcuts.rows.firstIndex { $0.title == "/mention" }!
+            for _ in 0..<mention {
                 commandEditor.doCommand(by:#selector(NSResponder.moveDown(_:)))
             }
             commandEditor.doCommand(by:#selector(NSResponder.insertTab(_:)))

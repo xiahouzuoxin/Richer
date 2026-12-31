@@ -255,6 +255,22 @@ struct SessionSidebar: View {
                 }
             }.frame(height: InputView.toolbarHeight).padding(.horizontal,12)
                 .padding(.top,state.current?.toolbarInset ?? 3).padding(.bottom,compact ? 9 : 13)
+            Button {
+                selection?.cancel()
+                pendingID = nil
+                focused = false
+                state.scheduled.toggle()
+            } label: {
+                HStack(spacing:8) {
+                    Image(systemName:"clock").frame(width:16)
+                    Text("Scheduled").fontWeight(.medium)
+                    Spacer()
+                }.padding(.horizontal,8).frame(height:30)
+                    .background(state.scheduled ? Color.accentColor.opacity(0.15) : Color.clear,in:.rect(cornerRadius:7))
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).padding(.horizontal,10).padding(.bottom,7)
+                .accessibilityAddTraits(state.scheduled ? .isSelected : [])
+                .disabled(state.current?.isRecording == true || choosing)
             HStack(spacing:6) {
                 HStack(spacing:5) {
                     Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
@@ -487,6 +503,7 @@ struct SessionSidebar: View {
     }
 
     private func select(_ id: UUID) {
+        state.scheduled = false
         selection?.cancel()
         pendingID = id
         selection = Task { @MainActor in

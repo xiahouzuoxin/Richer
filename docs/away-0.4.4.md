@@ -5,8 +5,8 @@ Richer must be running and the Mac awake. Closing the chat is fine. Neither feat
 ## Telegram
 
 1. Create a dedicated bot with [BotFather](https://t.me/BotFather). Use a bot with no webhook or other polling client.
-2. In **Settings → Telegram**, enter its token. Send the eight-digit code to the bot in a private conversation within five minutes. Verify the numeric user ID on the Mac before confirming. The test message confirms pairing.
-3. Choose which results to forward. The default includes Telegram tasks and schedules explicitly configured for delivery. Use **Send updates to Telegram** on an individual saved chat for a subscription that lasts until Richer exits. Temporary chats are excluded.
+2. In **Settings → Messaging → Telegram**, enter its token. Send the eight-digit code to the bot in a private conversation within five minutes. Verify the numeric user ID on the Mac before confirming. The test message confirms pairing.
+3. Choose which results to forward. The default includes Telegram tasks and schedules explicitly configured for delivery. Use the paper plane switch in the chat toolbar to turn delivery on or off for that saved chat. It persists across launches for the current pairing. **Auto** means background delivery. Right-click the switch to return to the messaging default. A running remote or scheduled task follows its own delivery setting. Temporary chats are excluded.
 4. Enable remote tasks and remote approvals independently. A paired Telegram account can invoke local tools when remote tasks are allowed. Existing permissions and CLI policies still apply. Review the contents of every approval. Tool arguments can include sensitive data. Keep approvals disabled if those details should stay on the Mac.
 5. Use **Disconnect and forget token** to unpair. Revoke a compromised token in BotFather too. Messages already delivered remain in Telegram.
 
@@ -26,7 +26,7 @@ Incoming text more than ten minutes old is ignored. A one-time approval is tied 
 
 ## Schedules
 
-Use **Settings → Schedules → New schedule** or **Schedule task…** in chat. The chat action copies the text only. Review the model, prompt, local start date and delivery destination. Save explicitly. A future run costs the same as submitting a new task. A CLI may have its own access settings. The optional **Interpret timing with Richer** button sends the request to the active Richer provider once. In chat, submit `/schedule` followed by a space and a request to open this editor. Normal prompts incur no scheduling call.
+Choose **Scheduled** above the chat search field in the standard window. Search or filter the list, select a row to edit, or open its menu for history, run, pause, resume and delete. **Add** creates a new schedule. You can also right-click a sent question and choose **Schedule task…**. Only the text is copied. Review the model, prompt, local start date and delivery destination. Save explicitly. A future run costs the same as submitting a new task. A CLI may have its own access settings. The optional **Interpret timing with Richer** button sends the request to the active Richer provider once. In chat, type `/sch` and press Tab to complete `/schedule`. Submit the command alone to start with the last question or a blank prompt. Add a request after the command to interpret it automatically when using the active Richer model. Other agents allow explicit interpretation in the editor. Cancel keeps the draft intact. Normal prompts incur no scheduling call.
 
 The host serializes scheduled jobs and skips overlapping runs of the same job. It tracks the last 20 chat links per schedule. History retention can remove the underlying chat. An edited schedule must be saved again if the configured model or connection changes. Each run starts without the active window's attachments, selection, captions or draft. Pause or delete affects future runs only.
 
@@ -36,7 +36,7 @@ Recurring jobs catch up at most once within an hour. Missed one-time jobs can ru
 
 - Text only. No Telegram groups, media, voice, automatic bot setup or hosted relay.
 - The active Richer connection handles new Telegram prompts. Schedules created on Mac also support CLI agents. A task requiring a provider switch or draft review must be handled on Mac.
-- Schedules do not bind a workspace or independently select a model within a provider. Run history is grouped in Settings. Normal History still contains individual saved chats.
+- Schedules do not bind a workspace or independently select a model within a provider. Run history is grouped under Scheduled. Normal History still contains individual saved chats.
 - Long polling backs off on failure. Delivery is best effort. There is no durable outgoing queue. Check local history after network loss. Schedule state is saved before dispatch to avoid silently repeating side effects. Interrupted work is not automatically replayed.
 - A change to Telegram access does not undo work already executed. Stop running tasks separately. Previews and results travel through Telegram infrastructure.
 
@@ -76,4 +76,4 @@ The executable grew by 255,984 bytes. The small footprint differences are within
 
 If macOS denies access, Telegram settings offers **Retry Keychain access**. To pair again, enter a bot token in the secure field and choose **Save and pair again**. Richer saves the new token under a fresh Keychain account and retains the inaccessible item. A successful save resets the bot pairing, message links and remote permissions. Verify the new user ID and re-enable only the features you need. Disconnect removes only the active token. Old entries can still contain valid credentials. Revoke the old token in BotFather if needed.
 
-To enter the recovery screen without requesting the existing credential on startup, quit Richer and launch the signed app with `--repair-telegram`. Open Settings → Telegram. No credential should ever be passed as a launch argument.
+To enter the recovery screen without requesting the existing credential on startup, quit Richer and launch the signed app with `--repair-telegram`. Open Settings → Messaging → Telegram. No credential should ever be passed as a launch argument.

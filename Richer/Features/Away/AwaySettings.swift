@@ -1,8 +1,42 @@
 import SwiftUI
 
-struct TelegramSettings: View {
+/// A per-chat override takes precedence over the default delivery policy.
+struct ChatDelivery:View {
+    let owner:Coordinator
+    let chat:UUID
+    let running:Bool
+    @AppStorage("tg.enabled") private var enabled = false
+    @AppStorage("tg.mode") private var mode = 0
+    var body:some View {
+        if enabled, owner.telegram.recipient != nil {
+            let bot = owner.telegram
+            let fixed = running ? owner.taskDelivery(chat) : nil
+            let preference = fixed ?? bot.chatPreference(chat)
+            let background = preference == nil && mode == 1
+            let on = preference ?? (mode != 0)
+            Toggle(isOn:Binding(get:{ on },set:{ bot.setPreference($0,for:chat) })) {
+                HStack(spacing:4) {
+                    Image(systemName:on ? "paperplane.fill" : "paperplane")
+                        .foregroundStyle(on ? Color.accentColor : .secondary)
+                    Text(background ? "Auto" : "Telegram").font(.caption)
+                }
+            }.toggleStyle(SettingsSwitch()).controlSize(.small).fixedSize()
+                .disabled(fixed != nil)
+                .accessibilityLabel("Telegram updates for this chat")
+                .help(fixed != nil ? "This run uses its own delivery setting" : background ? "Telegram · Only when this chat is in the background" :
+                        on ? "Telegram · Updates on for this chat" : "Telegram · Updates off for this chat")
+                .contextMenu {
+                    Button("Use messaging default") { bot.setPreference(nil,for:chat) }
+                        .disabled(preference == nil || fixed != nil)
+                }
+        }
+    }
+}
+
+struct MessagingSettings:View {
     let bot:TelegramService
     @State private var token = ""
+    @State private var disconnect = false
     @AppStorage("tg.remote") private var remote = false
     @AppStorage("tg.approve") private var approve = false
     @AppStorage("tg.mode") private var mode = 0
@@ -10,100 +44,267 @@ struct TelegramSettings: View {
 
     var body:some View {
         Form {
-            Section("Telegram bot") {
-                Text(bot.status)
-                if bot.needsCredential {
-                    Button("Retry Keychain access") { bot.start() }
-                    Text("Or enter the bot token again. This keeps the old Keychain item and requires a new pairing. Remote control will be off until you enable it.")
-                    SecureField("Bot token",text:$token)
-                    Button("Save and pair again") { bot.connect(token); token = "" }.disabled(token.isEmpty)
-                } else if !enabled {
-                    Link("Create a dedicated bot with BotFather",destination:URL(string:"https://t.me/BotFather")!)
-                    SecureField("Bot token",text:$token)
-                    Button("Connect") { bot.connect(token); token = "" }.disabled(token.isEmpty)
-                } else {
-                    if let user = bot.recipient {
-                        Text("Paired user · " + String(user))
-                        Button("Send test message") { bot.test() }
-                    } else if let user = bot.candidate {
-                        Button("Confirm Telegram user " + String(user)) { bot.confirm() }
-                        Button("Reject") { bot.pair() }
+            Section {
+                HStack(spacing:10) {
+                    Image(systemName:"paperplane.fill").foregroundStyle(.white)
+                        .frame(width:30,height:30).background(.blue,in:Circle())
+                    VStack(alignment:.leading,spacing:2) {
+                        Text("Telegram").fontWeight(.semibold)
+                        HStack(spacing:5) {
+                            Circle().fill(bot.status == "Connected" ? Color.green : .secondary).frame(width:6,height:6)
+                            Text(LocalizedStringKey(bot.status))
+                            if let user = bot.recipient { Text("· " + String(user)) }
+                        }.font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if enabled {
+                        if bot.recipient != nil && !bot.needsCredential {
+                            Button("Send test") { bot.test() }
+                        }
+                        Menu {
+                            Button("Disconnect and forget token",role:.destructive) { disconnect = true }
+                        } label: { Image(systemName:"ellipsis.circle") }
+                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Manage bot")
                     } else {
-                        Text("Send this code in a private chat with your bot within five minutes.")
-                        Text(bot.code).font(.title.monospacedDigit()).textSelection(.enabled)
+                        Link("Create bot",destination:URL(string:"https://t.me/BotFather")!)
+                    }
+                }
+                if bot.needsCredential || !enabled {
+                    if bot.needsCredential {
+                        Button("Retry Keychain access") { bot.start() }
+                        Text("Pairing again keeps the previous Keychain item and resets remote access.").font(.caption)
+                    }
+                    HStack {
+                        SecureField("Bot token",text:$token)
+                        Button(bot.needsCredential ? "Save and pair again" : "Connect") {
+                            bot.connect(token)
+                            token = ""
+                        }.disabled(token.isEmpty)
+                    }
+                } else if let user = bot.candidate {
+                    HStack {
+                        Text("Pair with " + String(user) + "?")
+                        Spacer()
+                        Button("Reject") { bot.pair() }
+                        Button("Confirm") { bot.confirm() }
+                    }
+                } else if bot.recipient == nil {
+                    HStack {
+                        Text("Send this code privately to your bot within five minutes.")
+                        Spacer()
+                        Text(bot.code).font(.headline.monospacedDigit()).textSelection(.enabled)
                         Button("New code") { bot.pair() }
                     }
-                    Button("Disconnect and forget token",role:.destructive) { bot.disconnect() }
-                }
-            }
-            if bot.recipient != nil {
-                Section("Access") {
-                    Picker("Send results",selection:$mode) {
-                        Text("Telegram and selected schedules").tag(0)
+                } else {
+                    Picker("Default notifications",selection:$mode) {
+                        Text("Selected chats and tasks").tag(0)
                         Text("Also background chats").tag(1)
                         Text("All saved chats").tag(2)
                     }
                     Toggle("Accept tasks from Telegram",isOn:$remote)
-                    Toggle("Allow one-time approvals from Telegram",isOn:$approve)
+                    Toggle("Allow one-time approvals",isOn:$approve)
                         .onChange(of:approve) { _,allowed in if !allowed { bot.revokeApprovals() } }
-                    Text("Telegram receives results and, when approvals are enabled, tool details. Anyone controlling this account could run tools on your Mac. Use a private bot. Temporary chats stay local.")
-                        .foregroundStyle(.secondary)
+                }
+            } header: { Text("Channels") } footer: {
+                if bot.recipient != nil {
+                    Text("The chat switch overrides this default. Temporary chats stay local. Remote approvals send tool details to Telegram and can authorize actions on this Mac.")
                 }
             }
-        }.formStyle(.grouped)
+        }.formStyle(.grouped).toggleStyle(SettingsSwitch())
+        .confirmationDialog("Disconnect Telegram and forget this token?",isPresented:$disconnect) {
+            Button("Disconnect",role:.destructive) { bot.disconnect() }
+        }
     }
 }
 
-struct ScheduleSettings:View {
+extension Schedule {
+    static func command(_ text:String) -> String? {
+        guard text.first == "/" else { return nil }
+        let command = text.prefix(while:{ !$0.isWhitespace })
+        guard command.lowercased() == "/schedule" else { return nil }
+        return text.dropFirst(command.count).trimmingCharacters(in:.whitespacesAndNewlines)
+    }
+
+    var displayName:String {
+        if let name = title?.trimmingCharacters(in:.whitespacesAndNewlines), !name.isEmpty { return name }
+        return prompt
+    }
+    var cadence:String {
+        let time = start.formatted(date:.omitted,time:.shortened)
+        switch rule {
+        case .once: return String(localized:"Once")
+        case .daily: return String(localized:"Daily at \(time)")
+        case .weekdays: return String(localized:"Weekdays at \(time)")
+        case .weekly: return start.formatted(.dateTime.weekday(.wide)) + " · " + time
+        case .custom:
+            let names = Calendar.current.shortWeekdaySymbols
+            return days.sorted().compactMap { names.indices.contains($0-1) ? names[$0-1] : nil }.joined(separator:", ") + " · " + time
+        case .interval: return String(localized:"Every \(minutes) min")
+        }
+    }
+    var busy:Bool { status == "Running" || status == "Queued" }
+    var finishedOnce:Bool { rule == .once && !enabled && !busy && status == "Completed" && start <= .now }
+    var nextLabel:String {
+        if busy { return String(localized:String.LocalizationValue(status)) }
+        guard enabled, let next else {
+            if rule == .once && start <= .now && !status.isEmpty { return String(localized:String.LocalizationValue(status)) }
+            return String(localized:"Paused")
+        }
+        let time = next.formatted(date:.omitted,time:.shortened)
+        if Calendar.current.isDateInToday(next) { return String(localized:"Today at \(time)") }
+        if Calendar.current.isDateInTomorrow(next) { return String(localized:"Tomorrow at \(time)") }
+        return next.formatted(date:.abbreviated,time:.shortened)
+    }
+}
+
+struct ScheduledTasks:View {
     let owner:Coordinator
-    let seed:String?
     @State private var editing:Schedule?
     @State private var removing:Schedule?
-    var body:some View {
-        Form {
-            Section {
-                Button("New schedule…") { editing = Schedule() }
-                Text("Runs while Richer is open and Mac is awake. Each run starts a new saved chat. Times use the Mac’s local clock.")
-                    .foregroundStyle(.secondary)
+    @State private var query = ""
+    @State private var filter = Filter.all
+    @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
+    private enum Filter:String, CaseIterable {
+        case all = "All", active = "Active", paused = "Paused", completed = "Completed"
+        func matches(_ job:Schedule) -> Bool {
+            switch self {
+            case .all: return true
+            case .active: return job.enabled || job.busy
+            case .paused: return !job.enabled && !job.busy && !job.finishedOnce
+            case .completed: return job.finishedOnce
             }
-            ForEach(owner.schedules.items) { item in
-                Section {
-                    Text(item.prompt).lineLimit(3)
-                    Text(item.summary + " · " + item.status).foregroundStyle(.secondary)
-                    HStack {
-                        Button(item.enabled ? "Pause" : "Resume") {
-                            var copy = item
-                            copy.enabled.toggle()
-                            copy.next = copy.enabled ? copy.nextDate(after:.now) : nil
-                            if copy.enabled && copy.next == nil { editing = copy }
-                            else { owner.schedules.update(copy) }
+        }
+    }
+
+    private var visible:[Schedule] {
+        let search = query.trimmingCharacters(in:.whitespacesAndNewlines)
+        return owner.schedules.items.filter { job in
+            filter.matches(job) && (search.isEmpty || job.displayName.localizedStandardContains(search) || job.prompt.localizedStandardContains(search) ||
+                job.cadence.localizedStandardContains(search))
+        }.sorted { ($0.next ?? .distantFuture) < ($1.next ?? .distantFuture) }
+    }
+
+    private var header:some View {
+        HStack(spacing:12) {
+            Button { owner.inputController.browser.scheduled = false } label: {
+                Image(systemName:"chevron.left")
+            }.buttonStyle(.plain).help("Back to chat")
+            Text("Scheduled").font(.title2.weight(.semibold))
+            Spacer(minLength:0)
+            Menu {
+                Picker("Filter",selection:$filter) {
+                    ForEach(Filter.allCases,id:\.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                }.pickerStyle(.inline)
+            } label: {
+                Image(systemName:filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                    .foregroundStyle(filter == .all ? Color.secondary : .accentColor)
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Filter schedules")
+            HStack(spacing:6) {
+                Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search",text:$query).textFieldStyle(.plain)
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain)
+                }
+            }.padding(.horizontal,10).frame(minWidth:75,maxWidth:208,minHeight:29)
+                .overlay(Capsule().stroke(Color.secondary.opacity(0.28)))
+            Button { editing = Schedule() } label: {
+                Label("Add",systemImage:"plus").fixedSize().foregroundStyle(palette.editor)
+                    .padding(.horizontal,13).frame(height:30).background(Color.primary,in:Capsule())
+            }.buttonStyle(.plain)
+        }
+    }
+
+    private func actions(_ item:Schedule) -> some View {
+        Group {
+            Button("Edit…") { editing = item }.disabled(item.busy)
+            Button("Run now") { owner.schedules.run(item.id) }.disabled(item.busy)
+            if !item.busy {
+                Button(item.enabled ? "Pause" : item.rule == .once && item.start <= .now ? "Reschedule…" : "Resume") {
+                    var copy = item
+                    copy.enabled.toggle()
+                    copy.next = copy.enabled ? copy.nextDate(after:.now) : nil
+                    if copy.enabled && copy.next == nil { editing = copy }
+                    else { owner.schedules.update(copy) }
+                }
+            }
+            if !item.history.isEmpty {
+                Menu("History") {
+                    ForEach(item.history) { run in
+                        Button(run.date.formatted()) {
+                            owner.inputController.browser.scheduled = false
+                            owner.returnToChat(run.id)
                         }
-                        Button("Run now") { owner.schedules.run(item.id) }
-                        Button("Edit") { editing = item }
-                        if !item.history.isEmpty {
-                            Menu("History") {
-                                ForEach(item.history) { run in
-                                    Button(run.date.formatted()) { owner.returnToChat(run.id) }
-                                }
-                            }.fixedSize()
-                        }
-                        Spacer()
-                        Button("Delete",role:.destructive) { removing = item }
                     }
                 }
             }
-        }.formStyle(.grouped)
-        .onAppear { if let seed { editing = Schedule(prompt:seed) } }
-        .sheet(item:$editing) { item in ScheduleEditor(owner:owner,item:item) }
+            Divider()
+            Button("Delete",role:.destructive) { removing = item }
+        }
+    }
+
+    private func row(_ job:Schedule,width:CGFloat) -> some View {
+        HStack(spacing:0) {
+            HStack(spacing:6) {
+                if job.telegram { Image(systemName:"paperplane.fill").font(.caption).foregroundStyle(.secondary) }
+                Text(verbatim:job.displayName).lineLimit(1).help(job.prompt)
+            }.padding(.trailing,12).frame(width:width * 0.45,alignment:.leading)
+            Text(job.nextLabel).foregroundStyle(.secondary).lineLimit(2)
+                .padding(.trailing,10).frame(width:width * 0.28,alignment:.leading)
+            Text(job.cadence).foregroundStyle(.secondary).lineLimit(2).help(job.cadence)
+                .frame(maxWidth:.infinity,alignment:.leading)
+        }.frame(minHeight:52).contentShape(Rectangle()).onTapGesture { if !job.busy { editing = job } }
+        .contextMenu { actions(job) }
+    }
+
+    var body:some View {
+        VStack(spacing:0) {
+            header.padding(.bottom,22)
+            GeometryReader { geo in
+                let width = max(0,geo.size.width - 30)
+                let jobs = visible
+                VStack(alignment:.leading,spacing:0) {
+                    HStack(spacing:0) {
+                        Text("Task").frame(width:width * 0.45,alignment:.leading)
+                        Text("Next run").frame(width:width * 0.28,alignment:.leading)
+                        Text("Scheduled")
+                    }.font(.callout).foregroundStyle(.secondary).padding(.bottom,10)
+                    Divider()
+                    if jobs.isEmpty {
+                        if owner.schedules.items.isEmpty {
+                            ContentUnavailableView("No scheduled tasks",systemImage:"clock",
+                                description:Text("Click Add or type /schedule in a chat."))
+                        } else { ContentUnavailableView("No matching tasks",systemImage:"magnifyingglass") }
+                    } else {
+                        ScrollView {
+                            LazyVStack(spacing:0) {
+                                ForEach(jobs) { job in
+                                    HStack(spacing:0) {
+                                        row(job,width:width)
+                                        Menu { actions(job) } label: { Image(systemName:"ellipsis") }
+                                            .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                                            .frame(width:30).help("Task actions")
+                                    }
+                                    palette.rule.frame(height:1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }.padding(.horizontal,22).padding(.top,16 + (owner.inputController.viewModel?.toolbarInset ?? 0))
+        .frame(maxWidth:.infinity,maxHeight:.infinity).background(palette.editor)
+        .sheet(item:$editing) { job in ScheduleEditor(owner:owner,item:job) }
         .confirmationDialog("Delete schedule?",isPresented:Binding(get:{ removing != nil },set:{ if !$0 { removing = nil } }),presenting:removing) { job in
             Button("Delete",role:.destructive) { owner.schedules.update(job,delete:true) }
         }
     }
 }
 
-private struct ScheduleEditor:View {
+struct ScheduleEditor:View {
     let owner:Coordinator
     @State var item:Schedule
+    var interpret = false
+    var onSave: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var parsing = false
     @State private var issue = ""
@@ -112,7 +313,10 @@ private struct ScheduleEditor:View {
         VStack {
             Form {
                 Section("Task") {
+                    TextField("Name (optional)",text:Binding(get:{ item.title ?? "" },set:{ item.title = $0 }))
                     TextField("Request",text:$item.prompt,axis:.vertical).lineLimit(2...5)
+                    Text("Each run starts a new saved chat with this text only. Richer must be open and your Mac awake.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Button("Interpret timing with Richer") { parsing = true }
                         .disabled(parsing || item.prompt.isEmpty || owner.providerStore.activeProvider == nil)
                     if item.agent != "richer" {
@@ -127,7 +331,7 @@ private struct ScheduleEditor:View {
                 }
                 Section("When") {
                     Picker("Repeat",selection:$item.rule) {
-                        ForEach(Schedule.Rule.allCases,id:\.self) { Text($0.rawValue.capitalized).tag($0) }
+                        ForEach(Schedule.Rule.allCases,id:\.self) { Text(LocalizedStringKey($0.rawValue.capitalized)).tag($0) }
                     }
                     DatePicker("Start",selection:$item.start,displayedComponents:[.date,.hourAndMinute])
                     if item.rule == .interval {
@@ -149,7 +353,7 @@ private struct ScheduleEditor:View {
                 }
             }.formStyle(.grouped).disabled(parsing)
             HStack {
-                Text(item.nextDate(after:.now)?.formatted() ?? "Choose a future time")
+                Text(item.nextDate(after:.now)?.formatted() ?? String(localized:"Choose a future time"))
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save and enable") {
@@ -158,19 +362,27 @@ private struct ScheduleEditor:View {
                     item.enabled = true
                     item.destination = model.scheduleKey
                     item.recipient = item.telegram ? owner.telegram.recipient : nil
+                    if let previous = owner.schedules.items.first(where:{ $0.id == item.id }) {
+                        item.history = previous.history
+                        item.status = previous.busy ? previous.status : ""
+                    }
                     owner.schedules.update(item)
+                    onSave?()
                     dismiss()
                 }.disabled(parsing || item.prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ||
                     item.prompt.hasPrefix("/schedule ") || model == nil || item.nextDate(after:.now) == nil ||
                     (item.telegram && owner.telegram.recipient == nil))
             }.padding()
-        }.frame(width:570,height:540)
+        }.frame(width:560,height:540)
+        .onAppear { if interpret { parsing = true } }
         .task(id:parsing) {
             guard parsing else { return }
             defer { parsing = false }
             do {
                 var draft = try await Schedule.parse(item.prompt,store:owner.providerStore)
+                try Task.checkCancellation()
                 draft.id = item.id
+                draft.title = item.title
                 draft.history = item.history
                 draft.agent = item.agent
                 item = draft

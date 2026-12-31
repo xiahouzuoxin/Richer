@@ -463,9 +463,20 @@ import SwiftData
         var large = b
         large.answer = String(repeating:"x",count:4097)
         let short = Array(repeating:a,count:33)
+        for (gap, pinned, nearby) in [(-5.0,true,true), (0,true,true), (1,true,true),
+                                     (1.5,false,true), (48,false,true), (49,false,false)] {
+            let position = TranscriptScroll.EndPosition(gap:CGFloat(gap))
+            precondition(position.pinned == pinned && position.nearby == nearby)
+        }
+        print("PASS: bottom anchoring, subpixel tolerance and independent streaming threshold")
         precondition(TranscriptScroll.liveTail(short) == 8)
         precondition(TranscriptScroll.liveTail(short + [large]) == 1)
         precondition(TranscriptScroll.liveTail([a,large]) == 2)
+        precondition(TranscriptScroll.liveTail([large,a,b]) == 3)
+        precondition(TranscriptScroll.liveTail([a,large,a,b]) == 2)
+        var oversized = large
+        oversized.answer = String(repeating:"x",count:12000)
+        precondition(TranscriptScroll.liveTail([oversized,a,b]) == 2)
         let original = ChatSession(turns:[a,b])
         let fork = original.branch(before:b.id)!
         precondition(fork.id != original.id && fork.turns.count == 1 && fork.checkpoint(.codex) == nil)

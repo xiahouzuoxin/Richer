@@ -741,6 +741,53 @@ private struct StreamFixture: LLMClient {
             if let event = CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,wheel1:delta,wheel2:0,wheel3:0),
                let wheel = NSEvent(cgEvent:event) { scroll.scrollWheel(with:wheel) }
         }
+        func reportViewport(_ phase:String) {
+            let heights = scrollViews(document).compactMap { nested -> CGFloat? in
+                guard let text = nested.documentView as? NSTextView, text.isSelectable else { return nil }
+                return text.convert(text.visibleRect, to: clip).intersection(clip.bounds).height
+            }
+            print("viewport",phase,"height",Int(document.bounds.height),"table_points",Int(heights.reduce(0,+)),"mounted",heights.count,"gap",Int(document.bounds.maxY - clip.bounds.maxY))
+        }
+        let matched = CommandLine.arguments.contains("--matched")
+        func settleAtEnd(_ phase: String) async throws {
+            // A lazy stack may revise its estimated height after each jump.
+            // Require two stable samples before charging CPU to the next phase.
+            var stable = 0
+            for _ in 0..<12 {
+                clip.scroll(to: NSPoint(x:0, y:max(0,document.bounds.maxY - clip.bounds.height)))
+                scroll.reflectScrolledClipView(clip)
+                root.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                try await Task.sleep(for:.milliseconds(160))
+                stable = abs(document.bounds.maxY-clip.bounds.maxY) < 2 ? stable+1 : 0
+                if stable == 2 { break }
+            }
+            reportViewport(phase)
+            guard stable == 2,
+                  scrollViews(document).contains(where: { nested in
+                      guard let text = nested.documentView as? NSTextView else { return false }
+                      return text.convert(text.visibleRect, to:clip).intersection(clip.bounds).height > 350
+                  }) else { throw TaskIssue("Bottom table is not visible") }
+        }
+        if matched {
+            reportViewport("initial")
+            try await settleAtEnd("start")
+        }
+        if CommandLine.arguments.contains("--check-reader") {
+            guard hidden else { throw TaskIssue("Reader fixture requires a hidden window") }
+            for (delta,width) in [(24,1046),(240,1100)] {
+                wheel(Int32(delta))
+                try await Task.sleep(for:.milliseconds(200))
+                window.setContentSize(NSSize(width:width,height:720))
+                try await Task.sleep(for:.milliseconds(500))
+                reportViewport("reader")
+                guard document.bounds.maxY - clip.bounds.maxY > 5 else {
+                    throw TaskIssue("Resizing pulled the reader to the bottom")
+                }
+            }
+            print("PASS: reader stays away from the bottom across width changes")
+            return
+        }
         let resizeStart = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
         try await sample("resize") { window.setContentSize(NSSize(width:990+abs($0%30-15)*10,height:720)) }
         // Programmatic frame changes omit AppKit's end-of-drag notification.
@@ -749,13 +796,6 @@ private struct StreamFixture: LLMClient {
         print("settled resize cpu_ms",(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)-resizeStart)/1000000,
               "footprint_KiB",footprint())
         guard abs(document.bounds.maxY-clip.bounds.maxY) < 60 else { throw TaskIssue("Lost bottom anchor") }
-        func reportViewport(_ phase:String) {
-            let heights = scrollViews(document).compactMap { nested -> CGFloat? in
-                guard let text = nested.documentView as? NSTextView, text.isSelectable else { return nil }
-                return text.visibleRect.height
-            }
-            print("viewport",phase,"height",Int(document.bounds.height),"table_points",Int(heights.reduce(0,+)),"mounted",heights.count)
-        }
         // All three builds have settled on the same bottom table here.
         // A later jump to a lazy stack's estimated height cannot guarantee that.
         reportViewport("anchor")
@@ -765,6 +805,13 @@ private struct StreamFixture: LLMClient {
         try await sample("long scroll") { _ in wheel(225) }
         reportViewport("continuous")
         guard document.bounds.maxY-clip.bounds.maxY > 2000 else { throw TaskIssue("Scroll did not move") }
+        if matched {
+            try await Task.sleep(for:.milliseconds(500))
+            reportViewport("paused")
+            print("paused_KiB",footprint())
+            try await settleAtEnd("return")
+            print("returned_KiB",footprint())
+        }
         try checkVisible(scroll)
         let live = InputViewModel(providerStore:store,library:vm.library,toolDefaults:prefs)
         if hidden {

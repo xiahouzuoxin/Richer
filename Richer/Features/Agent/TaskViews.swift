@@ -163,10 +163,37 @@ struct MaterialPreview: View {
 @MainActor final class TranscriptReflow {
     private var timer: Timer?
     private var target: CGFloat = 0
+    weak var marker: NSView?
+
+    // A lazy prefix can change its estimated height by several screens at
+    // the settled width. Preserve a reader's offset in the last viewport
+    // when AppKit would otherwise clamp it all the way to the bottom.
+    private func commit(_ width: CGFloat, apply: (CGFloat) -> Void) {
+        guard let scroll = marker?.enclosingScrollView, let doc = scroll.documentView else {
+            apply(width)
+            return
+        }
+        let clip = scroll.contentView
+        let gap = doc.bounds.maxY - clip.bounds.maxY
+        let oldWidth = clip.bounds.width
+        apply(width)
+        guard gap > 1, gap <= clip.bounds.height else { return }
+        DispatchQueue.main.async { [weak self, weak scroll, weak doc] in
+            guard let self, self.timer == nil, self.target == width, let scroll, let doc,
+                  self.marker?.enclosingScrollView === scroll, scroll.documentView === doc else { return }
+            scroll.window?.contentView?.layoutSubtreeIfNeeded()
+            guard abs(scroll.contentView.bounds.width - oldWidth) > 0.5,
+                  doc.bounds.maxY - scroll.contentView.bounds.maxY <= 1 else { return }
+            let clip = scroll.contentView
+            clip.scroll(to:NSPoint(x:clip.bounds.minX,y:max(0,doc.bounds.maxY - clip.bounds.height - gap)))
+            scroll.reflectScrolledClipView(clip)
+        }
+    }
 
     func cancel() {
         timer?.invalidate()
         timer = nil
+        target = 0
     }
 
     func resize(to width: CGFloat, current: CGFloat?, apply: @escaping (CGFloat) -> Void) {
@@ -185,7 +212,7 @@ struct MaterialPreview: View {
             MainActor.assumeIsolated {
                 guard let self, self.timer === fired else { return }
                 self.timer = nil
-                apply(self.target)
+                self.commit(self.target,apply:apply)
             }
         }
         timer = next
@@ -204,7 +231,7 @@ private struct ChatTranscript: View {
     var body: some View {
         GeometryReader { bounds in
             let width = min(1040,bounds.size.width)
-            TranscriptScroll(session: session, store: store).equatable()
+            TranscriptScroll(reflow: reflow, session: session, store: store).equatable()
                 .frame(width: layoutWidth ?? width, height: bounds.size.height)
                 .offset(x:max(0,(bounds.size.width - 1040) / 2))
                 .onChange(of:width, initial:true) { _, proposed in
@@ -260,12 +287,36 @@ private struct FindMessages: View {
     }
 }
 
+private struct TranscriptMarker: NSViewRepresentable {
+    let reflow: TranscriptReflow
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        reflow.marker = view
+        return view
+    }
+    func updateNSView(_ view:NSView, context:Context) {}
+}
+
 struct TranscriptScroll: View, Equatable {
+    let reflow: TranscriptReflow
     @Environment(\.compactTranscript) private var compact
     let session: TaskSession
     let store: ProviderStore
     @State private var match: UUID?
     @State private var nearEnd = true
+    @State private var atBottom = true
+
+    // Lazy row estimates change as a window reflows. Preserve the bottom only
+    // for readers actually there. Streaming keeps its wider follow threshold.
+    struct EndPosition: Equatable {
+        let pinned: Bool
+        let nearby: Bool
+
+        init(gap: CGFloat) {
+            pinned = gap <= 1
+            nearby = gap <= 48
+        }
+    }
     @State private var layout = TranscriptLayout()
     @Namespace private var viewport
     @State private var end = UUID()
@@ -282,7 +333,10 @@ struct TranscriptScroll: View, Equatable {
             // as soon as a newer turn can cover the viewport.
             if turns.count > 32 && count > 0 && turn.answer.utf8.count > 4096 { break }
             remaining -= turn.answer.utf8.count + turn.question.utf8.count
-            if count >= 2 && (remaining < 0 || turn.answer.utf8.count > 3000
+            // A single lazy row above the eager tail can shift the scroll
+            // origin by its entire height when it leaves the viewport.
+            let lonePrefix = count == turns.count - 1
+            if count >= 2 && (remaining < 0 || (!lonePrefix && turn.answer.utf8.count > 3000)
                 || turn.inputs?.isEmpty == false || turn.pictures?.isEmpty == false) { break }
             count += 1
         }
@@ -290,7 +344,7 @@ struct TranscriptScroll: View, Equatable {
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.session === rhs.session && lhs.store === rhs.store
+        lhs.session === rhs.session && lhs.store === rhs.store && lhs.reflow === rhs.reflow
     }
 
     var body: some View {
@@ -312,7 +366,7 @@ struct TranscriptScroll: View, Equatable {
                         ChatExchange(turn:turn, matched:selectedMatch == turn.id, latest:turn.id == latest)
                     }
                     LiveExchange(session:session,store:store).environment(\.transcriptLayout,nil)
-                    Color.clear.frame(height: 1).id(end)
+                    TranscriptMarker(reflow:reflow).frame(height:1).allowsHitTesting(false).id(end)
                 }
                 .environment(\.transcriptLayout,layout)
                 .padding(.horizontal, 2).padding(.vertical, 5)
@@ -347,10 +401,13 @@ struct TranscriptScroll: View, Equatable {
                         // Only the bottom sentinel is a scroll destination. Avoid
                         // tracking a target ID for every wheel event.
                         .defaultScrollAnchor(.bottom, for:.initialOffset)
-                        .defaultScrollAnchor(nearEnd && session.running ? .bottom : nil, for:.sizeChanges)
-                        .onScrollGeometryChange(for: Bool.self) { geometry in
-                            geometry.visibleRect.maxY + 48 >= geometry.contentSize.height
-                        } action: { _, value in nearEnd = value }
+                        .defaultScrollAnchor(nearEnd && (atBottom || session.running) ? .bottom : nil, for:.sizeChanges)
+                        .onScrollGeometryChange(for: EndPosition.self) { geometry in
+                            EndPosition(gap:geometry.contentSize.height - geometry.visibleRect.maxY)
+                        } action: { _, value in
+                            if atBottom != value.pinned { atBottom = value.pinned }
+                            if nearEnd != value.nearby { nearEnd = value.nearby }
+                        }
                 } else {
                     GeometryReader { bounds in
                         transcript.coordinateSpace(name: viewport)

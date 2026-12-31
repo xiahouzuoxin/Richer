@@ -42,12 +42,26 @@ final class BotAPI {
         config.timeoutIntervalForRequest = 65
         session = URLSession(configuration:config)
     }
-    func call<T:Decodable>(_ method:String,_ body:[String:Any]) async throws -> T {
+    func call<T:Decodable>(_ method:String,_ body:[String:Any],photo:Data? = nil) async throws -> T {
         guard let url = URL(string:"https://api.telegram.org/bot" + token + "/" + method) else { throw URLError(.badURL) }
         var request = URLRequest(url:url)
         request.httpMethod = "POST"
-        request.setValue("application/json",forHTTPHeaderField:"Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject:body)
+        if let photo {
+            // Richer's rendered answer images are bounded PNGs. Never resolve paths or URLs.
+            guard method == "sendPhoto", let recipient = body["chat_id"] as? Int64,
+                  photo.count <= 10_000_000, photo.starts(with:[137,80,78,71,13,10,26,10])
+            else { throw URLError(.cannotDecodeContentData) }
+            let boundary = UUID().uuidString
+            var payload = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n\(recipient)\r\n".utf8)
+            payload.append(contentsOf:"--\(boundary)\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"answer.png\"\r\nContent-Type: image/png\r\n\r\n".utf8)
+            payload.append(photo)
+            payload.append(contentsOf:"\r\n--\(boundary)--\r\n".utf8)
+            request.setValue("multipart/form-data; boundary=" + boundary,forHTTPHeaderField:"Content-Type")
+            request.httpBody = payload
+        } else {
+            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject:body)
+        }
         let (data,response) = try await session.data(for:request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return try JSONDecoder().decode(BotResponse<T>.self,from:data).result
@@ -57,6 +71,9 @@ final class BotAPI {
 @Observable @MainActor final class TelegramService {
     private weak var owner:Coordinator?
     private let defaults:UserDefaults
+    var scheduleNotifications:Bool { defaults.object(forKey:"tg.schedules") as? Bool ?? true }
+    var defaultScheduleDelivery:Bool { scheduleNotifications && defaults.bool(forKey:"tg.enabled") && recipient != nil }
+
     private var account:String {
         guard let slot = defaults.string(forKey:"tg.slot"), let id = UUID(uuidString:slot) else {
             return "richer.telegram.bot"
@@ -194,12 +211,12 @@ final class BotAPI {
         }
     }
 
-    private func send(_ text:String, chat:UUID? = nil, buttons:[[String:String]] = []) async -> Int? {
+    private func send(_ text:String, chat:UUID? = nil, buttons:[[String:String]] = [], photo:Data? = nil) async -> Int? {
         guard let api, let recipient else { return nil }
         var body:[String:Any] = ["chat_id":recipient,"text":text,"link_preview_options":["is_disabled":true]]
         if !buttons.isEmpty { body["reply_markup"] = ["inline_keyboard":[buttons]] }
         do {
-            let result:TelegramUpdate.Reply = try await api.call("sendMessage",body)
+            let result:TelegramUpdate.Reply = try await api.call(photo == nil ? "sendMessage" : "sendPhoto",body,photo:photo)
             guard self.api === api else { return nil }
             if let chat {
                 if links.count >= 256, let first = links.keys.min() { links[first] = nil }
@@ -210,7 +227,7 @@ final class BotAPI {
         } catch { if self.api === api { status = "Delivery failed" }; return nil }
     }
     func test() { result(nil,text:"Richer connected. Send /help for commands.") }
-    func result(_ chat:UUID?,text:String) {
+    func result(_ chat:UUID?,text:String,pictures:[Data] = []) {
         guard let api, recipient != nil else { return }
         Task {
             var remaining = text[...]
@@ -220,6 +237,14 @@ final class BotAPI {
                 remaining = remaining.dropFirst(chunk.count)
                 let suffix = part == 8 && !remaining.isEmpty ? "\n… Open Richer for the rest." : ""
                 guard await send(String(chunk)+suffix,chat:chat) != nil else { return }
+            }
+            for photo in pictures.prefix(4) {
+                guard self.api === api else { return }
+                if await send("",chat:chat,photo:photo) == nil {
+                    guard self.api === api else { return }
+                    _ = await send("Image unavailable. Open Richer on Mac.",chat:chat)
+                    return
+                }
             }
         }
     }
@@ -293,7 +318,11 @@ final class BotAPI {
         guard defaults.bool(forKey:"tg.remote") else { result(nil,text:"Remote tasks disabled on Mac."); return }
         if text == "/new" { current = nil; result(nil,text:"Next message starts a new chat."); return }
         if text == "/tasks" {
-            let tasks = owner.liveSessions.filter { $0.session.running && !$0.session.temporary && links.values.contains($0.session.chat.id) }
+            let tasks = owner.liveSessions.filter { vm in
+                let id = vm.session.chat.id
+                guard vm.session.running, !vm.session.temporary else { return false }
+                return owner.taskDelivery(id) ?? chatPreference(id) ?? links.values.contains(id)
+            }
             result(nil,text:tasks.isEmpty ? "No linked tasks." : tasks.map {
                 "\($0.session.chat.id.uuidString.prefix(8)) · \($0.session.grant == nil ? "Running" : "Needs approval")"
             }.joined(separator:"\n"))

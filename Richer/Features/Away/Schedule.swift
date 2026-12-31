@@ -78,6 +78,8 @@ struct Schedule: Codable, Identifiable, Equatable {
     @ObservationIgnored private var observers: [(NotificationCenter,NSObjectProtocol)] = []
     private var active: [UUID:UUID] = [:]
     private var waiting: [UUID] = []
+    private var opening:UUID?
+    func isRunning(_ chat:UUID) -> Bool { active.values.contains(chat) }
     init(_ owner:Coordinator, defaults:UserDefaults = .standard) {
         self.owner = owner
         self.defaults = defaults
@@ -110,7 +112,7 @@ struct Schedule: Codable, Identifiable, Equatable {
             let id = items[i].id
             if let date = items[i].next, date <= now {
                 let run = items[i].claim(at:now)
-                if active[id] == nil && !waiting.contains(id) {
+                if opening != id && active[id] == nil && !waiting.contains(id) {
                     if run { waiting.append(id); items[i].status = "Queued" }
                     else { items[i].status = "Skipped" }
                 }
@@ -144,27 +146,48 @@ struct Schedule: Codable, Identifiable, Equatable {
     }
 
     func run(_ id:UUID) {
-        guard active[id] == nil, !waiting.contains(id) else { return }
+        guard opening != id, active[id] == nil, !waiting.contains(id) else { return }
         waiting.append(id)
         drain()
     }
 
     private func drain() {
-        while active.isEmpty, !waiting.isEmpty, let owner {
+        while opening == nil, active.isEmpty, !waiting.isEmpty, let owner {
             let id = waiting.removeFirst()
             guard let i = items.firstIndex(where:{ $0.id == id }) else { continue }
-            let job = items[i]
             items[i].status = "Running"
             persist()
-            do {
-                guard !job.telegram || (job.recipient != nil && job.recipient == owner.telegram.recipient)
-                else { throw TaskIssue("Check Telegram pairing.") }
-                let chat = try owner.runAway(job.prompt, destination:job.destination, telegram:job.telegram, agent:job.agent)
-                active[id] = chat
-                items[i].history = [Schedule.Run(id:chat,date:.now)] + items[i].history.prefix(19)
-            } catch { items[i].status = error.localizedDescription }
-            persist()
+            let job = items[i]
+            guard let log = job.history.first?.id else {
+                launch(job,owner,nil)
+                continue
+            }
+            opening = id
+            Task { @MainActor in
+                defer { opening = nil; drain() }
+                do {
+                    let vm = try await owner.scheduleLog(log)
+                    guard let current = items.first(where:{ $0.id == id }), current.status == "Running" else { return }
+                    launch(current,owner,vm)
+                } catch {
+                    if let i = items.firstIndex(where:{ $0.id == id && $0.status == "Running" }) { items[i].status = error.localizedDescription; persist() }
+                }
+            }
         }
+    }
+
+    private func launch(_ job:Schedule,_ owner:Coordinator,_ vm:InputViewModel?) {
+        guard let i = items.firstIndex(of:job) else { return }
+        do {
+            let send = job.telegram && owner.telegram.scheduleNotifications
+            guard !send || (job.recipient != nil && job.recipient == owner.telegram.recipient)
+            else { throw TaskIssue("Check Telegram pairing.") }
+            let chat = try owner.runAway(job.prompt,continuing:vm,scheduled:true,destination:job.destination,telegram:send,agent:job.agent)
+            active[job.id] = chat
+            // The first link is the stable log. Preserve distinct pre-upgrade runs.
+            items[i].history = [Schedule.Run(id:chat,date:.now)] + job.history.filter { $0.id != chat }.prefix(19)
+        } catch { items[i].status = error.localizedDescription }
+        persist()
     }
 
     func finished(_ chat:UUID, success:Bool) {
@@ -307,8 +330,8 @@ extension ScheduleService {
         let create = name == "schedule_create", update = name == "schedule_update"
         let old = items.first { $0.id.uuidString.lowercased() == (args["id"] as? String)?.lowercased() && visible($0) }
         guard create ? args["id"] == nil : old != nil else { throw unavailable }
-        var job = old ?? Schedule(telegram:remote == true)
-        guard active[job.id] == nil, !waiting.contains(job.id) else { throw unavailable }
+        var job = old ?? Schedule(telegram:remote == true || host.telegram.defaultScheduleDelivery)
+        guard opening != job.id, active[job.id] == nil, !waiting.contains(job.id) else { throw unavailable }
         if create || update {
             struct Change:Decodable {
                 let prompt:String?, rule:Schedule.Rule?, start:String?, minutes:Int?, days:Set<Int>?, telegram:Bool?, enabled:Bool?
@@ -347,7 +370,7 @@ extension ScheduleService {
         func validate() throws {
             try verify()
             guard items.first(where:{ $0.id == proposal.id }) == old,
-                  active[proposal.id] == nil, !waiting.contains(proposal.id) else { throw unavailable }
+                  opening != proposal.id, active[proposal.id] == nil, !waiting.contains(proposal.id) else { throw unavailable }
             if name != "schedule_delete" && (proposal.enabled || name == "schedule_run") {
                 guard host.providerStore.awayModel(proposal.agent)?.scheduleKey == proposal.destination,
                       !proposal.telegram || (proposal.recipient != nil && proposal.recipient == host.telegram.recipient),
@@ -356,7 +379,8 @@ extension ScheduleService {
         }
         try validate()
         let model = host.providerStore.awayModel(proposal.agent)
-        let preview = describe(proposal) + "\n" + (model?.destination ?? proposal.agent)
+        let muted = proposal.telegram && !host.telegram.scheduleNotifications ? " · Telegram muted in Messaging" : ""
+        let preview = describe(proposal) + muted + "\n" + (model?.destination ?? proposal.agent)
         return NativeAction(name:name,arguments:json,target:preview,returnsImage:false,
                             scheduleID:name == "schedule_delete" ? nil : proposal.id) { [self] in
             try validate()

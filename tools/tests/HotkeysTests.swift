@@ -7,12 +7,11 @@ import KeyboardShortcuts
     static func main() async throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
-        precondition(KeyboardShortcuts.Name.selectionReply.defaultShortcut == nil)
         let menu = MenuBarContent.visibleSkills(Skill.defaults + [Skill(name:"Reply"), Skill(name:"Hidden", enabled:false)])
-        precondition(Skill.defaults.contains { $0.id == "reply" } && !menu.contains { $0.id == "reply" })
+        precondition(!Skill.defaults.contains { $0.id == "reply" } && !menu.contains { $0.id == "reply" })
         precondition(menu.contains { $0.name == "Reply" } && !menu.contains { !$0.enabled })
         precondition(["translate","refine","dictionary"].allSatisfy(Set(menu.map(\.id)).contains))
-        print("PASS: compact status menu, Reply remains available without a default shortcut")
+        print("PASS: compact status menu, retired Reply excluded, user-defined skills retained")
         let frame = NSRect(x:0, y:0, width:850, height:480)
         let chat = ChatWindow(contentRect:frame)
         let floating = InputPanel(contentRect:frame)

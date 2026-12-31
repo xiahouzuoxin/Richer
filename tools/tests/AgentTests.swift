@@ -457,7 +457,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         print("PASS: writing skills accept all inputs, retaining custom prompts and custom workflow restrictions")
         let protectedSkills = sortable.list
         for skill in protectedSkills { sortable.remove(skill) }
-        precondition(sortable.list == protectedSkills && protectedSkills.count == 4)
+        precondition(sortable.list == protectedSkills && protectedSkills.count == 3)
         var created = Skill(name:"My Plugin",instruction:"Make notes")
         sortable.save(created)
         created.instruction = "Edit notes"
@@ -494,7 +494,7 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         precondition(protectedStore.providers.last == dictionary && protectedStore.activeProvider?.id == config.id)
         print("PASS: default Eudic survives reorder and removal attempts without changing the active LLM")
         precondition(lib.list[0].primaryTarget == "fr" && lib.list[1].instruction.hasPrefix("Earlier prompt"))
-        precondition(lib.list[1].adjustment(.casual) == "Earlier tone" && lib.list[2].instruction.hasPrefix("Previous reply"))
+        precondition(lib.list[1].adjustment(.casual) == "Earlier tone" && !lib.list.contains { $0.id == "reply" })
         for var skill in lib.list.filter(\.writing) {
             skill.instruction = "Custom \(skill.id) {{materials}} {{input}}"
             skill.format = "JSON"
@@ -2522,7 +2522,7 @@ extension AgentTests {
     @MainActor static func testDirectWriting(_ source:InputViewModel, _ config:ProviderConfig, _ defaults:UserDefaults) async throws {
         let db = try ModelContainer(for:HistoryEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
         let sample = "新版空闲内存 19.8 MB，CPU 0.0%，10 秒采样期间未记录到唤醒。能耗改善通过 CPU 和唤醒次数评估，未直接测量电池耗电。"
-        for mode in ["translate","refine","reply","automatic","custom"] {
+        for mode in ["translate","refine","automatic","custom"] {
             let fixture = WritingFixture()
             let session = TaskSession(clientFactory:{ _,_ in fixture })
             let vm = InputViewModel(providerStore:source.providerStore,
@@ -2564,7 +2564,7 @@ extension AgentTests {
                 precondition(!session.usesLatestAnswer && (try? session.makePlan(vm)) == nil)
                 vm.select(translate)
                 precondition(!session.usesLatestAnswer)
-                vm.select(Skill.defaults.first { $0.id == "reply" }!)
+                vm.select(Skill.defaults.first { $0.id == "refine" }!)
                 precondition(session.usesLatestAnswer)
                 session.invalidate()
                 precondition(!session.usesLatestAnswer)

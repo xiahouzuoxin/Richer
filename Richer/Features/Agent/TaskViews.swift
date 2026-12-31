@@ -565,7 +565,7 @@ private struct QuestionCommands: View {
             }
             if vm.pluginHost != nil {
                 Button("Schedule task…") {
-                    var draft = Schedule(prompt:question)
+                    var draft = Schedule(prompt:question,telegram:vm.pluginHost?.telegram.defaultScheduleDelivery == true)
                     draft.agent = (vm.session.override?.kind.engine ?? .richer).rawValue
                     vm.requestedSchedule = draft
                 }
@@ -949,6 +949,10 @@ private struct ChatExchange: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
+            if let date = turn.scheduledAt {
+                Label(date.formatted(date:.abbreviated,time:.standard),systemImage:"clock")
+                    .interfaceFont(.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity)
+            }
             QuestionBubble(turn:turn,matched:matched)
             if let records = turn.tools, !records.isEmpty {
                 RecordedTools(records:records,elapsed:turn.elapsedSeconds,usage:turn.usage)

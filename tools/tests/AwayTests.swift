@@ -6,6 +6,10 @@ private struct LocalAnswer:LLMClient {
     var supportsTools:Bool { true }
     func stream(_ request:LLMRequest) -> AsyncThrowingStream<TextDelta,Error> {
         AsyncThrowingStream { stream in
+            if request.messages.last?.content == "scheduled-clock" {
+                precondition(request.historyCount == 0 && request.images.isEmpty)
+                precondition(!request.messages.contains { $0.content.contains("Offline answer") || $0.content.contains("prior-marker") })
+            }
             if request.messages.last?.content.contains("每隔1小时返回一下本机时间") == true,
                request.exchanges.count < 2 {
                 if let tool = request.tools.first(where:{ $0.name.hasSuffix("_schedule_create") }) {
@@ -44,14 +48,22 @@ private final class BotFixture:URLProtocol {
                 data.append(contentsOf:bytes.prefix(n))
             }
         }
-        let body = try! JSONSerialization.jsonObject(with:data) as! [String:Any]
+        let body:[String:Any]
+        if url.lastPathComponent == "sendPhoto" {
+            let content = request.value(forHTTPHeaderField:"Content-Type")!
+            precondition(content.hasPrefix("multipart/form-data; boundary="))
+            precondition(data.range(of:Data("name=\"chat_id\"\r\n\r\n7\r\n".utf8)) != nil)
+            precondition(data.range(of:Data("Content-Type: image/png\r\n\r\n".utf8)) != nil)
+            precondition(data.range(of:Data([137,80,78,71,13,10,26,10])) != nil)
+            body = ["photo":true]
+        } else { body = try! JSONSerialization.jsonObject(with:data) as! [String:Any] }
         let response:Any = Self.lock.withLock {
             switch url.lastPathComponent {
             case "getUpdates":
                 precondition(body["timeout"] as? Int == 50)
                 defer { Self.updates.removeAll() }
                 return Self.updates
-            case "sendMessage":
+            case "sendMessage","sendPhoto":
                 Self.sent.append(body)
                 return ["message_id":Self.sent.count]
             case "editMessageText": return ["message_id":body["message_id"]!]
@@ -75,6 +87,48 @@ private final class BotFixture:URLProtocol {
             try await Task.sleep(for:.milliseconds(10))
         }
         throw TaskIssue("Timed out waiting for fixture at \(line)")
+    }
+
+    @MainActor static func checkFixedLog(_ host:Coordinator,_ prefs:UserDefaults,_ model:ProviderConfig) async throws {
+        let session = TaskSession(clientFactory:{ _,_ in LocalAnswer() })
+        let vm = InputViewModel(providerStore:host.providerStore,library:host.skills,session:session,toolDefaults:prefs)
+        host.inputController.browser.current = vm
+        let key = try host.runAway("prior-marker",continuing:vm,scheduled:true,destination:model.scheduleKey,telegram:false)
+        try await wait { !session.running }
+        precondition(session.chat.id == key && session.chat.turns.first?.scheduledAt != nil)
+        var item = Schedule(prompt:"scheduled-clock",rule:.interval,telegram:true)
+        item.destination = model.scheduleKey
+        item.recipient = 7
+        item.next = item.nextDate(after:.now)
+        item.history = [.init(id:key,date:.now)]
+        host.schedules.update(item)
+        session.markToolUse()
+        try await Task.sleep(for:.milliseconds(150))
+        let count = BotFixture.lock.withLock { BotFixture.sent.count }
+        for n in 2...3 {
+            prefs.set(n == 3,forKey:"tg.schedules")
+            precondition(host.telegram.defaultScheduleDelivery == (n == 3))
+            host.schedules.run(item.id)
+            try await wait { session.chat.turns.count == n && !session.running }
+            precondition(session.chat.id == key && !session.scheduledRun && !session.saveFailed)
+            precondition(host.schedules.items.first?.history.map(\.id) == [key])
+            if n == 2 {
+                try await Task.sleep(for:.milliseconds(100))
+                precondition(BotFixture.lock.withLock { BotFixture.sent.count == count })
+            } else { try await wait { BotFixture.lock.withLock { BotFixture.sent.count == count + 1 } } }
+        }
+        host.inputController.browser.current = nil
+        let restored = try await host.scheduleLog(key)
+        precondition(restored?.session.chat.turns.count == 3 && restored?.session.chat.turns.allSatisfy { $0.scheduledAt != nil } == true)
+        vm.editDraft("Draft in the log")
+        host.inputController.browser.current = vm
+        host.schedules.run(item.id)
+        try await wait { host.schedules.items.first?.status.contains("busy") == true }
+        precondition(session.chat.turns.count == 3 && vm.inputText == "Draft in the log")
+        let saved = ScheduleService(host,defaults:prefs)
+        precondition(saved.items.first?.history.first?.id == key)
+        host.schedules.update(item,delete:true)
+        print("PASS: one log, three isolated scheduled turns, reload, Telegram master off/on")
     }
 
     @MainActor static func checkScheduleEditor(_ prefs:UserDefaults) async throws {
@@ -215,6 +269,7 @@ private final class BotFixture:URLProtocol {
                 print("Idle fixture",count,"schedules · CPU percentage",100*Double(clock()-cpu)/Double(CLOCKS_PER_SEC)/10)
             }
             host.schedules.stop()
+            return
         }
         let session = TaskSession(clientFactory:{ _,_ in LocalAnswer() })
         let vm = InputViewModel(providerStore:store,library:host.skills,session:session,toolDefaults:prefs)
@@ -345,7 +400,7 @@ private final class BotFixture:URLProtocol {
             ["prompt":"clock","rule":"custom","days":[8],"start":"2039-01-01 09:00"],
             ["prompt":"clock","rule":"once","start":"2001-01-01 09:00"]
         ] { precondition((try? client.prepareAction("schedule_create",args)) == nil) }
-        _ = try await invoke("schedule_create",["prompt":"Local only","rule":"interval","minutes":60])
+        _ = try await invoke("schedule_create",["prompt":"Local only","rule":"interval","minutes":60,"telegram":false])
         let local = host.schedules.items.first!
         let key = local.id.uuidString
         precondition(!local.telegram && local.next != nil)
@@ -415,11 +470,33 @@ private final class BotFixture:URLProtocol {
                 precondition(ScheduleReceipt.matches(receipt))
                 receipt.status = "unconfirmed"
                 precondition(!ScheduleReceipt.matches(receipt))
-                precondition(!job.telegram && job.minutes == 60)
+                precondition(job.telegram && job.recipient == 7 && job.minutes == 60)
                 host.schedules.update(job,delete:true)
             }
         }
         print("PASS: Mac natural language → Richer → denied / approved once")
+        let tracked = InputViewModel(providerStore:store,library:host.skills,toolDefaults:prefs)
+        host.inputController.browser.current = tracked
+        tracked.session.running = true
+        let trackedID = tracked.session.chat.id
+        var tasks = message(7)
+        tasks["text"] = "/tasks"
+        bot.setPreference(true,for:trackedID)
+        BotFixture.lock.withLock { BotFixture.updates = [["update_id":14,"message":tasks]] }
+        try await wait { BotFixture.lock.withLock {
+            (BotFixture.sent.last?["text"] as? String)?.hasPrefix(String(trackedID.uuidString.prefix(8))) == true
+        } }
+        bot.setPreference(false,for:trackedID)
+        BotFixture.lock.withLock { BotFixture.updates = [["update_id":15,"message":tasks]] }
+        try await wait { BotFixture.lock.withLock { BotFixture.sent.last?["text"] as? String == "No linked tasks." } }
+        tracked.session.running = false
+        print("PASS: /tasks monitors a selected local chat before its first result and respects opt-out")
+        try await checkFixedLog(host,prefs,model)
+        let png = Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+        bot.result(id,text:"Photo fixture",pictures:[png,Data([0])])
+        try await wait { BotFixture.lock.withLock { BotFixture.sent.last?["text"] as? String == "Image unavailable. Open Richer on Mac." } }
+        precondition(BotFixture.lock.withLock { BotFixture.sent.filter { $0["photo"] != nil }.count == 1 })
+        print("PASS: Telegram PNG multipart, invalid image fallback")
         resumed.temporary = true
         precondition((try? host.runAway("blocked",continuing:restoredVM,destination:model.scheduleKey,telegram:true)) == nil)
         print("Away tests passed")

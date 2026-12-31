@@ -15,7 +15,7 @@ struct CLIExecution {
         folder = folders.first
         directory = folder?.directory ?? URL.applicationSupportDirectory
             .appendingPathComponent("com.zuoxin.Richer/" + engine.rawValue,isDirectory:true)
-        resume = ephemeral ? nil : session.chat.checkpoint(engine)
+        resume = ephemeral ? nil : session.requestChat.checkpoint(engine)
     }
 
     private func launch(model:String, ephemeral:Bool, executable:URL?, bridge:String? = nil) async throws -> AgentPipe {

@@ -27,7 +27,6 @@ struct Skill: Codable, Identifiable, Equatable {
         switch id {
         case "translate": .selectionTranslate
         case "refine": .selectionRefine
-        case "reply": .selectionReply
         case "dictionary": .selectionDictionary
         default: .init("skill." + id)
         }
@@ -40,10 +39,9 @@ struct Skill: Codable, Identifiable, Equatable {
         return name
     }
     var builtin: Bool { Self.defaults.contains { $0.id == id } }
-    var writing: Bool { ["translate", "refine", "reply"].contains(id) }
+    var writing: Bool { ["translate", "refine"].contains(id) }
     var isLookup: Bool { id == "dictionary" }
     var allowsDiscovery: Bool { id == "free" }
-    var acceptsReplyNotes: Bool { id == "reply" }
     var summarizesDocuments: Bool { id == "summary" }
 
     // Resolve prompt placeholders in the plugin adapter. Avoid reading document
@@ -94,10 +92,6 @@ struct Skill: Codable, Identifiable, Equatable {
             instruction: DefaultPrompts.refineInstruction(for: .polish)
                 + " Preserve the original language, meaning and formatting. Return only the edited text.",
             direct: true, symbol: "wand.and.stars"),
-        Skill(
-            id: "reply", name: "Reply",
-            instruction: ReplyPrompts.defaultInstruction + "\n" + ReplyPrompts.guardrails, direct: true,
-            symbol: "arrowshape.turn.up.left"),
         Skill(id: "dictionary", name: "Dictionary", direct: true, types: ["Text"], symbol: "book"),
     ]
     // Old customized copies remain editable, but these are no longer installed.
@@ -130,14 +124,13 @@ final class SkillLibrary {
         let stored =
             defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([Skill].self, from: $0) }
             ?? []
-        list = stored.filter { !Skill.retired.contains($0) }.map(\.normalizedInputs) + Skill.defaults.filter { item in !stored.contains { $0.id == item.id } }
+        list = stored.filter { $0.id != "reply" && !Skill.retired.contains($0) }.map(\.normalizedInputs) + Skill.defaults.filter { item in !stored.contains { $0.id == item.id } }
         if !defaults.bool(forKey: "richer.writingSkillsMigrated") {
             let previousRefine = defaults.data(forKey: "richer.refineInstructions.v2").flatMap {
                 try? JSONDecoder().decode([RefinePromptComponent: String].self, from: $0)
             } ?? [:]
             let old = [
                 "translate": "Translate the input.", "refine": "Polish the input.",
-                "reply": "Draft a reply.",
             ]
             for i in list.indices where list[i].writing {
                 let id = list[i].id
@@ -156,9 +149,6 @@ final class SkillLibrary {
                     list[i].instruction == old[id] || !stored.contains(where: { $0.id == id })
                 else { continue }
                 var prompt = original.instruction
-                if id == "reply", let previous = defaults.string(forKey: "richer.replyInstruction.v1") {
-                    prompt = previous + "\n" + ReplyPrompts.guardrails
-                }
                 if id == "refine",
                     let previous = previousRefine[.polish],
                     !previous.isEmpty
@@ -182,6 +172,7 @@ final class SkillLibrary {
     }
 
     func save(_ incoming: Skill) {
+        guard incoming.id != "reply" else { return }
         let item = incoming.normalizedInputs
         if let i = list.firstIndex(where: { $0.id == item.id }) {
             list[i] = item
@@ -257,7 +248,7 @@ struct SkillEditor: View {
                     if let hint = item.compatibility { Text(verbatim: hint).interfaceFont(.caption) }
                 } header: {
                     Label(
-                        item.name.isEmpty ? String(localized: "New plugin") : item.displayName,
+                        item.name.isEmpty ? String(localized: "New skill") : item.displayName,
                         systemImage: item.symbol
                     )
                     .interfaceFont(.title3).fontWeight(.semibold).foregroundStyle(.primary)

@@ -34,19 +34,9 @@ import SwiftData
                 precondition(roundTrip == options)
             }
         }
-        var reply = library.list.first { $0.id == "reply" }!
-        reply.instruction = "Be concise."
-        library.save(reply)
-        let savedReply = SkillLibrary(defaults: defaults).list.first { $0.id == "reply" }!
-        vm.select(savedReply)
-        vm.inputText = "Can you join tomorrow? {{text}}"
-        vm.session.notes = "Politely decline."
-        let rows = try vm.session.makePlan(vm).requests[0].messages
-        precondition(rows.map(\.content) == [reply.instruction, "Reply notes: Politely decline.", vm.inputText])
-        vm.session.notes = ""
-        let plain = try vm.session.makePlan(vm).requests[0].messages
-        precondition(plain.map(\.content) == [reply.instruction, vm.inputText])
-        print("PASS: saved Reply skill, optional notes and literal message stay separate")
+        defaults.set(try JSONEncoder().encode([Skill(id:"reply",name:"Reply")]),forKey:"richer.skills.v1")
+        precondition(!SkillLibrary(defaults:defaults).list.contains { $0.id == "reply" })
+        print("PASS: retired Reply removed from saved skills")
 
         let container = try ModelContainer(for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext

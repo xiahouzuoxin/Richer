@@ -37,6 +37,7 @@ struct MessagingSettings:View {
     let bot:TelegramService
     @State private var token = ""
     @State private var disconnect = false
+    @AppStorage("tg.schedules") private var schedules = true
     @AppStorage("tg.remote") private var remote = false
     @AppStorage("tg.approve") private var approve = false
     @AppStorage("tg.mode") private var mode = 0
@@ -101,6 +102,7 @@ struct MessagingSettings:View {
                         Text("Also background chats").tag(1)
                         Text("All saved chats").tag(2)
                     }
+                    Toggle("Scheduled task notifications",isOn:$schedules)
                     Toggle("Accept tasks from Telegram",isOn:$remote)
                     Toggle("Allow one-time approvals",isOn:$approve)
                         .onChange(of:approve) { _,allowed in if !allowed { bot.revokeApprovals() } }
@@ -207,7 +209,7 @@ struct ScheduledTasks:View {
                 }
             }.padding(.horizontal,10).frame(minWidth:75,maxWidth:208,minHeight:29)
                 .overlay(Capsule().stroke(Color.secondary.opacity(0.28)))
-            Button { editing = Schedule() } label: {
+            Button { editing = Schedule(telegram:owner.telegram.defaultScheduleDelivery) } label: {
                 Label("Add",systemImage:"plus").fixedSize().foregroundStyle(palette.editor)
                     .padding(.horizontal,13).frame(height:30).background(Color.primary,in:Capsule())
             }.buttonStyle(.plain)
@@ -227,9 +229,15 @@ struct ScheduledTasks:View {
                     else { owner.schedules.update(copy) }
                 }
             }
-            if !item.history.isEmpty {
+            if let log = item.history.first {
+                Button("Run history") {
+                    owner.inputController.browser.scheduled = false
+                    owner.returnToChat(log.id)
+                }
+            }
+            if item.history.count > 1 {
                 Menu("History") {
-                    ForEach(item.history) { run in
+                    ForEach(item.history.dropFirst()) { run in
                         Button(run.date.formatted()) {
                             owner.inputController.browser.scheduled = false
                             owner.returnToChat(run.id)
@@ -315,7 +323,7 @@ struct ScheduleEditor:View {
                 Section("Task") {
                     TextField("Name (optional)",text:Binding(get:{ item.title ?? "" },set:{ item.title = $0 }))
                     TextField("Request",text:$item.prompt,axis:.vertical).lineLimit(2...5)
-                    Text("Each run starts a new saved chat with this text only. Richer must be open and your Mac awake.")
+                    Text("Runs share a saved chat. Each run uses only this request. Keep Richer open and your Mac awake.")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("Interpret timing with Richer") { parsing = true }
                         .disabled(parsing || item.prompt.isEmpty || owner.providerStore.activeProvider == nil)
@@ -349,6 +357,9 @@ struct ScheduleEditor:View {
                     }
                     Toggle("Catch up once (recurring runs within one hour)",isOn:$item.catchUp)
                     Toggle("Send results to Telegram",isOn:$item.telegram)
+                    if item.telegram && !owner.telegram.scheduleNotifications {
+                        Text("Scheduled task notifications are off in Messaging.").foregroundStyle(.secondary)
+                    }
                     if item.telegram && owner.telegram.recipient == nil { Text("Pair Telegram first.") }
                 }
             }.formStyle(.grouped).disabled(parsing)
@@ -384,6 +395,7 @@ struct ScheduleEditor:View {
                 draft.id = item.id
                 draft.title = item.title
                 draft.history = item.history
+                draft.telegram = item.telegram
                 draft.agent = item.agent
                 item = draft
                 issue = ""
@@ -409,25 +421,34 @@ struct ScheduleReceipt: View {
             let ids = links.compactMap(\.scheduleID)
             ForEach(ids.enumerated().filter { ids.firstIndex(of:$0.element) == $0.offset }.map(\.element),id:\.self) { id in
                 if let job = jobs.first(where:{ $0.id == id }) {
-                    Button {
-                        guard let latest = owner.schedules.items.first(where:{ $0.id == id }), !latest.busy else { return }
-                        vm.requestedSchedule = latest
-                    } label: {
-                        HStack(spacing:11) {
-                            Image(systemName:"calendar.badge.clock").font(.title2).foregroundStyle(.tint)
-                            VStack(alignment:.leading,spacing:3) {
-                                Text(verbatim:job.displayName).fontWeight(.medium).lineLimit(1)
-                                Text(verbatim:job.cadence + " · " + job.nextLabel)
-                                    .interfaceFont(.callout).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                            Spacer(minLength:4)
-                            if job.telegram { Image(systemName:"paperplane").foregroundStyle(.secondary) }
-                            Label("Edit…",systemImage:"pencil").foregroundStyle(.tint).fixedSize()
-                        }.padding(12).frame(maxWidth:480)
-                        .background(Color.accentColor.opacity(0.055),in:.rect(cornerRadius:12))
-                        .overlay(RoundedRectangle(cornerRadius:12).stroke(Color.accentColor.opacity(0.2)))
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain).disabled(job.busy)
+                    VStack(alignment:.leading,spacing:5) {
+                        Button {
+                            guard let latest = owner.schedules.items.first(where:{ $0.id == id }), !latest.busy else { return }
+                            vm.requestedSchedule = latest
+                        } label: {
+                            HStack(spacing:11) {
+                                Image(systemName:"calendar.badge.clock").font(.title2).foregroundStyle(.tint)
+                                VStack(alignment:.leading,spacing:3) {
+                                    Text(verbatim:job.displayName).fontWeight(.medium).lineLimit(1)
+                                    Text(verbatim:job.cadence + " · " + job.nextLabel)
+                                        .interfaceFont(.callout).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                                Spacer(minLength:4)
+                                if job.telegram { Image(systemName:"paperplane").foregroundStyle(.secondary) }
+                                Label("Edit…",systemImage:"pencil").foregroundStyle(.tint).fixedSize()
+                            }.padding(12).frame(maxWidth:480)
+                            .background(Color.accentColor.opacity(0.055),in:.rect(cornerRadius:12))
+                            .overlay(RoundedRectangle(cornerRadius:12).stroke(Color.accentColor.opacity(0.2)))
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain).disabled(job.busy)
+                        if let log = job.history.first {
+                            Button {
+                                owner.returnToChat(log.id)
+                            } label: {
+                                Label("Run history",systemImage:"clock.arrow.circlepath")
+                            }.buttonStyle(.link).interfaceFont(.callout)
+                        }
+                    }
                 } else {
                     Label("Schedule deleted",systemImage:"calendar.badge.minus").foregroundStyle(.secondary)
                 }

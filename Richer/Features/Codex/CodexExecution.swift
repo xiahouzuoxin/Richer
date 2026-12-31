@@ -80,7 +80,7 @@ struct CodexExecution {
         directory = folders.first?.directory ?? CodexServer.workspace
         options = session.codexOptions
         write = folders.first.map { $0.id == session.codexOptions.writableFolder } ?? false
-        resume = ephemeral ? nil : session.chat.checkpoint(.codex)
+        resume = ephemeral ? nil : session.requestChat.checkpoint(.codex)
     }
 
     @MainActor func execute(_ work: TaskPlan, session: TaskSession, server: CodexServer) async throws -> (String, String?) {

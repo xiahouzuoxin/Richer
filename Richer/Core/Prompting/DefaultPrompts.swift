@@ -16,13 +16,3 @@ enum DefaultPrompts {
         }
     }
 }
-
-enum ReplyPrompts {
-    static let defaultInstruction = """
-    Answer the sender's questions directly by a natural, authentic, concise, and accurate way, like a local resident would.
-    """
-
-    static let guardrails = """
-    Answer the sender's questions rather than rewriting or summarizing their message. Use the incoming message's language unless the user requests another language. Output ONLY one ready-to-send reply.
-    """
-}

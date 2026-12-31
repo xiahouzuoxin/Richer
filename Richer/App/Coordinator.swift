@@ -7,7 +7,6 @@ import os
 enum WriteIntent: String, Sendable, Equatable {
     case refine
     case translate
-    case reply
     case dictionary
 }
 
@@ -346,7 +345,7 @@ final class Coordinator {
             let vm = target
             if captured.count == 1, case .selection(let text) = captured[0].source {
                 vm.inputText = text
-                if let source, directText != nil, skill.id == "refine" || skill.id == "translate" || skill.id == "reply" {
+                if let source, directText != nil, skill.id == "refine" || skill.id == "translate" {
                     vm.selectionTarget = SelectionTarget(source,text:text)
                 }
                 if directText != nil, let modelContainer { vm.session.prepare(vm, context: modelContainer.mainContext, clearDraft: true) }
@@ -673,8 +672,6 @@ final class Coordinator {
                         self.openPopup(with: text, intent: .refine)
                     case .translate:
                         self.openPopup(with: text, intent: .translate)
-                    case .reply:
-                        self.openPopup(with: text, intent: .reply)
                     case .dictionary:
                         self.openPopup(with: text, intent: .dictionary)
                     case .attach:
@@ -697,7 +694,7 @@ final class Coordinator {
 
     func openPopup(
         with text: String, intent: WriteIntent, errorMessage: String? = nil, refineOptions: RefineOptions = .polish,
-        replyContext: String = "", providerID: UUID? = nil
+        providerID: UUID? = nil
     ) {
         guard let modelContainer else {
             NSLog("[Richer] openPopup aborted: modelContainer not set")
@@ -707,7 +704,6 @@ final class Coordinator {
             openInputWindow(skill: skill, prefilledText: text)
             guard let vm = inputController.viewModel else { return }
             vm.session.options = refineOptions
-            vm.session.notes = replyContext
             if !text.isEmpty { vm.session.prepare(vm, context: modelContainer.mainContext, clearDraft: true) }
             return
         }
@@ -722,7 +718,6 @@ final class Coordinator {
         }
         viewModel.selected = providerStore.providers.first { $0.id == providerID }
         viewModel.refineOptions = refineOptions
-        viewModel.replyContext = replyContext
         if let errorMessage {
             viewModel.errorMessage = errorMessage
         }
@@ -970,15 +965,22 @@ final class Coordinator {
 extension Coordinator {
     func remoteSession(_ id:UUID) async throws -> InputViewModel {
         if let vm = liveSessions.first(where:{ $0.session.chat.id == id }) { return vm }
+        guard let vm = try await scheduleLog(id) else { throw TaskIssue("Chat unavailable.") }
+        return vm
+    }
+
+    // A deleted log starts fresh. Never resurrect a deleted transcript from a parked window.
+    func scheduleLog(_ id:UUID) async throws -> InputViewModel? {
+        guard let context = modelContainer?.mainContext else { throw TaskIssue("Enable saved history.") }
         var query = FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == id })
         query.fetchLimit = 1
-        guard let entry = try modelContainer?.mainContext.fetch(query).first, !entry.isDeleted
-        else { throw TaskIssue("Chat unavailable.") }
+        guard let entry = try context.fetch(query).first, !entry.isDeleted else { return nil }
+        if let vm = liveSessions.first(where:{ $0.session.chat.id == id }) { return vm }
         let vm = try await restored(entry)
         return liveSessions.first(where:{ $0.session.chat.id == id }) ?? vm
     }
 
-    func runAway(_ prompt:String, continuing existing:InputViewModel? = nil,
+    func runAway(_ prompt:String, continuing existing:InputViewModel? = nil, scheduled:Bool = false,
                  destination:String, telegram send:Bool, agent:String = "richer") throws -> UUID {
         guard let context = modelContainer?.mainContext, HistoryWriter.savesChats, !HistoryWriter.offline,
               away.count < 4 else { throw TaskIssue("Enable saved history or wait for a free slot.") }
@@ -989,7 +991,17 @@ extension Coordinator {
               session.materials.items.isEmpty, session.skill.id == Skill.free.id,
               !pendingDeletion.contains(session.chat.id) else { throw TaskIssue("Chat busy or unavailable.") }
         vm.pluginHost = self
-        if existing == nil, agent != "richer" {
+        if scheduled {
+            guard session.routing.pluginID == nil, session.codexOptions.skill == nil,
+                  let config = providerStore.awayModel(agent), config.scheduleKey == destination
+            else { throw TaskIssue("Review the model or private context on Mac.") }
+            if existing != nil, liveSessions.contains(where:{ $0 === vm }) {
+                guard session.provider(providerStore)?.scheduleKey == destination else { throw TaskIssue("Chat model changed.") }
+            } else { session.override = config }
+            session.scheduledRun = true
+        }
+        defer { if !session.running { session.scheduledRun = false } }
+        if !scheduled, existing == nil, agent != "richer" {
             guard let config = providerStore.awayModel(agent) else { throw TaskIssue("Agent unavailable.") }
             session.override = config
         }
@@ -1016,6 +1028,7 @@ extension Coordinator {
     // Telegram commands and scheduled runs carry an explicit destination.
     func taskDelivery(_ id:UUID) -> Bool? {
         guard away[id] != nil else { return nil }
+        if schedules.isRunning(id) && !telegram.scheduleNotifications { return false }
         return delivery[id] != nil && delivery[id] == telegram.recipient
     }
 
@@ -1032,7 +1045,8 @@ extension Coordinator {
         let session = vm.session
         let id = session.chat.id
         if shouldSend(session) {
-            telegram.result(id, text:completed ? session.output : "Task stopped or failed. Check Richer on Mac.")
+            telegram.result(id, text:completed ? session.output : "Task stopped or failed. Check Richer on Mac.",
+                            pictures:completed ? session.pictures : [])
         }
         if away.removeValue(forKey:id) != nil {
             delivery[id] = nil

@@ -131,7 +131,7 @@ final class TaskSession {
     }
 
     var hasPrivateContext: Bool {
-        !requestMaterials.items.isEmpty || chat.contextTurns.contains {
+        !requestMaterials.items.isEmpty || requestChat.contextTurns.contains {
             $0.liveExcerpts != nil || $0.inputs?.contains(where:{ !$0.ocrOnly }) == true
         }
     }
@@ -269,6 +269,9 @@ final class TaskSession {
     }
 
     private(set) var chat = ChatSession()
+    // A schedule appends to the visible log but has no conversational predecessor.
+    var scheduledRun = false
+    var requestChat:ChatSession { scheduledRun ? ChatSession(id:chat.id) : chat }
     func removeAttachmentContext(_ id: UUID, source: ChatSession.Attachment) {
         guard !running, !savingTemporary, chat.removeAttachmentContext(id,source:source) else { return }
         pending = nil
@@ -308,7 +311,7 @@ final class TaskSession {
 
     func provider(_ store: ProviderStore) -> ProviderConfig? {
         guard var config = baseProvider(store) else { return nil }
-        if let level = chat.effortOverride(for: config) { config.applyEffort(level) }
+        if !scheduledRun, let level = chat.effortOverride(for: config) { config.applyEffort(level) }
         return config
     }
 
@@ -362,7 +365,7 @@ final class TaskSession {
         temporary = source.temporary || !prefix.turns.isEmpty
         privateTools = source.privateTools || prefix.turns.contains { $0.tools?.isEmpty == false }
         options = source.options
-        notes = question.notes
+        notes = ""
         lastProvider = prefix.provider
         lastInput = prefix.turns.last?.question ?? ""
         output = prefix.turns.last?.answer ?? ""
@@ -394,7 +397,7 @@ final class TaskSession {
         textParts = last.textParts
         output = last.answer
         lastInput = last.question
-        notes = last.notes
+        notes = ""
         options = entry.refineOptions
         status = entry.providerLabel
         privateTools = turns.contains { $0.tools?.isEmpty == false }
@@ -431,6 +434,7 @@ final class TaskSession {
         let interrupted = running
         if interrupted { status = "Stopped" }
         running = false
+        scheduledRun = false
         if interrupted { finished?(); self.didFinish?(false) }
     }
 
@@ -477,6 +481,7 @@ final class TaskSession {
     // Still review batch requests and implicit changes to a Richer connection.
     func requiresReview(_ plan: TaskPlan) -> Bool {
         if plan.batches > 0 { return true }
+        let chat = requestChat
         guard !plan.skill.isLookup, let last = chat.turns.last else { return false }
         let next = plan.provider.kind.engine ?? .richer
         let previous = last.engine ?? chat.provider?.kind.engine
@@ -497,6 +502,7 @@ final class TaskSession {
         let items = useAnswer ? [] : materials.items
         try vm.validateReferences(items)
         let input = useAnswer ? String(localized: "Use the latest answer") : draft
+        let chat = requestChat
         let followup = !chat.turns.isEmpty && !skill.isLookup
         guard !input.isEmpty || !items.isEmpty else {
             throw TaskIssue(String(localized: "Enter a request or choose a plugin."))
@@ -520,7 +526,7 @@ final class TaskSession {
         // Workspace grants, and temporary chats must never leak into
         // a persistent CLI thread. Ordinary turns (including images) share one.
         let ephemeral = temporary || HistoryWriter.offline || !HistoryWriter.savesChats ||
-            (native ? (items.contains { $0.folder != nil }) : (!items.isEmpty || privateTools))
+            (native ? (items.contains { $0.folder != nil }) : (!items.isEmpty || (privateTools && !scheduledRun)))
         let codex = provider.kind == .codex ? try CodexExecution(session:self,ephemeral:ephemeral) : nil
         let cli: CLIExecution?
         if let engine = provider.kind.engine, engine != .codex {
@@ -619,9 +625,6 @@ final class TaskSession {
             }
             if !items.isEmpty {
                 messages.append(ChatMessage(role: .user, content: ("Reference material:\n" + sources)))
-            }
-            if skill.acceptsReplyNotes, !notes.isEmpty {
-                messages.append(ChatMessage(role: .user, content: "Reply notes: " + notes))
             }
             if !input.isEmpty { messages.append(ChatMessage(role: .user, content: input)) }
         }
@@ -724,7 +727,8 @@ final class TaskSession {
                 item.jpeg.map { ChatSession.InputPicture(data: $0, ocrOnly: !item.includeImage, localPath: item.localPath) }
             }
             chat.begin(plan, attachments: fresh.filter { $0.jpeg == nil && $0.chatReference == nil }.map(\.name), inputs: inputs, paths: fresh.compactMap(\.localPath),
-                       references:fresh.compactMap { file in file.chatReference.map { .init(id:$0,title:file.name) } })
+                       references:fresh.compactMap { file in file.chatReference.map { .init(id:$0,title:file.name) } },
+                       scheduledAt:scheduledRun ? .now : nil)
         } else { chat = ChatSession() }
         if plan.batches == 0, plan.codex != nil || plan.cli != nil {
             agentInput.begin(plan.id)
@@ -792,7 +796,7 @@ final class TaskSession {
                             work = try await runtime.prepare(plan, client: client, session: self, loop: loop)
                             try Task.checkCancellation()
                             if let pending = self.chat.pending {
-                                self.chat.begin(work, attachments: pending.attachments, inputs: pending.inputs ?? [], paths: pending.fileReferences ?? [],references:pending.references ?? [])
+                                self.chat.begin(work, attachments: pending.attachments, inputs: pending.inputs ?? [], paths: pending.fileReferences ?? [],references:pending.references ?? [],scheduledAt:pending.scheduledAt)
                             }
                         }
                         let cleaner = AnswerText(source: plan.original + (plan.privateSession ? plan.input : ""))
@@ -956,6 +960,7 @@ final class TaskSession {
                 self.agentInput.close()
                 self.running = false
                 let completed = self.error == nil && self.chat.turns.last?.id == work.id
+                self.scheduledRun = false
                 self.finished?()
                 self.didFinish?(completed && !self.running)
             }

@@ -70,7 +70,7 @@ struct MenuBarContent: View {
     }
 
     static func visibleSkills(_ skills: [Skill]) -> [Skill] {
-        skills.filter { $0.enabled && $0.id != "reply" }
+        skills.filter { $0.enabled }
     }
 
     private func menuRow(title: LocalizedStringKey, shortcut: KeyboardShortcuts.Shortcut?,

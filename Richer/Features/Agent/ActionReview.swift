@@ -17,7 +17,7 @@ struct ActionReview {
                              canPoll: Bool = false, verification:AgentObject? = nil, taskRead:AgentObject? = nil) async -> Verdict {
         let intent = session.chat.pending?.question ?? session.lastInput
         guard !intent.isEmpty, intent.utf8.count <= 12000 else { return .ask }
-        let recent = Array(session.chat.contextTurns.reversed().prefix(3)).reversed()
+        let recent = Array(session.requestChat.contextTurns.reversed().prefix(3)).reversed()
         var proposal: AgentObject = [
             "request":intent, "skill":session.lastSkill?.displayName ?? session.skill.displayName,
             "service":server.displayName, "returnsTo":destination, "tool":tool.name, "args":arguments

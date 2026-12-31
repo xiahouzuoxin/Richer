@@ -20,10 +20,6 @@ final class PopupViewModel {
         get { session.options }
         set { session.options = newValue }
     }
-    var replyContext: String {
-        get { session.notes }
-        set { session.notes = newValue }
-    }
     var result: ActionResult {
         if let entry = session.entry { return .dictionary(entry) }
         return .streamingText(session.output)

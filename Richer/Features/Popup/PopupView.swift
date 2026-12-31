@@ -25,13 +25,6 @@ struct PopupView: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
             }
-            if viewModel.intent == .reply {
-                ReplyContextView(context: $viewModel.replyContext) {
-                    viewModel.run(modelContext: modelContext)
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
-            }
             Divider()
             content
         }
@@ -50,7 +43,7 @@ struct PopupView: View {
     private var header: some View {
         HStack(spacing: 12) {
             WindowMenu {
-                ForEach([WriteIntent.translate, .refine, .reply, .dictionary], id: \.self) { intent in
+                ForEach([WriteIntent.translate, .refine, .dictionary], id: \.self) { intent in
                     Button {
                         viewModel.switchTo(intent, modelContext: modelContext)
                     } label: {
@@ -75,7 +68,6 @@ struct PopupView: View {
         switch intent {
         case .refine: "Refine"
         case .translate: "Translate"
-        case .reply: "Reply"
         case .dictionary: "Dictionary"
         }
     }
@@ -84,7 +76,6 @@ struct PopupView: View {
         switch intent {
         case .refine: "wand.and.stars"
         case .translate: "globe"
-        case .reply: "arrowshape.turn.up.left"
         case .dictionary: "book"
         }
     }
@@ -166,7 +157,7 @@ struct PopupView: View {
     private var originalSection: some View {
         if !viewModel.originalText.isEmpty, viewModel.intent != .dictionary {
             DisclosureGroup(
-                viewModel.intent == .reply ? LocalizedStringKey("Incoming message") : LocalizedStringKey("Original")
+                LocalizedStringKey("Original")
             ) {
                 ScrollView {
                     Text(viewModel.originalText).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
@@ -263,7 +254,6 @@ struct PopupView: View {
         switch viewModel.intent {
         case .refine: "Refined"
         case .translate: "Translation"
-        case .reply: "Reply"
         case .dictionary: "Definition"
         }
     }

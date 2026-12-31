@@ -115,6 +115,7 @@ struct ChatSession {
         var stopped: Bool?
         var usage: RunUsage?
         var tools: [ToolRecord]?
+        var scheduledAt:Date?
         var sources: Sources?
         var fileReferences: [String]?
         var imageNames: [String]?
@@ -387,12 +388,13 @@ struct ChatSession {
         pending?.reportedModel = value
     }
 
-    mutating func begin(_ plan: TaskPlan, attachments: [String], inputs: [InputPicture] = [], paths: [String] = [], references:[Link] = []) {
+    mutating func begin(_ plan: TaskPlan, attachments: [String], inputs: [InputPicture] = [], paths: [String] = [], references:[Link] = [], scheduledAt:Date? = nil) {
         pending = Turn(id: plan.id, question: plan.input, attachments: attachments, references:references.isEmpty ? nil : references,
                        skill: plan.skill.displayName, skillID: plan.skill.id, model: plan.provider.defaultModel,
-                       target: plan.target, notes: plan.skill.id == "reply" ? plan.notes : "",
+                       target: plan.target, notes: "",
                        inputs: inputs.isEmpty ? nil : inputs, agentID: (plan.provider.kind.engine ?? .richer).rawValue,
                        fileReferences: paths.isEmpty ? nil : paths)
+        pending?.scheduledAt = scheduledAt
     }
 
     mutating func identify(_ plan: TaskPlan) {

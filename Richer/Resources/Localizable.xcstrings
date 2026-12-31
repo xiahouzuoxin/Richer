@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Scheduled task notifications are off in Messaging.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "「消息」设置中的定时任务推送已关闭。"}}}},
+    "Scheduled task notifications": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "定时任务推送"}}}},
+    "Run history": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "运行记录"}}}},
     "Schedule deleted": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"定时任务已删除"}}}},
     "Edit scheduled task…": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"编辑定时任务…"}}}},
     "Back to Ask": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "返回自由提问"}}}},
@@ -54,7 +57,7 @@
     "Reschedule…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "重新安排…"}}}},
     "Delete schedule?": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "删除定时任务？"}}}},
     "Request": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "任务内容"}}}},
-    "Each run starts a new saved chat with this text only. Richer must be open and your Mac awake.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "每次运行都用这段文字新建已保存的会话。请保持 Richer 运行且 Mac 处于唤醒状态。"}}}},
+    "Runs share a saved chat. Each run uses only this request. Keep Richer open and your Mac awake.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "运行记录保存在同一会话，每次仅使用本次请求。请保持 Richer 运行且 Mac 处于唤醒状态。"}}}},
     "Interpret timing with Richer": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "用 Richer 解析时间"}}}},
     "Timing is interpreted by the Richer provider. The selected CLI uses its own permissions.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "时间由 Richer 的模型解析。所选 CLI 使用自身权限。"}}}},
     "When": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "时间"}}}},
@@ -281,7 +284,7 @@
     "Plugin unavailable": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "插件不可用"}}}},
     "Tools": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "工具"}}}},
     "Tool plugin": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "工具插件"}}}},
-    "Create prompt plugin…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "新建提示词插件…"}}}},
+    "Create skill…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "新建技能…"}}}},
     "Browser and desktop helpers download on first use if needed. Browser automation requires Google Chrome.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "首次使用时按需下载浏览器和桌面操作组件。浏览器自动化需要 Google Chrome。"}}}},
     "Show temporary folder in Finder": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在访达中显示临时文件夹"}}}},
     "System only · Read only · No network · No user folder": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "仅查询系统 · 只读 · 无法访问网络或用户文件夹"}}}},
@@ -703,7 +706,7 @@
     "Speak for five seconds. Audio and text stay in memory only." : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请说话 5 秒。音频和文字只在内存中处理。"}}}},
     "On-device speech test" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "本机语音测试"}}}},
     "Paused" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已暂停"}}}},
-    "New plugin" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "新建插件"}}}},
+    "New skill" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "新建技能"}}}},
     "Open Settings" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "打开设置"}}}},
     "Granted" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已允许"}}}},
     "Allow" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "允许"}}}},
@@ -720,8 +723,8 @@
     "Ask or type / or $ for plugins" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "提问，或输入 / 或 $ 选择插件"}}}},
     "Allow Apple to process audio online when on-device recognition is unavailable" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "设备端识别不可用时，允许 Apple 在线处理音频"}}}},
     "Drop to attach" : {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "松开以添加附件"}}}},
-    "Prompt plugins" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Prompt plugins"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "提示词插件"}}}},
-    "Prompt plugin" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Prompt plugin"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "提示词插件"}}}},
+    "Skills" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Skills"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "技能"}}}},
+    "Skill" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Skill"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "技能"}}}},
     "Ask" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Ask"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "提问"}}}},
     "Summarize" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Summarize"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "摘要"}}}},
     "Compare documents" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Compare documents"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "对比文档"}}}},
@@ -841,70 +844,6 @@
     }
   }
 },
-"Reply": {
-  "localizations": {
-    "en": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "Reply"
-      }
-    },
-    "zh-Hans": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "回复"
-      }
-    }
-  }
-},
-"Incoming message": {
-  "localizations": {
-    "en": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "Incoming message"
-      }
-    },
-    "zh-Hans": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "对方的消息"
-      }
-    }
-  }
-},
-"Reply notes (optional)": {
-  "localizations": {
-    "en": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "Reply notes (optional)"
-      }
-    },
-    "zh-Hans": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "回复要点（可选）"
-      }
-    }
-  }
-},
-"Generate reply": {
-  "localizations": {
-    "en": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "Generate reply"
-      }
-    },
-    "zh-Hans": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "生成回复"
-      }
-    }
-  }
-},
 "For example: politely decline, or say Friday works for me.": {
   "localizations": {
     "en": {
@@ -917,38 +856,6 @@
       "stringUnit": {
         "state": "translated",
         "value": "例如：礼貌拒绝，或告诉对方周五可以。"
-      }
-    }
-  }
-},
-"Reply to selection": {
-  "localizations": {
-    "en": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "Reply to selection"
-      }
-    },
-    "zh-Hans": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "回复选中内容"
-      }
-    }
-  }
-},
-"Reply to Selection": {
-  "localizations": {
-    "en": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "Reply to Selection"
-      }
-    },
-    "zh-Hans": {
-      "stringUnit": {
-        "state": "translated",
-        "value": "回复选中内容"
       }
     }
   }

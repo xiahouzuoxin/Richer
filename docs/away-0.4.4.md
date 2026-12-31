@@ -6,7 +6,7 @@ Richer must be running and the Mac awake. Closing the chat is fine. Neither feat
 
 1. Create a dedicated bot with [BotFather](https://t.me/BotFather). Use a bot with no webhook or other polling client.
 2. In **Settings → Messaging → Telegram**, enter its token. Send the eight-digit code to the bot in a private conversation within five minutes. Verify the numeric user ID on the Mac before confirming. The test message confirms pairing.
-3. Choose which results to forward. The default includes Telegram tasks and schedules explicitly configured for delivery. Use the paper plane switch in the chat toolbar to turn delivery on or off for that saved chat. It persists across launches for the current pairing. **Auto** means background delivery. Right-click the switch to return to the messaging default. A running remote or scheduled task follows its own delivery setting. Temporary chats are excluded.
+3. Choose which results to forward. Once paired, new Mac schedules default to Telegram delivery. Settings → Messaging → Scheduled task notifications mutes scheduled delivery independently of phone submissions and ordinary chats. Existing per-task choices are preserved. Use the paper plane switch in the chat toolbar to turn delivery on or off for that saved chat. It persists across launches for the current pairing. **Auto** means background delivery. Right-click the switch to return to the messaging default. A running remote or scheduled task follows its own delivery setting. Temporary chats are excluded.
 4. Enable remote tasks and remote approvals independently. A paired Telegram account can invoke local tools when remote tasks are allowed. Existing permissions and CLI policies still apply. Review the contents of every approval. Tool arguments can include sensitive data. Keep approvals disabled if those details should stay on the Mac.
 5. Use **Disconnect and forget token** to unpair. Revoke a compromised token in BotFather too. Messages already delivered remain in Telegram.
 
@@ -15,7 +15,7 @@ Send a normal text request to start a saved Richer chat. Reply to a bot result t
 | Command | Action |
 |---|---|
 | /new | Start fresh on the next message |
-| /tasks | List linked running tasks |
+| /tasks | List linked running tasks and chats explicitly selected for delivery, even before the first result |
 | /stop ID | Stop the running task with the displayed eight-character ID |
 | /schedule | List schedules for this Telegram user |
 | /schedule Every weekday at 09:00 summarize my open PRs | Generate a proposal, then confirm it with the button |
@@ -28,15 +28,15 @@ Incoming text more than ten minutes old is ignored. A one-time approval is tied 
 
 Choose **Scheduled** above the chat search field in the standard window. Search or filter the list, select a row to edit, or open its menu for history, run, pause, resume and delete. **Add** creates a new schedule. You can also right-click a sent question and choose **Schedule task…**. Only the text is copied. Review the model, prompt, local start date and delivery destination. Save explicitly. A future run costs the same as submitting a new task. A CLI may have its own access settings. The optional **Interpret timing with Richer** button sends the request to the active Richer provider once. In chat, type `/sch` and press Tab to complete `/schedule`. Submit the command alone to start with the last question or a blank prompt. Add a request after the command to interpret it automatically when using the active Richer model. Other agents allow explicit interpretation in the editor. Cancel keeps the draft intact. Normal prompts incur no scheduling call.
 
-The host serializes scheduled jobs and skips overlapping runs of the same job. It tracks the last 20 chat links per schedule. History retention can remove the underlying chat. An edited schedule must be saved again if the configured model or connection changes. Each run starts without the active window's attachments, selection, captions or draft. Pause or delete affects future runs only.
+The host serializes scheduled jobs and skips overlapping runs of the same job. Each schedule reuses its latest run chat. Older individual chat links remain available in History. Each new turn has a local execution timestamp, and prior messages, images and CLI thread IDs are excluded from the next scheduled request. A deleted log starts fresh on the next run. A busy log with an unsent draft is left alone. History retention can remove the underlying chat. An edited schedule must be saved again if the configured model or connection changes. Each run starts without the active window's attachments, selection, captions or draft. Pause or delete affects future runs only.
 
 Recurring jobs catch up at most once within an hour. Missed one-time jobs can run later. With catch-up disabled a delay of at least a minute skips the occurrence. On clock or time zone change the host recalculates future dates. Intervals begin at the chosen start time, with a minimum of 15 minutes. Plans including prompt text and recent chat IDs are stored in local preferences. The bot token uses the existing Keychain store.
 
 ## Preview boundaries
 
-- Text only. No Telegram groups, media, voice, automatic bot setup or hosted relay.
+- Send text requests. Richer forwards text and up to four rendered PNG answer images (10 MB each), with a text fallback on failure. No inbound media, Markdown rendering, groups, voice, automatic bot setup or hosted relay.
 - The active Richer connection handles new Telegram prompts. Schedules created on Mac also support CLI agents. A task requiring a provider switch or draft review must be handled on Mac.
-- Schedules do not bind a workspace or independently select a model within a provider. Run history is grouped under Scheduled. Normal History still contains individual saved chats.
+- Schedules do not bind a workspace or independently select a model within a provider. Run history is grouped under Scheduled. Run history opens the shared log from either the task card or Scheduled.
 - Long polling backs off on failure. Delivery is best effort. There is no durable outgoing queue. Check local history after network loss. Schedule state is saved before dispatch to avoid silently repeating side effects. Interrupted work is not automatically replayed.
 - A change to Telegram access does not undo work already executed. Stop running tasks separately. Previews and results travel through Telegram infrastructure.
 

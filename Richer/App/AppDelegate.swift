@@ -56,7 +56,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         coordinator.modelContainer = modelContainer
         LocalShell.migrate(in:.standard)
-        HotkeyManager.migrateReplyShortcut()
         coordinator.start()
         statusItem = StatusItemController(coordinator: coordinator, container: modelContainer)
         if CommandLine.arguments.contains("--new-task") { coordinator.openInputWindow() }

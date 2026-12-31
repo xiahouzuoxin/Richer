@@ -349,7 +349,7 @@ struct PluginSettings: View {
 
     private var addPlugin: some View {
         Menu {
-            Button("Create prompt plugin…") { discover = false; skill = Skill(name:"") }
+            Button("Create skill…") { discover = false; skill = Skill(name:"") }
             Button("Install plugin from URL or file…") { installingSkill = true }
             Divider()
             Button("Add MCP server…") { editing = MCPServer() }.disabled(!registry.valid)
@@ -358,7 +358,7 @@ struct PluginSettings: View {
     }
 
     private var skillRows: some View {
-        Section("Prompt plugins") {
+        Section("Skills") {
             ForEach(coordinator.skills.prompts) { item in
                 pluginRow(item.displayName,icon:item.symbol,summary:item.summary,enabled:Binding(get:{
                     item.enabled

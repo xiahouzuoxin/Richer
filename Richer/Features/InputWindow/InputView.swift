@@ -151,7 +151,7 @@ struct InputView: View {
                     !session.needsReattachment && !viewModel.isRecording && dockedCaptions == nil && floatingCaptions == nil {
                     ChatStart(vm:viewModel, selected:skillTitle, schedule:{
                         scheduleSource = nil
-                        var item = Schedule(prompt:viewModel.inputText)
+                        var item = Schedule(prompt:viewModel.inputText,telegram:viewModel.pluginHost?.telegram.defaultScheduleDelivery == true)
                         item.agent = (engine ?? .richer).rawValue
                         viewModel.requestedSchedule = item
                     },
@@ -508,7 +508,7 @@ struct InputView: View {
         composer.dismiss()
         guard let request = Schedule.command(draft) else { return }
         scheduleSource = viewModel.inputText
-        var item = Schedule(prompt:request.isEmpty ? session.chat.turns.last?.question ?? "" : request)
+        var item = Schedule(prompt:request.isEmpty ? session.chat.turns.last?.question ?? "" : request,telegram:viewModel.pluginHost?.telegram.defaultScheduleDelivery == true)
         item.agent = (engine ?? .richer).rawValue
         viewModel.requestedSchedule = item
     }
@@ -663,7 +663,7 @@ struct InputView: View {
                             switch skill.id {
                             case "translate": languageRow
                             case "refine": RefineOptionsView(options: $session.options, compact: true)
-                            default: ReplyContextView(context: $session.notes) { writingOptions = false; submit() }
+                            default: EmptyView()
                             }
                         }.padding().frame(width: 390)
                     }.disabled(session.running)

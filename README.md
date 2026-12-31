@@ -18,7 +18,7 @@ GitHub builds are ad hoc signed and not notarized by Apple. Check the archive ag
 
 | Start with | What you can do |
 | --- | --- |
-| Selected text | Translate, refine or look up a word without switching apps. Choose **Reply** to draft a response and add a note about tone or intent. |
+| Selected text | Translate, refine or look up a word without switching apps. |
 | An image or screenshot | Paste with **⌘V**, capture a region with **⌥⇧S** for OCR, or ask Richer to capture a particular window and explain an error. |
 | A document | Drop in a PDF, presentation or spreadsheet. Ask *When does this agreement renew? Quote the clause.* Click the attachment to choose a range or read the full file. |
 | A project folder | Drop in a trusted folder and ask *Where is the retry policy defined?* Richer searches and reads relevant excerpts on demand. |
@@ -42,7 +42,7 @@ A fresh install includes the following plugins. Upgrades keep your existing choi
 
 | Plugin | What it does |
 | --- | --- |
-| Translate · Refine · Reply | Translate a selection, polish text or draft a response. Edit the prompts in Settings. |
+| Translate · Refine | Translate a selection or polish text. Edit your Skills in Settings → Plugins. |
 | Richer | Find saved chats and their sources, check running tasks and see usage totals, available plugins and models. Control access in **Settings → Plugins → Richer**. Stored images and live caption reads are off by default. |
 | Dictionary | Look up a word without leaving the current app. |
 | Capture | Take a screenshot or extract text from an image with OCR. |
@@ -94,7 +94,7 @@ Richer keeps the five most recent completed temporary chats in memory. Change **
 | **⌥⇧S** | Capture and look up text |
 | **⌥⇧C** | Toggle live captions |
 
-Customize these in **Settings → Hotkeys**. You can also assign shortcuts to Reply and the standard window.
+Customize these in **Settings → Hotkeys**. You can also assign a shortcut to the standard window.
 
 ## Privacy and control
 

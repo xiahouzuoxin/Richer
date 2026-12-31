@@ -37,6 +37,11 @@ final class Coordinator {
     @ObservationIgnored private var historyProbe: Task<Void,Never>?
     private var parked: UUID?
     @ObservationIgnored lazy var notices = TaskNotices(owner:self)
+    @ObservationIgnored lazy var schedules = ScheduleService(self,defaults:nativeDefaults)
+    @ObservationIgnored lazy var telegram = TelegramService(self,defaults:nativeDefaults)
+    @ObservationIgnored private var away: [UUID:InputViewModel] = [:]
+    @ObservationIgnored private var delivery: [UUID:Int64] = [:]
+    @ObservationIgnored private var deadlines: [UUID:Task<Void,Never>] = [:]
     var attentionChanged: (() -> Void)?
     private var cooling: Task<Void,Never>?
 
@@ -135,6 +140,8 @@ final class Coordinator {
         }
         skills.onChange = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
+        if nativeDefaults.bool(forKey:"tg.enabled") { telegram.start() }
+        if nativeDefaults.data(forKey:"richer.schedules.v1") != nil { schedules.tick(clockChanged:true) }
     }
 
     private func registerShortcuts() {
@@ -184,6 +191,9 @@ final class Coordinator {
 
     func stop() {
         undoHistoryDeletion()
+        telegram.stop()
+        schedules.stop()
+        for task in deadlines.values { task.cancel() }
         notices.stop()
         pressure?.cancel()
         pressure = nil
@@ -511,6 +521,7 @@ final class Coordinator {
     func bindTaskEvents(_ vm: InputViewModel) {
         vm.session.didFinish = { [weak self, weak vm] completed in
             guard let self, let vm else { return }
+            self.awayFinished(vm,completed)
             if completed, let turn = vm.session.chat.turns.last, !self.isViewing(vm.session.chat.id) {
                 self.completedInBackground = vm.session.chat.id
                 self.notices.post(.init(vm.session.chat.id, .completion, turn.id))
@@ -529,6 +540,7 @@ final class Coordinator {
         vm.session.grantChanged = { [weak self, weak vm] in
             guard let self, let vm else { return }
             let id = vm.session.chat.id
+            self.grantUpdated(vm)
             if let grant = vm.session.grant {
                 self.notices.post(.init(id, .approval, grant.id))
             } else {
@@ -806,6 +818,7 @@ final class Coordinator {
             seen.insert(current.session.chat.id)
             result.append(current)
         }
+        for (id,vm) in away where seen.insert(id).inserted { result.append(vm) }
         for stack in [back,forward] {
             for case .draft(let vm) in stack.reversed() where seen.insert(vm.session.chat.id).inserted {
                 result.append(vm)
@@ -948,6 +961,80 @@ final class Coordinator {
                 }
             } catch {
                 if restoreRequest == token && current == presentation { reportHistoryError() }
+            }
+        }
+    }
+}
+
+extension Coordinator {
+    func remoteSession(_ id:UUID) async throws -> InputViewModel {
+        if let vm = liveSessions.first(where:{ $0.session.chat.id == id }) { return vm }
+        var query = FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == id })
+        query.fetchLimit = 1
+        guard let entry = try modelContainer?.mainContext.fetch(query).first, !entry.isDeleted
+        else { throw TaskIssue("Chat unavailable.") }
+        let vm = try await restored(entry)
+        return liveSessions.first(where:{ $0.session.chat.id == id }) ?? vm
+    }
+
+    func runAway(_ prompt:String, continuing existing:InputViewModel? = nil,
+                 destination:String, telegram send:Bool, agent:String = "richer") throws -> UUID {
+        guard let context = modelContainer?.mainContext, HistoryWriter.savesChats, !HistoryWriter.offline,
+              away.count < 4 else { throw TaskIssue("Enable saved history or wait for a free slot.") }
+        let vm = existing ?? makeInput()
+        let session = vm.session
+        guard !session.running, !session.temporary, !session.savingTemporary, session.pending == nil,
+              !vm.awaitingApproval, vm.inputText.isEmpty, vm.followUps.isEmpty, !vm.isRecording,
+              session.materials.items.isEmpty, session.skill.id == Skill.free.id,
+              !pendingDeletion.contains(session.chat.id) else { throw TaskIssue("Chat busy or unavailable.") }
+        vm.pluginHost = self
+        if existing == nil, agent != "richer" {
+            guard let config = providerStore.awayModel(agent) else { throw TaskIssue("Agent unavailable.") }
+            session.override = config
+        }
+        let plan = try session.makePlan(vm,submitted:prompt)
+        guard plan.provider.scheduleKey == destination, !session.requiresReview(plan),
+              !plan.privateSession else { throw TaskIssue("Review the model or private context on Mac.") }
+        bindTaskEvents(vm)
+        let id = session.chat.id
+        session.run(plan,store:providerStore,context:context)
+        guard session.running else { throw TaskIssue("Task could not start.") }
+        away[id] = vm
+        if send { delivery[id] = telegram.recipient }
+        return id
+    }
+
+    private func shouldSend(_ session:TaskSession) -> Bool {
+        guard !session.temporary, nativeDefaults.bool(forKey:"tg.enabled") else { return false }
+        let id = session.chat.id
+        if away[id] != nil { return delivery[id] != nil && delivery[id] == telegram.recipient }
+        if telegram.follows(id) { return true }
+        let mode = nativeDefaults.integer(forKey:"tg.mode")
+        return mode == 2 || (mode == 1 && !isViewing(id))
+    }
+
+    private func awayFinished(_ vm:InputViewModel,_ completed:Bool) {
+        let session = vm.session
+        let id = session.chat.id
+        if shouldSend(session) {
+            telegram.result(id, text:completed ? session.output : "Task stopped or failed. Check Richer on Mac.")
+        }
+        if away.removeValue(forKey:id) != nil {
+            delivery[id] = nil
+            schedules.finished(id,success:completed)
+        }
+    }
+
+    private func grantUpdated(_ vm:InputViewModel) {
+        let id = vm.session.chat.id
+        deadlines.removeValue(forKey:id)?.cancel()
+        if nativeDefaults.bool(forKey:"tg.enabled") { telegram.clearGrant(id) }
+        guard let grant = vm.session.grant else { return }
+        if shouldSend(vm.session) { telegram.approval(id,grant) }
+        if away[id] != nil {
+            deadlines[id] = Task { [weak vm] in
+                do { try await Task.sleep(for:.seconds(600)) } catch { return }
+                if vm?.session.grant?.id == grant.id { vm?.session.stop() }
             }
         }
     }

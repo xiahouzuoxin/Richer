@@ -1,0 +1,215 @@
+import AppKit
+import SwiftData
+@testable import Richer
+
+private struct LocalAnswer:LLMClient {
+    var supportsTools:Bool { true }
+    func stream(_ request:LLMRequest) -> AsyncThrowingStream<TextDelta,Error> {
+        AsyncThrowingStream { stream in
+            stream.yield(TextDelta(text:"Offline answer"))
+            stream.finish()
+        }
+    }
+}
+
+private final class BotFixture:URLProtocol {
+    static let lock = NSLock()
+    static var updates = [[String:Any]]()
+    static var sent = [[String:Any]]()
+    static var callbacks = [String]()
+    override class func canInit(with request:URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request:URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        precondition(url.host == "api.telegram.org")
+        var data = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var bytes = [UInt8](repeating:0,count:4096)
+            while stream.hasBytesAvailable {
+                let n = stream.read(&bytes,maxLength:bytes.count)
+                if n <= 0 { break }
+                data.append(contentsOf:bytes.prefix(n))
+            }
+        }
+        let body = try! JSONSerialization.jsonObject(with:data) as! [String:Any]
+        let response:Any = Self.lock.withLock {
+            switch url.lastPathComponent {
+            case "getUpdates":
+                precondition(body["timeout"] as? Int == 50)
+                defer { Self.updates.removeAll() }
+                return Self.updates
+            case "sendMessage":
+                Self.sent.append(body)
+                return ["message_id":Self.sent.count]
+            case "editMessageText": return ["message_id":body["message_id"]!]
+            case "answerCallbackQuery":
+                Self.callbacks.append(body["text"] as! String)
+                return true
+            default: fatalError("Unexpected endpoint")
+            }
+        }
+        if url.lastPathComponent == "getUpdates" { Thread.sleep(forTimeInterval:0.02) }
+        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:url,statusCode:200,httpVersion:nil,headerFields:nil)!,cacheStoragePolicy:.notAllowed)
+        client?.urlProtocol(self,didLoad:try! JSONSerialization.data(withJSONObject:["ok":true,"result":response]))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@main struct AwayTests {
+    @MainActor static func wait(line:Int = #line,_ check:()->Bool) async throws {
+        for _ in 0..<500 {
+            if check() { return }
+            try await Task.sleep(for:.milliseconds(10))
+        }
+        throw TaskIssue("Timed out waiting for fixture at \(line)")
+    }
+
+    @MainActor static func main() async throws {
+        var cal = Calendar(identifier:.gregorian)
+        cal.timeZone = TimeZone(identifier:"America/Los_Angeles")!
+        func date(_ day:Int,_ hour:Int) -> Date {
+            cal.date(from:DateComponents(year:2026,month:3,day:day,hour:hour))!
+        }
+        var item = Schedule(prompt:"test",rule:.weekdays,start:date(6,9))
+        precondition(item.nextDate(after:date(6,9),calendar:cal) == date(9,9))
+        item.rule = .daily
+        precondition(item.nextDate(after:date(7,9),calendar:cal) == date(8,9))
+        item.rule = .weekly
+        precondition(item.nextDate(after:date(6,9),calendar:cal) == date(13,9))
+        item.rule = .custom
+        item.days = [1]
+        precondition(item.nextDate(after:date(6,9),calendar:cal) == date(8,9))
+        item.rule = .once
+        item.next = item.start
+        precondition(item.claim(at:date(7,12)) && !item.enabled && !item.claim(at:date(7,12)))
+        item.rule = .interval
+        item.enabled = true
+        item.next = item.start
+        precondition(item.claim(at:date(7,12)) && item.next == date(7,13))
+        item.catchUp = false
+        precondition(!item.claim(at:date(7,15).addingTimeInterval(120)))
+        let now = Date()
+        let start = ContinuousClock.now
+        for _ in 0..<10000 { precondition(item.nextDate(after:now)! > now) }
+        print("10k interval calculations",start.duration(to:.now))
+
+        let suite = "test.away." + UUID().uuidString
+        let prefs = UserDefaults(suiteName:suite)!
+        defer { prefs.removePersistentDomain(forName:suite) }
+        let model = ProviderConfig(id:UUID(),kind:.ollama,label:"Local",baseURL:"http://localhost:11434",defaultModel:"test",keychainKeyId:nil)
+        let store = ProviderStore(defaults:prefs)
+        store.add(model)
+        let host = Coordinator(providerStore:store,defaults:prefs)
+        host.modelContainer = try ModelContainer(for:HistoryEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        item.next = now.addingTimeInterval(3600)
+        host.schedules.update(item)
+        let restored = ScheduleService(host,defaults:prefs)
+        precondition(restored.items.first?.id == item.id)
+        host.schedules.update(item,delete:true)
+        precondition(host.schedules.items.isEmpty)
+        // A real wall timer should claim a one-shot exactly once. Use an invalid
+        // model binding to prevent any provider call even on an unexpected retry.
+        var fire = Schedule(prompt:"offline",rule:.once)
+        fire.start = Date.now.addingTimeInterval(0.15)
+        fire.next = fire.start
+        host.schedules.update(fire)
+        try await wait { host.schedules.items.first?.enabled == false }
+        precondition(host.schedules.items[0].status.contains("Review"))
+        host.schedules.update(fire,delete:true)
+        if CommandLine.arguments.contains("--idle") {
+            for count in [0,100] {
+                for _ in 0..<count {
+                    var future = Schedule(prompt:"idle")
+                    future.next = Date.now.addingTimeInterval(7200)
+                    host.schedules.update(future)
+                }
+                try await Task.sleep(for:.seconds(1))
+                let cpu = clock()
+                try await Task.sleep(for:.seconds(10))
+                print("Idle fixture",count,"schedules · CPU percentage",100*Double(clock()-cpu)/Double(CLOCKS_PER_SEC)/10)
+            }
+            host.schedules.stop()
+        }
+        let session = TaskSession(clientFactory:{ _,_ in LocalAnswer() })
+        let vm = InputViewModel(providerStore:store,library:host.skills,session:session,toolDefaults:prefs)
+        vm.inputText = "unsent"
+        precondition((try? host.runAway("ask",continuing:vm,destination:model.scheduleKey,telegram:false)) == nil)
+        precondition(vm.inputText == "unsent")
+        vm.inputText = ""
+        precondition((try? host.runAway("ask",continuing:vm,destination:"changed",telegram:false)) == nil)
+        let id = try host.runAway("ask",continuing:vm,destination:model.scheduleKey,telegram:false)
+        precondition(host.liveSessions.contains { $0 === vm })
+        try await wait { !session.running }
+        precondition(session.output == "Offline answer" && host.liveSessions.isEmpty)
+        let reopened = try await host.remoteSession(id)
+        precondition(reopened.session.chat.turns.last?.question == "ask")
+
+        func message(_ user:Int,_ type:String = "private",_ age:Int = 0) -> [String:Any] {
+            ["message_id":1,"from":["id":user],"chat":["id":user,"type":type],"date":Int(now.timeIntervalSince1970)-age]
+        }
+        for m in [message(7,"group"),message(7,"private",700)] {
+            let data = try JSONSerialization.data(withJSONObject:["update_id":1,"message":m])
+            let update = try JSONDecoder().decode(TelegramUpdate.self,from:data)
+            precondition(update.sender(now:now) == nil)
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [BotFixture.self]
+        let bot = host.telegram
+        let worker = Task { await bot.listen(BotAPI("123:fixture",config:config)) }
+        defer { worker.cancel(); bot.stop() }
+        try await wait { !bot.code.isEmpty }
+        var pair = message(7)
+        pair["text"] = bot.code
+        BotFixture.lock.withLock { BotFixture.updates = [["update_id":1,"message":pair]] }
+        try await wait { bot.candidate == 7 }
+        precondition(bot.recipient == nil)
+        bot.confirm()
+        try await wait { BotFixture.lock.withLock { BotFixture.sent.count == 1 } }
+        prefs.set(true,forKey:"tg.enabled")
+        prefs.set(true,forKey:"tg.approve")
+        prefs.set(2,forKey:"tg.mode")
+        host.inputController.browser.current = vm
+        for (index,allow) in [true,false].enumerated() {
+            let grant = Task { try await session.authorize("Fixture",detail:"Test",destination:"Local") }
+            try await wait { BotFixture.lock.withLock { BotFixture.sent.count >= index+2 } }
+            let sent = BotFixture.lock.withLock { BotFixture.sent[index+1] }
+            let markup = sent["reply_markup"] as! [String:Any]
+            let buttons = markup["inline_keyboard"] as! [[[String:String]]]
+            let token = buttons[0][allow ? 0 : 1]["callback_data"]!
+            var m = message(7)
+            m["message_id"] = index+2
+            func callback(_ number:Int,_ user:Int) -> [String:Any] {
+                ["update_id":number,"callback_query":["from":["id":user],"id":String(number),"message":m,"data":token]]
+            }
+            try await Task.sleep(for:.milliseconds(60))
+            let n = 2 + 3*index
+            BotFixture.lock.withLock { BotFixture.updates = [callback(n,9),callback(n+1,7),callback(n+2,7)] }
+            try await wait { BotFixture.lock.withLock { BotFixture.callbacks.count == 2*(index+1) } }
+            let value = try? await grant.value
+            precondition(allow ? value == false : value == nil)
+            precondition(session.grant == nil)
+        }
+        precondition(BotFixture.lock.withLock { BotFixture.callbacks == ["Approved once","Expired","Denied","Expired"] })
+        // Reply to a mapped result while another chat could be active. Use the
+        // injected offline client, then replay the same update to verify offset handling.
+        prefs.set(true,forKey:"tg.remote")
+        bot.result(id,text:"Earlier answer")
+        try await wait { BotFixture.lock.withLock { BotFixture.sent.count == 4 } }
+        var followUp = message(7)
+        followUp["reply_to_message"] = ["message_id":4]
+        followUp["text"] = "Follow up"
+        let update:[String:Any] = ["update_id":8,"message":followUp]
+        try await Task.sleep(for:.milliseconds(60))
+        BotFixture.lock.withLock { BotFixture.updates = [update,update] }
+        try await wait { session.chat.turns.count == 2 && !session.running }
+        try await wait { BotFixture.lock.withLock { BotFixture.sent.count >= 6 } }
+        precondition(session.chat.id == id && session.chat.turns.last?.question == "Follow up")
+        precondition(prefs.integer(forKey:"tg.offset") == 9)
+        let results = BotFixture.lock.withLock { BotFixture.sent.compactMap { $0["text"] as? String } }
+        precondition(results.filter { $0 == "Offline answer" }.count == 1)
+        print("Away tests passed")
+    }
+}

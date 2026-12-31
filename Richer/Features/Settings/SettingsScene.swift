@@ -11,7 +11,7 @@ struct SettingsScene: View {
     init(initial: Pane = .general) { _pane = State(initialValue: initial) }
 
     enum Pane: String, CaseIterable, Identifiable {
-        case general, appearance, agents, providers, plugins, hotkeys, usage, privacy, about
+        case general, appearance, agents, providers, plugins, hotkeys, telegram, schedules, usage, privacy, about
         var id: Self { self }
         var title: LocalizedStringKey {
             switch self {
@@ -21,6 +21,8 @@ struct SettingsScene: View {
             case .providers: "Providers"
             case .plugins: "Plugins"
             case .hotkeys: "Hotkeys"
+            case .telegram: "Telegram"
+            case .schedules: "Schedules"
             case .usage: "Usage"
             case .privacy: "Privacy"
             case .about: "About App"
@@ -34,6 +36,8 @@ struct SettingsScene: View {
             case .providers: String(localized:"Providers · Models, accounts and API keys")
             case .plugins: String(localized:"Plugins · Tools, MCP and permissions")
             case .hotkeys: String(localized:"Hotkeys · Keyboard shortcuts")
+            case .telegram: String(localized:"Telegram · Bot and remote access")
+            case .schedules: "Schedules"
             case .usage: String(localized:"Usage · Activity, tasks and tokens")
             case .privacy: String(localized:"Privacy · Accessibility, microphone and screen recording")
             case .about: String(localized:"About · Version")
@@ -47,6 +51,8 @@ struct SettingsScene: View {
             case .providers: "server.rack"
             case .plugins: "puzzlepiece.extension"
             case .hotkeys: "keyboard"
+            case .telegram: "paperplane"
+            case .schedules: "clock"
             case .usage: "chart.bar"
             case .privacy: "hand.raised"
             case .about: "info.circle"
@@ -70,6 +76,8 @@ struct SettingsScene: View {
         case .providers: ProvidersSettingsView(initial:route?.provider, saved:route?.saved).id(route?.id)
         case .plugins: PluginSettings(addServer:route?.addServer == true, skill:route?.skill, trySkill:trySkill).id(route?.id)
         case .hotkeys: HotkeysSettingsView()
+        case .telegram: TelegramSettings(bot:coordinator.telegram)
+        case .schedules: ScheduleSettings(owner:coordinator,seed:route?.schedule).id(route?.id)
         case .usage: UsageSettingsView()
         case .privacy: PrivacySettingsView()
         case .about: AboutSettingsView()

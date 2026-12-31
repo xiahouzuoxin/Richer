@@ -481,6 +481,10 @@ struct InputView: View {
             viewModel.toggleDictation()
             return
         }
+        if viewModel.inputText.hasPrefix("/schedule ") {
+            SettingsNavigator.shared.show(.init(pane:.schedules,schedule:viewModel.inputText),using:openSettings)
+            return
+        }
         if complete() { return }
         if session.running {
             viewModel.enqueue(modelContext)
@@ -741,6 +745,16 @@ struct InputView: View {
                 items.append(.init(String(localized:"Dock in chat"),"captions.bubble") { viewModel.pluginHost?.captionController.dock() })
             }
         }
+        if !session.temporary, let host = viewModel.pluginHost, host.nativeDefaults.bool(forKey:"tg.enabled"),
+           host.telegram.recipient != nil {
+            let chat = session.chat.id
+            let title = host.telegram.follows(chat) ? String(localized:"Remove Telegram subscription") : String(localized:"Send updates to Telegram")
+            items.append(.init(title,"paperplane") { host.telegram.toggle(chat) })
+        }
+        items.append(.init(String(localized:"Schedule task…"),"clock") {
+            let text = viewModel.inputText.isEmpty ? session.chat.turns.last?.question ?? "" : viewModel.inputText
+            SettingsNavigator.shared.show(.init(pane:.schedules,schedule:text),using:openSettings)
+        })
         items.append(.init(String(localized:"Save as plugin…"),"sparkles",perform:saveSkill))
         if !viewModel.inputText.isEmpty {
             items.append(.init(String(localized:"Read aloud"),"speaker.wave.2") { SpeechSynthesizer.shared.toggle(viewModel.inputText) })

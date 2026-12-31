@@ -1,0 +1,73 @@
+# Richer 0.4.4 preview
+
+Richer must be running and the Mac awake. Closing the chat is fine. Neither feature installs a helper or keeps the Mac awake. Both require saved history. Start with a test account, a low-cost model and a harmless prompt.
+
+## Telegram
+
+1. Create a dedicated bot with [BotFather](https://t.me/BotFather). Use a bot with no webhook or other polling client.
+2. In **Settings → Telegram**, enter its token. Send the eight-digit code to the bot in a private conversation within five minutes. Verify the numeric user ID on the Mac before confirming. The test message confirms pairing.
+3. Choose which results to forward. The default includes Telegram tasks and schedules explicitly configured for delivery. Use **Send updates to Telegram** on an individual saved chat for a subscription that lasts until Richer exits. Temporary chats are excluded.
+4. Enable remote tasks and remote approvals independently. A paired Telegram account can invoke local tools when remote tasks are allowed. Existing permissions and CLI policies still apply. Review the contents of every approval. Tool arguments can include sensitive data. Keep approvals disabled if those details should stay on the Mac.
+5. Use **Disconnect and forget token** to unpair. Revoke a compromised token in BotFather too. Messages already delivered remain in Telegram.
+
+Send a normal text request to start a saved Richer chat. Reply to a bot result to continue that chat. An explicit reply to an unknown message fails closed. The most recent 256 outgoing chat message mappings survive restart. An unthreaded message after restart starts a new chat. Avoid concurrent edits to a chat on Mac.
+
+| Command | Action |
+|---|---|
+| /new | Start fresh on the next message |
+| /tasks | List linked running tasks |
+| /stop ID | Stop the running task with the displayed eight-character ID |
+| /schedule | List schedules for this Telegram user |
+| /schedule Every weekday at 09:00 summarize my open PRs | Generate a proposal, then confirm it with the button |
+| /pause ID | Pause a listed schedule |
+| /help | Show commands |
+
+Incoming text more than ten minutes old is ignored. A one-time approval is tied to the pending grant, paired sender, chat and specific Telegram message. A text reply cannot approve. Denial stops the task. On remote and scheduled runs an unanswered host grant stops the task after ten minutes. Old buttons cannot resume a grant after app restart. Long previews and previews with bidirectional control characters require local review. Only host-mediated approvals can be handled remotely.
+
+## Schedules
+
+Use **Settings → Schedules → New schedule** or **Schedule task…** in chat. The chat action copies the text only. Review the model, prompt, local start date and delivery destination. Save explicitly. A future run costs the same as submitting a new task. A CLI may have its own access settings. The optional **Interpret timing with Richer** button sends the request to the active Richer provider once. In chat, submit `/schedule` followed by a space and a request to open this editor. Normal prompts incur no scheduling call.
+
+The host serializes scheduled jobs and skips overlapping runs of the same job. It tracks the last 20 chat links per schedule. History retention can remove the underlying chat. An edited schedule must be saved again if the configured model or connection changes. Each run starts without the active window's attachments, selection, captions or draft. Pause or delete affects future runs only.
+
+Recurring jobs catch up at most once within an hour. Missed one-time jobs can run later. With catch-up disabled a delay of at least a minute skips the occurrence. On clock or time zone change the host recalculates future dates. Intervals begin at the chosen start time, with a minimum of 15 minutes. Plans including prompt text and recent chat IDs are stored in local preferences. The bot token uses the existing Keychain store.
+
+## Preview boundaries
+
+- Text only. No Telegram groups, media, voice, automatic bot setup or hosted relay.
+- The active Richer connection handles new Telegram prompts. Schedules created on Mac also support CLI agents. A task requiring a provider switch or draft review must be handled on Mac.
+- Schedules do not bind a workspace or independently select a model within a provider. Run history is grouped in Settings. Normal History still contains individual saved chats.
+- Long polling backs off on failure. Delivery is best effort. There is no durable outgoing queue. Check local history after network loss. Schedule state is saved before dispatch to avoid silently repeating side effects. Interrupted work is not automatically replayed.
+- A change to Telegram access does not undo work already executed. Stop running tasks separately. Previews and results travel through Telegram infrastructure.
+
+## Verification
+
+After the Debug build in [development.md](development.md), run the following from the repository root.
+
+```sh
+tools/tests/run-away-tests.sh build/Build/Products/Debug --idle
+tools/tests/run-agent-tests.sh build/Build/Products/Debug
+RICHER_HEADLESS=1 tools/tests/run-local-state-tests.sh build/Build/Products/Debug
+RICHER_HEADLESS=1 tools/tests/run-settings-tests.sh build/Build/Products/Debug
+```
+
+The new suite uses an ephemeral URLProtocol fixture and a local stub model. It does not require Telegram credentials. The optional idle test samples process CPU over two ten-second windows. It does not measure system energy, network radio use or long-term wakeups.
+
+Before release, pair a real private bot, verify local-first and phone-first approval races, revoke access, interrupt networking, sleep across a one-time job and test a time zone transition. Verify each CLI independently with harmless operations. Test Intel separately.
+
+## Local results · Apple silicon, Xcode 26.4.1
+
+Both Debug and Release built on arm64. The agent, headless settings and headless local state scripts exited successfully with 66, 16 and 86 PASS lines. The separate Away suite passed, including a real one-shot deadline, an in-memory chat, simulated private pairing, mismatched sender rejection, one-time grant acceptance, denial, stale callback rejection, threaded follow-up and duplicate update handling.
+
+The table uses the median of three runs per build of the repository's optimized NativeBench with `--prepare-only`, alternated after compilation finished. Each run includes 100 warm and 111 first-character samples. This measures hidden editor readiness without a real Telegram connection. A preliminary 0.4.3 run under concurrent build load exceeded the 8 ms gate at 10.61 ms. All six comparison runs passed.
+
+| Metric | 0.4.3 · 34814ef | 0.4.4 preview |
+|---|---:|---:|
+| Initial preparation, ms | 93.71 | 97.45 |
+| Warm preparation P95, ms | 4.07 | 4.07 |
+| First character P95, ms | 2.78 | 2.84 |
+| Initial physical footprint, KiB | 14,288 | 14,080 |
+| Released footprint, KiB | 15,264 | 14,960 |
+| Stripped Release executable, bytes before signing | 7,764,168 | 8,020,152 |
+
+The executable grew by 255,984 bytes. The small footprint differences are within run-to-run variation. One Debug fixture sampled process CPU at 0.00378% with zero plans and 0.00181% with 100 future plans. These short samples are close to the measurement floor and cannot establish an improvement. The live network, device sleep, power usage and physical shortcut-to-screen latency remain unmeasured.

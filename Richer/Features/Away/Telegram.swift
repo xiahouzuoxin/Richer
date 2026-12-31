@@ -1,0 +1,346 @@
+import Foundation
+import Observation
+
+struct TelegramUpdate: Decodable {
+    struct User: Decodable { let id:Int64 }
+    struct Chat: Decodable { let id:Int64; let type:String }
+    struct Reply: Decodable { let message_id:Int }
+    struct Message: Decodable {
+        let message_id:Int
+        let chat:Chat
+        let from:User?
+        let date:TimeInterval
+        let text:String?
+        let reply_to_message:Reply?
+    }
+    struct Callback: Decodable {
+        let id:String
+        let from:User
+        let message:Message?
+        let data:String?
+    }
+    let update_id:Int
+    let message:Message?
+    let callback_query:Callback?
+
+    func sender(now:Date) -> Int64? {
+        guard let m = callback_query?.message ?? message, m.chat.type == "private",
+              let user = callback_query?.from.id ?? m.from?.id, user > 0, user == m.chat.id else { return nil }
+        if callback_query == nil && !(-30...600).contains(now.timeIntervalSince1970 - m.date) { return nil }
+        return user
+    }
+}
+
+private struct BotResponse<T:Decodable>: Decodable { let result:T }
+final class BotAPI {
+    let token:String
+    let session:URLSession
+    init(_ token:String, config:URLSessionConfiguration = .ephemeral) {
+        self.token = token
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.timeoutIntervalForRequest = 65
+        session = URLSession(configuration:config)
+    }
+    func call<T:Decodable>(_ method:String,_ body:[String:Any]) async throws -> T {
+        guard let url = URL(string:"https://api.telegram.org/bot" + token + "/" + method) else { throw URLError(.badURL) }
+        var request = URLRequest(url:url)
+        request.httpMethod = "POST"
+        request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject:body)
+        let (data,response) = try await session.data(for:request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(BotResponse<T>.self,from:data).result
+    }
+}
+
+@Observable @MainActor final class TelegramService {
+    private weak var owner:Coordinator?
+    private let defaults:UserDefaults
+    private let account = "richer.telegram.bot"
+    private var api:BotAPI?
+    @ObservationIgnored private var poll:Task<Void,Never>?
+    private(set) var recipient:Int64?
+    private(set) var candidate:Int64?
+    private(set) var code = ""
+    private var expiry = Date.distantPast
+    private(set) var status = "Disconnected"
+    private var current:UUID?
+    private var followed:Set<UUID> = []
+    func follows(_ id:UUID) -> Bool { followed.contains(id) }
+    func toggle(_ id:UUID) {
+        if !followed.insert(id).inserted { followed.remove(id) }
+    }
+    private var links:[Int:UUID] = [:]
+    private struct Ticket {
+        let grant:UUID
+        let nonce = UUID().uuidString
+        let expires = Date.now.addingTimeInterval(600)
+        var message:Int?
+    }
+    private var tickets:[UUID:Ticket] = [:]
+    private var interpreting = false
+    private var proposal:(item:Schedule,until:Date)?
+    init(_ owner:Coordinator,defaults:UserDefaults) {
+        self.owner = owner
+        self.defaults = defaults
+        recipient = defaults.string(forKey:"tg.user").flatMap(Int64.init)
+        if recipient != nil, let data = defaults.data(forKey:"tg.links"),
+           let saved = try? JSONDecoder().decode([Int:UUID].self,from:data) { links = saved }
+    }
+
+    func connect(_ token:String) {
+        let value = token.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard value.range(of:"^[0-9]+:[a-zA-Z0-9_-]+$",options:.regularExpression) != nil,
+              KeychainStore.shared.save(value,account:account) else { status = "Invalid token or Keychain error"; return }
+        reset()
+        defaults.set(true,forKey:"tg.enabled")
+        start()
+    }
+    private func reset() {
+        stop()
+        recipient = nil
+        for key in ["tg.links","tg.user","tg.offset","tg.enabled","tg.remote","tg.approve","tg.mode"] { defaults.removeObject(forKey:key) }
+    }
+    func disconnect() {
+        reset()
+        if !KeychainStore.shared.delete(account:account) { status = "Remove bot token in Keychain" }
+    }
+    func stop() {
+        poll?.cancel()
+        poll = nil
+        api?.session.invalidateAndCancel()
+        api = nil
+        tickets.removeAll()
+        links.removeAll()
+        followed.removeAll()
+        current = nil
+        proposal = nil
+        code = ""
+        candidate = nil
+        status = "Disconnected"
+    }
+    func pair() {
+        guard recipient == nil else { return }
+        code = String(Int.random(in:10000000...99999999))
+        expiry = .now.addingTimeInterval(300)
+        candidate = nil
+    }
+    func confirm() {
+        guard let candidate, expiry > .now, recipient == nil else { pair(); return }
+        recipient = candidate
+        defaults.set(String(candidate),forKey:"tg.user")
+        self.candidate = nil
+        code = ""
+        test()
+    }
+    func start() {
+        guard poll == nil, defaults.bool(forKey:"tg.enabled") else { return }
+        status = "Connecting…"
+        poll = Task { [weak self,account] in
+            let token = await Task.detached { KeychainStore.shared.read(account:account) }.value
+            guard let self, !Task.isCancelled else { return }
+            guard let token else { self.status = "Reconnect bot"; self.poll = nil; return }
+            await self.listen(BotAPI(token))
+        }
+    }
+
+    func listen(_ bot:BotAPI) async {
+        self.api = bot
+        if self.recipient == nil { self.pair() }
+        var delay = 2
+        while !Task.isCancelled {
+            do {
+                let batch:[TelegramUpdate] = try await bot.call("getUpdates",[
+                    "offset":self.defaults.integer(forKey:"tg.offset"),"timeout":50,"limit":20,
+                    "allowed_updates":["message","callback_query"]])
+                guard self.api === bot else { return }
+                self.status = "Connected"
+                delay = 2
+                for update in batch {
+                    guard self.api === bot else { return }
+                    guard update.update_id >= self.defaults.integer(forKey:"tg.offset") else { continue }
+                    self.defaults.set(update.update_id+1,forKey:"tg.offset")
+                    await self.receive(update,bot)
+                }
+            } catch {
+                guard self.api === bot else { return }
+                self.status = "Retrying · Check token, network and webhook"
+                try? await Task.sleep(for:.seconds(delay))
+                delay = min(120,delay*2)
+            }
+        }
+    }
+
+    private func send(_ text:String, chat:UUID? = nil, buttons:[[String:String]] = []) async -> Int? {
+        guard let api, let recipient else { return nil }
+        var body:[String:Any] = ["chat_id":recipient,"text":text,"link_preview_options":["is_disabled":true]]
+        if !buttons.isEmpty { body["reply_markup"] = ["inline_keyboard":[buttons]] }
+        do {
+            let result:TelegramUpdate.Reply = try await api.call("sendMessage",body)
+            guard self.api === api else { return nil }
+            if let chat {
+                if links.count >= 256, let first = links.keys.min() { links[first] = nil }
+                links[result.message_id] = chat
+                if let data = try? JSONEncoder().encode(links) { defaults.set(data,forKey:"tg.links") }
+            }
+            return result.message_id
+        } catch { if self.api === api { status = "Delivery failed" }; return nil }
+    }
+    func test() { result(nil,text:"Richer connected. Send /help for commands.") }
+    func result(_ chat:UUID?,text:String) {
+        guard let api, recipient != nil else { return }
+        Task {
+            var remaining = text[...]
+            for part in 1...8 where !remaining.isEmpty {
+                guard self.api === api else { return }
+                let chunk = remaining.prefix(1800)
+                remaining = remaining.dropFirst(chunk.count)
+                let suffix = part == 8 && !remaining.isEmpty ? "\n… Open Richer for the rest." : ""
+                guard await send(String(chunk)+suffix,chat:chat) != nil else { return }
+            }
+        }
+    }
+    func revokeApprovals() {
+        for id in Array(tickets.keys) { clearGrant(id) }
+    }
+
+    func clearGrant(_ chat:UUID) {
+        guard let ticket = tickets.removeValue(forKey:chat), let message = ticket.message else { return }
+        retire(message)
+    }
+    private func retire(_ message:Int) {
+        guard let api, let recipient else { return }
+        Task {
+            let _:TelegramUpdate.Reply? = try? await api.call("editMessageText",[
+                "chat_id":recipient,"message_id":message,"text":"Approval closed · Check Mac for details."])
+        }
+    }
+    func approval(_ chat:UUID,_ grant:ToolGrant) {
+        guard let api, recipient != nil else { return }
+        let text = "Approval required · \(chat.uuidString.prefix(8))\n\(grant.title)\n\(grant.destination)\n\(grant.detail)"
+        guard defaults.bool(forKey:"tg.approve"), text.utf16.count <= 3800,
+              !text.unicodeScalars.contains(where:{ $0.properties.isBidiControl }) else { result(chat,text:"Approval required. Review on Mac."); return }
+        let ticket = Ticket(grant:grant.id)
+        tickets[chat] = ticket
+        Task {
+            guard self.api === api, tickets[chat]?.nonce == ticket.nonce else { return }
+            let buttons = [["text":"Allow once","callback_data":"a"+ticket.nonce],
+                           ["text":"Deny","callback_data":"d"+ticket.nonce]]
+            guard let message = await send(text,chat:chat,buttons:buttons), self.api === api else { return }
+            if tickets[chat]?.nonce == ticket.nonce { tickets[chat]?.message = message }
+            else { retire(message) }
+        }
+    }
+
+    private func callback(_ cb:TelegramUpdate.Callback) -> String {
+        guard let owner, let data = cb.data else { return "Expired" }
+        if let draft = proposal, draft.until > .now, data == "save"+draft.item.id.uuidString,
+           defaults.bool(forKey:"tg.remote"), draft.item.next ?? .distantPast > .now,
+           owner.providerStore.activeProvider?.scheduleKey == draft.item.destination {
+            proposal = nil
+            owner.schedules.update(draft.item)
+            return "Scheduled"
+        }
+        guard defaults.bool(forKey:"tg.approve"), let action = data.first, action == "a" || action == "d",
+              let (chat,ticket) = tickets.first(where:{ $0.value.nonce == data.dropFirst() }),
+              ticket.message != nil, ticket.message == cb.message?.message_id, ticket.expires > .now,
+              let session = owner.liveSessions.first(where:{ $0.session.chat.id == chat })?.session,
+              session.grant?.id == ticket.grant else { return "Expired" }
+        tickets[chat] = nil
+        if action == "a" { session.allow(ticket.grant,remember:false) }
+        else { session.stop() }
+        if let message = ticket.message { retire(message) }
+        return action == "a" ? "Approved once" : "Denied"
+    }
+
+    private func receive(_ update:TelegramUpdate,_ bot:BotAPI) async {
+        guard let owner, let user = update.sender(now:.now) else { return }
+        if recipient == nil {
+            if !code.isEmpty, expiry > .now, update.message?.text == code { candidate = user; code = "" }
+            return
+        }
+        guard user == recipient else { return }
+        if let cb = update.callback_query {
+            let answer = callback(cb)
+            let _:Bool? = try? await bot.call("answerCallbackQuery",["callback_query_id":cb.id,"text":answer])
+            return
+        }
+        guard let message = update.message, let text = message.text?.trimmingCharacters(in:.whitespacesAndNewlines),
+              !text.isEmpty else { return }
+        guard defaults.bool(forKey:"tg.remote") else { result(nil,text:"Remote tasks disabled on Mac."); return }
+        if text == "/new" { current = nil; result(nil,text:"Next message starts a new chat."); return }
+        if text == "/tasks" {
+            let tasks = owner.liveSessions.filter { $0.session.running && !$0.session.temporary && links.values.contains($0.session.chat.id) }
+            result(nil,text:tasks.isEmpty ? "No linked tasks." : tasks.map {
+                "\($0.session.chat.id.uuidString.prefix(8)) · \($0.session.grant == nil ? "Running" : "Needs approval")"
+            }.joined(separator:"\n"))
+            return
+        }
+        if text == "/schedule" || text.hasPrefix("/schedule ") || text.hasPrefix("/pause ") {
+            await scheduleCommand(text,owner,bot)
+            return
+        }
+        let reply = message.reply_to_message
+        let id = reply.flatMap { links[$0.message_id] } ?? (reply == nil ? current : nil)
+        if reply != nil && id == nil { result(nil,text:"Unknown reply. Use /new."); return }
+        if text == "/stop" || text.hasPrefix("/stop ") {
+            let prefix = String(text.dropFirst(6)).uppercased()
+            let matches = owner.liveSessions.filter {
+                let key = $0.session.chat.id
+                return $0.session.running && !$0.session.temporary && links.values.contains(key) &&
+                    (prefix.isEmpty ? key == id : prefix.count == 8 && key.uuidString.hasPrefix(prefix))
+            }
+            if matches.count == 1 { matches[0].session.stop() }
+            else { result(nil,text:"Reply /stop to a running task or use /stop ID.") }
+            return
+        }
+        if text.hasPrefix("/") { result(nil,text:"/new · /tasks · /stop · /schedule [request] · /pause ID\nReply to a result to continue."); return }
+        do {
+            let vm:InputViewModel?
+            if let id { vm = try await owner.remoteSession(id) } else { vm = nil }
+            guard api === bot, defaults.bool(forKey:"tg.remote") else { return }
+            guard let model = vm?.session.provider(owner.providerStore) ?? owner.providerStore.activeProvider else { throw LLMError.noActiveProvider }
+            let chat = try owner.runAway(text,continuing:vm,destination:model.scheduleKey,telegram:true)
+            current = chat
+            result(chat,text:"Working · \(chat.uuidString.prefix(8))")
+        } catch { result(nil,text:"Cannot start. Check history, model and pending work on Mac, or use /new.") }
+    }
+}
+
+extension TelegramService {
+    private func scheduleCommand(_ text:String,_ owner:Coordinator,_ bot:BotAPI) async {
+        let service = owner.schedules
+        let jobs = service.items.filter { $0.telegram && $0.recipient == recipient }
+        if text == "/schedule" {
+            result(nil,text:jobs.isEmpty ? "Use /schedule followed by your request." : jobs.prefix(30).map {
+                "\($0.id.uuidString.prefix(8)) · \($0.prompt.prefix(60)) · \($0.summary)"
+            }.joined(separator:"\n"))
+        } else if text.hasPrefix("/pause ") {
+            let key = text.dropFirst(7).uppercased()
+            let matches = jobs.filter { $0.id.uuidString.prefix(8) == key }
+            guard matches.count == 1, var item = matches.first else { result(nil,text:"Unknown schedule."); return }
+            item.enabled = false
+            item.next = nil
+            service.update(item)
+            result(nil,text:"Paused.")
+        } else {
+            guard !interpreting else { result(nil,text:"A schedule request is already in progress."); return }
+            interpreting = true
+            proposal = nil
+            Task {
+                defer { interpreting = false }
+                do {
+                    var item = try await Schedule.parse(String(text.dropFirst(10)),store:owner.providerStore)
+                    guard api === bot, defaults.bool(forKey:"tg.remote"), let model = owner.providerStore.activeProvider,
+                          model.scheduleKey == item.destination else { return }
+                    item.telegram = true
+                    item.recipient = recipient
+                    proposal = (item,.now.addingTimeInterval(300))
+                    _ = await send("\(item.summary) · Mac local time\n\(model.destination) → Telegram\n\(item.prompt)",
+                        buttons:[["text":"Create schedule","callback_data":"save"+item.id.uuidString]])
+                } catch { if api === bot { result(nil,text:"Could not parse. Include a time and a task.") } }
+            }
+        }
+    }
+}

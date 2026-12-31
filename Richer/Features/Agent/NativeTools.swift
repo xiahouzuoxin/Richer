@@ -94,6 +94,7 @@ extension Coordinator {
     }
     let returnsImage:Bool
     var explicitlySelected = false
+    var scheduleID: UUID? = nil
     let run: @MainActor () async throws -> Output
 
     static func prepare(_ host:Coordinator,_ server:MCPServer,_ name:String,_ args:MCPClient.Object,

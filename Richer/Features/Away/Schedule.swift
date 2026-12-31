@@ -357,7 +357,8 @@ extension ScheduleService {
         try validate()
         let model = host.providerStore.awayModel(proposal.agent)
         let preview = describe(proposal) + "\n" + (model?.destination ?? proposal.agent)
-        return NativeAction(name:name,arguments:json,target:preview,returnsImage:false) { [self] in
+        return NativeAction(name:name,arguments:json,target:preview,returnsImage:false,
+                            scheduleID:name == "schedule_delete" ? nil : proposal.id) { [self] in
             try validate()
             if name == "schedule_run" {
                 run(proposal.id)

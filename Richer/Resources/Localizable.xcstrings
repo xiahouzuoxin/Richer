@@ -1,6 +1,8 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Schedule deleted": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"定时任务已删除"}}}},
+    "Edit scheduled task…": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"编辑定时任务…"}}}},
     "Back to Ask": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "返回自由提问"}}}},
     "Help me plan a productive week in three steps.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "帮我把这周的工作计划拆成三个步骤。"}}}},
     "All plugins": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "全部插件"}}}},

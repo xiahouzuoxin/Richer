@@ -388,6 +388,7 @@ private final class BotFixture:URLProtocol {
         BotFixture.lock.withLock { BotFixture.updates = [["update_id":13,"callback_query":["from":["id":7],"id":"13","message":reply,"data":token]]] }
         try await wait { !resumed.running && host.schedules.items.count == 2 }
         let remote = host.schedules.items.last!
+        precondition(resumed.chat.turns.last?.tools?.last?.scheduleID == remote.id)
         precondition(remote.recipient == 7 && remote.telegram && remote.minutes == 60 && remote.prompt == "读取本机时间")
         _ = try await invoke("schedule_delete",["id":key])
         precondition(host.schedules.items.count == 1)
@@ -406,6 +407,14 @@ private final class BotFixture:URLProtocol {
             try await wait { !mac.running }
             precondition(host.schedules.items.count == (allow ? 1 : 0))
             if let job = host.schedules.items.first {
+                let encoded = try JSONEncoder().encode(mac.chat.turns)
+                let turns = try JSONDecoder().decode([ChatSession.Turn].self,from:encoded)
+                guard var receipt = turns.last?.tools?.last else { throw TaskIssue("Missing schedule receipt") }
+                precondition(ScheduleReceipt.matches(receipt) && receipt.scheduleID == job.id)
+                receipt.scheduleID = nil
+                precondition(ScheduleReceipt.matches(receipt))
+                receipt.status = "unconfirmed"
+                precondition(!ScheduleReceipt.matches(receipt))
                 precondition(!job.telegram && job.minutes == 60)
                 host.schedules.update(job,delete:true)
             }

@@ -961,6 +961,9 @@ private struct ChatExchange: View {
             if turn.stopped == true {
                 Label("Stopped",systemImage:"stop.circle").interfaceFont(.callout).foregroundStyle(.secondary)
             }
+            if let records = turn.tools, records.contains(where:ScheduleReceipt.matches) {
+                ScheduleReceipt(records:records)
+            }
             if let sources = turn.sources { ChatSources(sources:sources) }
             if let folder = turn.outputDirectory {
                 Button {

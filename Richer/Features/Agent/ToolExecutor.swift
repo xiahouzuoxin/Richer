@@ -188,6 +188,7 @@ struct ToolFailure: LocalizedError {
         }
         session.status = label
         session.steps.append(label)
+        let scheduleID = client.preparedNative?.scheduleID
         let (reply, image, sources) = try await client.executeApproved(tool.name, arguments: args)
         try runtime.verify()
         let result = try await completion.resolve(reply,client:client,session:session,runtime:runtime,
@@ -216,6 +217,7 @@ struct ToolFailure: LocalizedError {
         }
         if session.toolRecords.indices.contains(record) {
             session.toolRecords[record].status = session.toolRecords[record].runID == nil ? "completed" : "verified"
+            session.toolRecords[record].scheduleID = scheduleID
             session.toolRecords[record].sources = sources
             session.toolRecords[record].outputFolder = client.outputFolder(tool,arguments)
         }

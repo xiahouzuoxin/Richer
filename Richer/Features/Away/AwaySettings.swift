@@ -391,3 +391,59 @@ struct ScheduleEditor:View {
         }
     }
 }
+
+// Resolve against live state, never an ID or URL generated in answer text.
+struct ScheduleReceipt: View {
+    @Environment(InputViewModel.self) private var vm
+    let records:[ChatSession.ToolRecord]
+
+    static func matches(_ record:ChatSession.ToolRecord) -> Bool {
+        record.status == "completed" && (record.scheduleID != nil ||
+            ["Richer · schedule_create","Richer · schedule_update","Richer · schedule_run"].contains(record.name))
+    }
+
+    var body:some View {
+        if let owner = vm.pluginHost {
+            let jobs = owner.schedules.items
+            let links = records.filter(Self.matches)
+            let ids = links.compactMap(\.scheduleID)
+            ForEach(ids.enumerated().filter { ids.firstIndex(of:$0.element) == $0.offset }.map(\.element),id:\.self) { id in
+                if let job = jobs.first(where:{ $0.id == id }) {
+                    Button {
+                        guard let latest = owner.schedules.items.first(where:{ $0.id == id }), !latest.busy else { return }
+                        vm.requestedSchedule = latest
+                    } label: {
+                        HStack(spacing:11) {
+                            Image(systemName:"calendar.badge.clock").font(.title2).foregroundStyle(.tint)
+                            VStack(alignment:.leading,spacing:3) {
+                                Text(verbatim:job.displayName).fontWeight(.medium).lineLimit(1)
+                                Text(verbatim:job.cadence + " · " + job.nextLabel)
+                                    .interfaceFont(.callout).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            Spacer(minLength:4)
+                            if job.telegram { Image(systemName:"paperplane").foregroundStyle(.secondary) }
+                            Label("Edit…",systemImage:"pencil").foregroundStyle(.tint).fixedSize()
+                        }.padding(12).frame(maxWidth:480)
+                        .background(Color.accentColor.opacity(0.055),in:.rect(cornerRadius:12))
+                        .overlay(RoundedRectangle(cornerRadius:12).stroke(Color.accentColor.opacity(0.2)))
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(job.busy)
+                } else {
+                    Label("Schedule deleted",systemImage:"calendar.badge.minus").foregroundStyle(.secondary)
+                }
+            }
+            // Pre-link versions stored only the action name. Don't guess which job was edited.
+            if links.contains(where:{ $0.scheduleID == nil }) && !jobs.isEmpty {
+                Menu {
+                    ForEach(jobs) { job in
+                        Button(String(job.displayName.prefix(55)) + " · " + job.cadence) {
+                            vm.requestedSchedule = owner.schedules.items.first { $0.id == job.id && !$0.busy }
+                        }.disabled(job.busy)
+                    }
+                } label: {
+                    Label("Edit scheduled task…",systemImage:"calendar.badge.clock")
+                }.menuStyle(.borderlessButton).fixedSize()
+            }
+        }
+    }
+}

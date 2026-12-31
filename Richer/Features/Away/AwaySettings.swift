@@ -24,7 +24,7 @@ struct ChatDelivery:View {
                 .disabled(fixed != nil)
                 .accessibilityLabel("Telegram updates for this chat")
                 .help(fixed != nil ? "This run uses its own delivery setting" : background ? "Telegram · Only when this chat is in the background" :
-                        on ? "Telegram · Updates on for this chat" : "Telegram · Updates off for this chat")
+                        on ? "Telegram · Send future approvals and results for this chat" : "Telegram · Updates off for this chat")
                 .contextMenu {
                     Button("Use messaging default") { bot.setPreference(nil,for:chat) }
                         .disabled(preference == nil || fixed != nil)
@@ -37,9 +37,6 @@ struct MessagingSettings:View {
     let bot:TelegramService
     @State private var token = ""
     @State private var disconnect = false
-    @AppStorage("tg.schedules") private var schedules = true
-    @AppStorage("tg.remote") private var remote = false
-    @AppStorage("tg.approve") private var approve = false
     @AppStorage("tg.mode") private var mode = 0
     @AppStorage("tg.enabled") private var enabled = false
 
@@ -102,17 +99,11 @@ struct MessagingSettings:View {
                         Text("Also background chats").tag(1)
                         Text("All saved chats").tag(2)
                     }
-                    Toggle("Scheduled task notifications",isOn:$schedules)
-                    Toggle("Accept tasks from Telegram",isOn:$remote)
-                    Toggle("Allow one-time approvals",isOn:$approve)
-                        .onChange(of:approve) { _,allowed in if !allowed { bot.revokeApprovals() } }
                 }
             } header: { Text("Channels") } footer: {
-                if bot.recipient != nil {
-                    Text("The chat switch overrides this default. Temporary chats stay local. Remote approvals send tool details to Telegram and can authorize actions on this Mac.")
-                }
+                Text("Pairing lets this account submit tasks, see tool details and approve individual actions on this Mac.")
             }
-        }.formStyle(.grouped).toggleStyle(SettingsSwitch())
+        }.formStyle(.grouped)
         .confirmationDialog("Disconnect Telegram and forget this token?",isPresented:$disconnect) {
             Button("Disconnect",role:.destructive) { bot.disconnect() }
         }
@@ -357,9 +348,6 @@ struct ScheduleEditor:View {
                     }
                     Toggle("Catch up once (recurring runs within one hour)",isOn:$item.catchUp)
                     Toggle("Send results to Telegram",isOn:$item.telegram)
-                    if item.telegram && !owner.telegram.scheduleNotifications {
-                        Text("Scheduled task notifications are off in Messaging.").foregroundStyle(.secondary)
-                    }
                     if item.telegram && owner.telegram.recipient == nil { Text("Pair Telegram first.") }
                 }
             }.formStyle(.grouped).disabled(parsing)

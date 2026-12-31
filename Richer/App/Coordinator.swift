@@ -1028,11 +1028,10 @@ extension Coordinator {
     // Telegram commands and scheduled runs carry an explicit destination.
     func taskDelivery(_ id:UUID) -> Bool? {
         guard away[id] != nil else { return nil }
-        if schedules.isRunning(id) && !telegram.scheduleNotifications { return false }
         return delivery[id] != nil && delivery[id] == telegram.recipient
     }
 
-    private func shouldSend(_ session:TaskSession) -> Bool {
+    func shouldSend(_ session:TaskSession) -> Bool {
         guard !session.temporary, nativeDefaults.bool(forKey:"tg.enabled") else { return false }
         let id = session.chat.id
         if let task = taskDelivery(id) { return task }

@@ -71,8 +71,7 @@ final class BotAPI {
 @Observable @MainActor final class TelegramService {
     private weak var owner:Coordinator?
     private let defaults:UserDefaults
-    var scheduleNotifications:Bool { defaults.object(forKey:"tg.schedules") as? Bool ?? true }
-    var defaultScheduleDelivery:Bool { scheduleNotifications && defaults.bool(forKey:"tg.enabled") && recipient != nil }
+    var defaultScheduleDelivery:Bool { defaults.bool(forKey:"tg.enabled") && recipient != nil }
 
     private var account:String {
         guard let slot = defaults.string(forKey:"tg.slot"), let id = UUID(uuidString:slot) else {
@@ -123,7 +122,7 @@ final class BotAPI {
     func connect(_ token:String) {
         let value = token.trimmingCharacters(in:.whitespacesAndNewlines)
         // Never overwrite a credential after a failed Keychain access. A new
-        // token requires a fresh pairing before the user can enable remote control.
+        // token requires a fresh pairing before accepting remote requests.
         let slot = UUID().uuidString
         guard value.range(of:"^[0-9]+:[a-zA-Z0-9_-]+$",options:.regularExpression) != nil,
               KeychainStore.shared.save(value,account:"richer.telegram.bot." + slot) else { status = "Invalid token or Keychain error"; return }
@@ -136,7 +135,7 @@ final class BotAPI {
         stop()
         recipient = nil
         preferences.removeAll()
-        for key in ["tg.chats","tg.links","tg.user","tg.offset","tg.enabled","tg.remote","tg.approve","tg.mode"] { defaults.removeObject(forKey:key) }
+        for key in ["tg.chats","tg.links","tg.user","tg.offset","tg.enabled","tg.mode"] { defaults.removeObject(forKey:key) }
     }
     func disconnect() {
         reset()
@@ -248,10 +247,6 @@ final class BotAPI {
             }
         }
     }
-    func revokeApprovals() {
-        for id in Array(tickets.keys) { clearGrant(id) }
-    }
-
     func clearGrant(_ chat:UUID) {
         guard let ticket = tickets.removeValue(forKey:chat), let message = ticket.message else { return }
         retire(message)
@@ -266,7 +261,7 @@ final class BotAPI {
     func approval(_ chat:UUID,_ grant:ToolGrant) {
         guard let api, recipient != nil else { return }
         let text = "Approval required · \(chat.uuidString.prefix(8))\n\(grant.title)\n\(grant.destination)\n\(grant.detail)"
-        guard defaults.bool(forKey:"tg.approve"), text.utf16.count <= 3800,
+        guard text.utf16.count <= 3800,
               !text.unicodeScalars.contains(where:{ $0.properties.isBidiControl }) else { result(chat,text:"Approval required. Review on Mac."); return }
         let ticket = Ticket(grant:grant.id)
         tickets[chat] = ticket
@@ -283,13 +278,13 @@ final class BotAPI {
     private func callback(_ cb:TelegramUpdate.Callback) -> String {
         guard let owner, let data = cb.data else { return "Expired" }
         if let draft = proposal, draft.until > .now, data == "save"+draft.item.id.uuidString,
-           defaults.bool(forKey:"tg.remote"), draft.item.next ?? .distantPast > .now,
+           draft.item.next ?? .distantPast > .now,
            owner.providerStore.activeProvider?.scheduleKey == draft.item.destination {
             proposal = nil
             owner.schedules.update(draft.item)
             return "Scheduled"
         }
-        guard defaults.bool(forKey:"tg.approve"), let action = data.first, action == "a" || action == "d",
+        guard let action = data.first, action == "a" || action == "d",
               let (chat,ticket) = tickets.first(where:{ $0.value.nonce == data.dropFirst() }),
               ticket.message != nil, ticket.message == cb.message?.message_id, ticket.expires > .now,
               let session = owner.liveSessions.first(where:{ $0.session.chat.id == chat })?.session,
@@ -315,15 +310,10 @@ final class BotAPI {
         }
         guard let message = update.message, let text = message.text?.trimmingCharacters(in:.whitespacesAndNewlines),
               !text.isEmpty else { return }
-        guard defaults.bool(forKey:"tg.remote") else { result(nil,text:"Remote tasks disabled on Mac."); return }
         if text == "/new" { current = nil; result(nil,text:"Next message starts a new chat."); return }
         if text == "/tasks" {
-            let tasks = owner.liveSessions.filter { vm in
-                let id = vm.session.chat.id
-                guard vm.session.running, !vm.session.temporary else { return false }
-                return owner.taskDelivery(id) ?? chatPreference(id) ?? links.values.contains(id)
-            }
-            result(nil,text:tasks.isEmpty ? "No linked tasks." : tasks.map {
+            let tasks = owner.liveSessions.filter { $0.session.running && owner.shouldSend($0.session) }
+            result(nil,text:tasks.isEmpty ? "No Telegram tasks running. Finished tasks leave this list. Use /schedule for scheduled tasks." : tasks.map {
                 "\($0.session.chat.id.uuidString.prefix(8)) · \($0.session.grant == nil ? "Running" : "Needs approval")"
             }.joined(separator:"\n"))
             return
@@ -350,7 +340,7 @@ final class BotAPI {
         do {
             let vm:InputViewModel?
             if let id { vm = try await owner.remoteSession(id) } else { vm = nil }
-            guard api === bot, defaults.bool(forKey:"tg.remote") else { return }
+            guard api === bot, recipient == user else { return }
             if let vm {
                 if vm.session.running { result(id,text:"This chat is still running. Wait for the result or use /new."); return }
                 if !vm.inputText.isEmpty || !vm.session.materials.items.isEmpty {
@@ -389,7 +379,7 @@ extension TelegramService {
                 defer { interpreting = false }
                 do {
                     var item = try await Schedule.parse(String(text.dropFirst(10)),store:owner.providerStore)
-                    guard api === bot, defaults.bool(forKey:"tg.remote"), let model = owner.providerStore.activeProvider,
+                    guard api === bot, recipient != nil, let model = owner.providerStore.activeProvider,
                           model.scheduleKey == item.destination else { return }
                     item.telegram = true
                     item.recipient = recipient

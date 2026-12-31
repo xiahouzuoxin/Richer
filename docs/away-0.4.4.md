@@ -6,8 +6,8 @@ Richer must be running and the Mac awake. Closing the chat is fine. Neither feat
 
 1. Create a dedicated bot with [BotFather](https://t.me/BotFather). Use a bot with no webhook or other polling client.
 2. In **Settings → Messaging → Telegram**, enter its token. Send the eight-digit code to the bot in a private conversation within five minutes. Verify the numeric user ID on the Mac before confirming. The test message confirms pairing.
-3. Choose which results to forward. Once paired, new Mac schedules default to Telegram delivery. Settings → Messaging → Scheduled task notifications mutes scheduled delivery independently of phone submissions and ordinary chats. Existing per-task choices are preserved. Use the paper plane switch in the chat toolbar to turn delivery on or off for that saved chat. It persists across launches for the current pairing. **Auto** means background delivery. Right-click the switch to return to the messaging default. A running remote or scheduled task follows its own delivery setting. Temporary chats are excluded.
-4. Enable remote tasks and remote approvals independently. A paired Telegram account can invoke local tools when remote tasks are allowed. Existing permissions and CLI policies still apply. Review the contents of every approval. Tool arguments can include sensitive data. Keep approvals disabled if those details should stay on the Mac.
+3. Choose which results to forward. Once paired, new Mac schedules default to Telegram delivery. Set delivery individually in each schedule. Existing per-task choices are preserved. Use the paper plane switch in the chat toolbar to turn delivery on or off for that saved chat. It persists across launches for the current pairing. It sends future approval requests and results without backfilling old answers. **Auto** means background delivery. Right-click the switch to return to the messaging default. A running remote or scheduled task follows its own delivery setting. Temporary chats are excluded.
+4. Pairing allows the account to submit tasks and approve individual actions. Each approval still requires an explicit decision. Tool arguments may contain sensitive details. Pair only a trusted private account.
 5. Use **Disconnect and forget token** to unpair. Revoke a compromised token in BotFather too. Messages already delivered remain in Telegram.
 
 Send a normal text request to start a saved Richer chat. Reply to a bot result to continue that chat. An explicit reply to an unknown message fails closed. The most recent 256 outgoing chat message mappings survive restart. An unthreaded message after restart starts a new chat. Avoid concurrent edits to a chat on Mac.
@@ -15,7 +15,7 @@ Send a normal text request to start a saved Richer chat. Reply to a bot result t
 | Command | Action |
 |---|---|
 | /new | Start fresh on the next message |
-| /tasks | List linked running tasks and chats explicitly selected for delivery, even before the first result |
+| /tasks | List running tasks eligible for Telegram delivery, including pending approvals. Completed tasks drop off this list. |
 | /stop ID | Stop the running task with the displayed eight-character ID |
 | /schedule | List schedules for this Telegram user |
 | /schedule Every weekday at 09:00 summarize my open PRs | Generate a proposal, then confirm it with the button |

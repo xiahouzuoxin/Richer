@@ -352,10 +352,15 @@ struct SessionSidebar: View {
                 Label("Settings…",systemImage:"gearshape").frame(maxWidth:.infinity,alignment:.leading)
             }.buttonStyle(.plain).padding(.horizontal,14).padding(.vertical,compact ? 9 : 14)
         }
-        .background(palette.sidebar)
+        .background {
+            if palette == .mist {
+                RicherSurface(tint:palette.sidebar,override:0.42).ignoresSafeArea()
+            } else { palette.navigation }
+        }
         .overlay(alignment:.trailing) {
             palette.rule.frame(width:1 / displayScale).allowsHitTesting(false)
         }.richerTheme(palette,accent:accent,interface:interface)
+        .transformEnvironment(\.colorScheme) { if palette == .graphite { $0 = .dark } }
         .onChange(of: coordinator.deletionError, initial: true) { _, error in
             if let error { failure = error; coordinator.deletionError = nil }
         }
@@ -610,6 +615,7 @@ private struct HistorySelectionStyle: NSViewRepresentable {
 }
 
 private struct HistoryHighlight: ViewModifier {
+    @Environment(\.richerPalette) private var palette
     let selected: Bool
     @Environment(\.richerInk) private var ink
     @Environment(\.controlActiveState) private var active
@@ -619,11 +625,17 @@ private struct HistoryHighlight: ViewModifier {
         if contrast == .increased {
             content
         } else {
-            let fill = active == .inactive ? ink.opacity(0.09) : Color.accentColor.opacity(0.14)
+            let fill = active == .inactive ? ink.opacity(0.09) :
+                (palette == .porcelain || palette == .mist ? palette.editor : Color.accentColor.opacity(0.16))
             content.foregroundStyle(ink)
                 .background {
                     RoundedRectangle(cornerRadius:8,style:.continuous)
                         .fill(selected ? fill : ink.opacity(over ? 0.05 : 0))
+                        .overlay(alignment:.leading) {
+                            if selected && palette == .graphite {
+                                Capsule().fill(Color.accentColor).frame(width:3).padding(.vertical,4)
+                            }
+                        }
                         .padding(.horizontal,-5).padding(.vertical,-3)
                         .allowsHitTesting(false)
                 }

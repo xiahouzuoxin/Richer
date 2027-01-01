@@ -47,6 +47,7 @@ private struct InterfaceFont: ViewModifier {
 
 extension EnvironmentValues {
     @Entry var interfaceSize = InterfaceSize.standard
+    @Entry var richerPalette = RicherPalette.porcelain
     @Entry var richerInk: Color = .primary
     @Entry var compactTranscript = AppAppearance.compactByDefault
 }
@@ -82,10 +83,10 @@ enum RicherPalette: String, CaseIterable {
             editor = adaptive(4,fallback:.textBackgroundColor)
         }
     }
-    private static let porcelainPaint = Paint([0xFCFCFD,0xF5F5F7,0x222225,0x1264CD,0xFFFFFF],[0x1E2025,0x181A1E,0xECEFF4,0x80B7FF,0x25282F])
-    private static let graphitePaint = Paint([0xF7F7FA,0xECECF2,0x22222B,0x5645C0,0xFFFFFF],[0x191A20,0x131419,0xE8E8F1,0xB1A4FF,0x22232B])
-    private static let linenPaint = Paint([0xFBF7EF,0xF1EBDF,0x352F29,0x9B4829,0xFFFCF6],[0x25221F,0x1D1A18,0xEDE5D9,0xF3AD85,0x302B27])
-    private static let mistPaint = Paint([0xF4F9F8,0xE5EFED,0x1F3132,0x006F67,0xFCFFFE],[0x172423,0x111C1B,0xE0EFEC,0x76D6C5,0x202F2E])
+    private static let porcelainPaint = Paint([0xFFFFFF,0xEEF2F7,0x182231,0x175AB5,0xFFFFFF],[0x1A1E26,0x11151D,0xF3F6FC,0x91BEFF,0x252B35])
+    private static let graphitePaint = Paint([0xF5F6FA,0xE0E2ED,0x202231,0x563BC6,0xFFFFFF],[0x16171E,0x0B0D13,0xF3F2FC,0xB9ACFF,0x242531])
+    private static let linenPaint = Paint([0xFFF9ED,0xEFE3CB,0x392F24,0x994118,0xFFFCF6],[0x27211D,0x1C1714,0xF4E8CC,0xFDB58A,0x302B27])
+    private static let mistPaint = Paint([0xF4FCFA,0xD2F2EB,0x102F30,0x00685D,0xFFFFFF],[0x112829,0x092422,0xE8FAF5,0x81E7D5,0x203B3B])
     var paint: Paint {
         switch self {
         case .porcelain: Self.porcelainPaint
@@ -96,6 +97,15 @@ enum RicherPalette: String, CaseIterable {
     }
     var background: NSColor { paint.paper }
     var sidebar: Color { Color(nsColor:paint.sidebar) }
+    var navigation: Color {
+        self == .graphite ? Color(nsColor: Self.graphiteNavigation) : sidebar
+    }
+    private static let graphiteNavigation = NSColor(name:nil) { appearance in
+        appearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+            ? NSColor(srgbRed:0.045,green:0.05,blue:0.075,alpha:1)
+            : NSColor(srgbRed:0.145,green:0.155,blue:0.21,alpha:1)
+    }
+    var corner: CGFloat { self == .graphite ? 9 : self == .linen ? 3 : self == .mist ? 21 : 16 }
     var editor: Color { Color(nsColor:paint.editor) }
     var heading: Color { Color(nsColor:paint.ink).opacity(0.74) }
     var control: Color { Color(nsColor:paint.ink).opacity(0.048) }
@@ -105,7 +115,7 @@ enum RicherPalette: String, CaseIterable {
 enum AppAppearance {
     @MainActor private static let surfaces = NSHashTable<NSWindow>.weakObjects()
     @MainActor static func recolor(_ palette:RicherPalette) {
-        for window in surfaces.allObjects { window.backgroundColor = palette.background }
+        for window in surfaces.allObjects { setBacking(window,palette) }
     }
     static let compactKey = "richer.compact"
     static let compactByDefault = true
@@ -119,12 +129,15 @@ enum AppAppearance {
             NSColor(srgbRed:0.988,green:0.988,blue:0.992,alpha:1)
     }
 
-    // Titled windows use native corners. Keep a solid backing even while
-    // SwiftUI replaces or resizes the content above it.
+    @MainActor private static func setBacking(_ window:NSWindow,_ palette:RicherPalette) {
+        let translucent = palette == .mist && (window is InputPanel || window is ChatWindow)
+        window.isOpaque = !translucent
+        window.backgroundColor = translucent ? .clear : palette.background
+    }
+
     @MainActor static func applySolidBackground(to window: NSWindow) {
         surfaces.add(window)
-        window.backgroundColor = RicherPalette(rawValue:UserDefaults.standard.string(forKey:RicherPalette.key) ?? "")?.background ?? RicherPalette.porcelain.background
-        window.isOpaque = true
+        setBacking(window, RicherPalette(rawValue:UserDefaults.standard.string(forKey:RicherPalette.key) ?? "") ?? .porcelain)
     }
 
     @MainActor static func apply(_ mode: String) {
@@ -183,6 +196,7 @@ extension View {
             .transformEnvironment(\.font) { font in
                 if interface != .standard { font = interface.font(.body) }
             }
+            .environment(\.richerPalette,palette)
             .environment(\.richerInk,Color(nsColor:palette.paint.ink))
     }
 
@@ -197,9 +211,10 @@ struct RicherSurface: View {
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
     var tint: Color? = nil
     var override: Double? = nil
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduced
     var body: some View {
-        let strength = AppAppearance.transparency(override ?? 0, reduced: reduced)
+        let strength = AppAppearance.transparency(override ?? 0, reduced: reduced || contrast == .increased)
         let color = tint ?? Color(nsColor:palette.background)
         if strength > 0 {
             color.opacity(1 - strength).background(Backdrop()).allowsHitTesting(false)
@@ -219,4 +234,25 @@ private struct Backdrop: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+struct ComposerSurface: View {
+    let palette:RicherPalette
+    @Environment(\.colorSchemeContrast) private var contrast
+    var body: some View {
+        if palette == .linen {
+            Rectangle().fill(Color.accentColor.opacity(0.4)).frame(height:1)
+                .frame(maxHeight:.infinity,alignment:.top)
+        } else {
+            let shape = RoundedRectangle(cornerRadius:palette.corner,style:.continuous)
+            shape.fill(palette.editor)
+                .shadow(color:.black.opacity(palette == .graphite ? 0 : 0.08),radius:6,y:2)
+                .overlay(shape.strokeBorder(contrast == .increased ? Color.primary : Color.accentColor.opacity(0.28),lineWidth:1))
+                .overlay(alignment:.bottom) {
+                    if palette == .graphite {
+                        Capsule().fill(Color.accentColor).frame(height:2).padding(.horizontal,8)
+                    }
+                }
+        }
+    }
 }

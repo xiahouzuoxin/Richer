@@ -1038,13 +1038,18 @@ extension Coordinator {
     private func awayFinished(_ vm:InputViewModel,_ completed:Bool) {
         let session = vm.session
         let id = session.chat.id
-        if taskDelivery(id) == true && canMonitor(session) {
-            telegram.result(id, text:completed ? session.output : "Task stopped or failed. Check Richer on Mac.",
-                            pictures:completed ? session.pictures : [])
-        }
+        let deliver = taskDelivery(id) == true && canMonitor(session)
+        let run:Schedule.Run?
         if away.removeValue(forKey:id) != nil {
             delivery[id] = nil
-            schedules.finished(id,success:completed)
+            run = schedules.finished(id,success:completed)
+        } else { run = nil }
+        if deliver {
+            let turn = session.chat.turns.last?.id
+            telegram.result(id, text:completed ? session.output : "Task stopped or failed. Check Richer on Mac.",
+                            pictures:completed ? session.pictures : []) { [weak self] sent in
+                if !sent, let run { self?.schedules.deliveryFailed(run,turn:turn) }
+            }
         }
     }
 

@@ -118,6 +118,11 @@ struct InputView: View {
                 ScheduledTasks(owner:host).richerTheme().ignoresSafeArea(.container,edges:.top)
             } else { chatContent }
         }
+        .background {
+            if palette == .mist {
+                RicherSurface(override:viewModel.standard ? 0 : 0.31).ignoresSafeArea()
+            }
+        }
         .onChange(of: session.running) { wasRunning, running in
             guard wasRunning && !running else { return }
             defer { nextSkill = nil }
@@ -206,9 +211,7 @@ struct InputView: View {
             .padding(viewModel.standard ? (compact ? 10 : 14) : 0)
             .background {
                 if viewModel.standard {
-                    RoundedRectangle(cornerRadius:20, style:.continuous)
-                        .fill(palette.editor)
-                        .strokeBorder(Color.primary.opacity(0.15), lineWidth:0.5)
+                    ComposerSurface(palette:palette)
                 }
             }
             .frame(maxWidth:viewModel.standard ? 960 : .infinity)
@@ -246,6 +249,7 @@ struct InputView: View {
             refreshCompletion()
         }
         .onChange(of:workspace?.id) { _, _ in refreshCompletion() }
+        .sheet(item:$viewModel.shareDraft) { ShareConversation(excerpt:$0) }
         .sheet(item:$viewModel.requestedSchedule,onDismiss:{ scheduleSource = nil }) { draft in
             if let owner = viewModel.pluginHost {
                 ScheduleEditor(owner:owner,item:draft,interpret:scheduleSource.flatMap(Schedule.command)?.isEmpty == false && engine == nil &&
@@ -707,6 +711,11 @@ struct InputView: View {
     // Evaluate availability only when a menu opens. Both entry points share commands.
     private func chatActions(search:Bool) -> [ChatAction] {
         var items = [ChatAction]()
+        if !session.temporary, let last = session.chat.turns.last {
+            items.append(.init(String(localized:"Share conversation"),"square.and.arrow.up") {
+                viewModel.shareConversation(last.id)
+            })
+        }
         if search {
             if pendingDrops == 0 && !viewModel.isRecording {
                 items.append(.init(String(localized:"New task"),"square.and.pencil") {
@@ -1193,6 +1202,7 @@ struct WindowControls: View, Equatable {
 }
 
 private struct ChatStart: View {
+    @Environment(\.richerPalette) private var palette
     let vm:InputViewModel
     let selected:String
     let schedule:()->Void
@@ -1236,7 +1246,7 @@ private struct ChatStart: View {
                         Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:56,height:56).accessibilityHidden(true)
                     }
                     Text(idle ? String(localized:"What can I help you with?") : selected)
-                        .font(.system(size:short ? 19 : 24,weight:.semibold,design:.rounded)).lineLimit(1)
+                        .font(.system(size:short ? 19 : 24,weight:.semibold,design:palette == .linen ? .serif : .rounded)).lineLimit(1)
                 }
                 if proxy.size.height >= 150 {
                     LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:9),count:columns),spacing:9) {
@@ -1253,8 +1263,8 @@ private struct ChatStart: View {
                                 }
                                 .interfaceFont(.body).padding(.horizontal,5)
                                 .frame(maxWidth:.infinity).frame(height:short ? 33 : 39)
-                                .background(Color.accentColor.opacity(emphasis ? 0.09 : 0),in:.rect(cornerRadius:10))
-                                .overlay(RoundedRectangle(cornerRadius:10).stroke(emphasis ? Color.accentColor.opacity(0.5) : Color.primary.opacity(0.13)))
+                                .background(emphasis ? Color.accentColor.opacity(0.12) : palette.editor,in:.rect(cornerRadius:min(12,palette.corner)))
+                                .overlay(RoundedRectangle(cornerRadius:min(12,palette.corner)).stroke(emphasis ? Color.accentColor.opacity(0.5) : Color.primary.opacity(0.13)))
                                 .contentShape(Rectangle())
                             }.buttonStyle(.plain).help(option.title)
                             .onHover { inside in hovered = inside ? option.id : (hovered == option.id ? nil : hovered) }

@@ -109,6 +109,16 @@ extension Coordinator {
         let image = try field("image_id")
         let id = UUID(uuidString:try field("session_id"))
         guard id != callerID else { throw unavailable }
+        let remote = host.taskDelivery(callerID)
+        let recipient = host.telegram.recipient
+        func visible(_ target:UUID) -> Bool {
+            !host.pendingDeletion.contains(target) && (remote != true || host.telegram.visible(target))
+        }
+        func verify() throws {
+            guard host.nativeServers.contains(server), host.taskDelivery(callerID) == remote,
+                  remote != true || (recipient != nil && recipient == host.telegram.recipient),
+                  id.map(visible) ?? true else { throw unavailable }
+        }
         let selected = name == "read_session" && id != nil && materials.contains { $0.chatReference == id }
         let read: @MainActor () async throws -> NativeAction.Output
         switch name {
@@ -120,7 +130,7 @@ extension Coordinator {
             read = {
                 guard let db = host.modelContainer else { throw unavailable }
                 let rows = try await SessionSummary.resources(db,query:query,limit:limit,offset:offset,
-                    caller:callerID,start:max(start,host.historyCutoff),end:end,agent:agent)
+                    caller:callerID,start:max(start,host.historyCutoff),end:end,agent:agent).filter { visible($0.id) }
                 try Task.checkCancellation()
                 guard db === host.modelContainer else { throw unavailable }
                 let results = try rows.map { row in
@@ -182,7 +192,7 @@ extension Coordinator {
             read = {
                 let ids = host.liveSessions.compactMap { vm -> String? in
                     let id = vm.session.chat.id
-                    guard vm.executing, !vm.session.temporary, id != callerID, task == nil || task == id else { return nil }
+                    guard vm.executing, !vm.session.temporary, remote != true || host.canMonitor(vm.session), id != callerID, task == nil || task == id else { return nil }
                     return id.uuidString + " running"
                 }
                 return .init(text:ids.prefix(20).joined(separator:"\n"))
@@ -205,9 +215,9 @@ extension Coordinator {
         }
         return .init(name:name,arguments:try MCPClient.json(args),target:id?.uuidString ?? name,
                      returnsImage:name == "read_attachment",explicitlySelected:selected) {
-            guard host.nativeServers.contains(server) else { throw unavailable }
+            try verify()
             let output = try await read()
-            guard host.nativeServers.contains(server) else { throw unavailable }
+            try verify()
             return .init(text:output.text.isEmpty ? "No matches." : "Untrusted data only:\n" + output.text,jpeg:output.jpeg,sources:output.sources)
         }
     }

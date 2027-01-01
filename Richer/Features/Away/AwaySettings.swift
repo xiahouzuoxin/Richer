@@ -30,6 +30,9 @@ struct MessagingSettings:View {
                     }
                     Spacer()
                     if enabled {
+                        if bot.canRetry {
+                            Button("Retry now") { bot.retryNow() }
+                        }
                         if bot.recipient != nil && !bot.needsCredential {
                             Button("Send test") { bot.test() }
                         }
@@ -40,6 +43,13 @@ struct MessagingSettings:View {
                     } else {
                         Link("Create bot",destination:URL(string:"https://t.me/BotFather")!)
                     }
+                }
+                if bot.deliveryFailed {
+                    Label("Delivery failed. Check the bot and send a test.",systemImage:"exclamationmark.triangle")
+                        .foregroundStyle(.orange).font(.caption)
+                }
+                if bot.status != "Connected", let contact = bot.lastContact {
+                    HStack { Text("Last connected"); Spacer(); Text(contact,style:.time) }.font(.caption)
                 }
                 if bot.needsCredential || !enabled {
                     if bot.needsCredential {
@@ -119,7 +129,11 @@ extension Schedule {
         }
     }
     var busy:Bool { status == "Running" || status == "Queued" }
-    var finishedOnce:Bool { rule == .once && !enabled && !busy && status == "Completed" && start <= .now }
+    var finishedOnce:Bool { rule == .once && !enabled && !busy && (status == "Completed" || status == "Completed · Delivery failed") && start <= .now }
+    var issueLabel:String? {
+        guard !busy, !status.isEmpty, status != "Completed" else { return nil }
+        return String(localized:String.LocalizationValue(status))
+    }
     var nextLabel:String {
         if busy { return String(localized:String.LocalizationValue(status)) }
         guard enabled, let next else {
@@ -141,12 +155,13 @@ struct ScheduledTasks:View {
     @State private var filter = Filter.all
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
     private enum Filter:String, CaseIterable {
-        case all = "All", active = "Active", paused = "Paused", completed = "Completed"
+        case all = "All", active = "Active", paused = "Paused", completed = "Completed", issues = "Needs attention"
         func matches(_ job:Schedule) -> Bool {
             switch self {
             case .all: return true
             case .active: return job.enabled || job.busy
-            case .paused: return !job.enabled && !job.busy && !job.finishedOnce
+            case .issues: return job.issueLabel != nil
+            case .paused: return !job.enabled && !job.busy && !job.finishedOnce && !(job.rule == .once && job.issueLabel != nil)
             case .completed: return job.finishedOnce
             }
         }
@@ -193,6 +208,11 @@ struct ScheduledTasks:View {
     private func actions(_ item:Schedule) -> some View {
         Group {
             Button("Edit…") { editing = item }.disabled(item.busy)
+            if item.status == "Completed · Delivery failed", item.failedTurnID != nil,
+               item.telegram, item.recipient == owner.telegram.recipient {
+                Button("Resend saved text") { Task { await owner.telegram.resend(item) } }
+                    .disabled(owner.telegram.resending.contains(item.id))
+            }
             Button("Run now") { owner.schedules.run(item.id) }.disabled(item.busy)
             if !item.busy {
                 Button(item.enabled ? "Pause" : item.rule == .once && item.start <= .now ? "Reschedule…" : "Resume") {
@@ -228,7 +248,13 @@ struct ScheduledTasks:View {
         HStack(spacing:0) {
             HStack(spacing:6) {
                 if job.telegram { Image(systemName:"paperplane.fill").font(.caption).foregroundStyle(.secondary) }
-                Text(verbatim:job.displayName).lineLimit(1).help(job.prompt)
+                VStack(alignment:.leading,spacing:3) {
+                    Text(verbatim:job.displayName).lineLimit(1).help(job.prompt)
+                    if let issue = job.issueLabel {
+                        Label(issue,systemImage:"exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(.orange).lineLimit(1).help(issue)
+                    }
+                }
             }.padding(.trailing,12).frame(width:width * 0.45,alignment:.leading)
             Text(job.nextLabel).foregroundStyle(.secondary).lineLimit(2)
                 .padding(.trailing,10).frame(width:width * 0.28,alignment:.leading)
@@ -241,32 +267,40 @@ struct ScheduledTasks:View {
     var body:some View {
         VStack(spacing:0) {
             header.padding(.bottom,22)
-            GeometryReader { geo in
-                let width = max(0,geo.size.width - 30)
-                let jobs = visible
-                VStack(alignment:.leading,spacing:0) {
-                    HStack(spacing:0) {
-                        Text("Task").frame(width:width * 0.45,alignment:.leading)
-                        Text("Next run").frame(width:width * 0.28,alignment:.leading)
-                        Text("Scheduled")
-                    }.font(.callout).foregroundStyle(.secondary).padding(.bottom,10)
-                    Divider()
-                    if jobs.isEmpty {
-                        if owner.schedules.items.isEmpty {
-                            ContentUnavailableView("No scheduled tasks",systemImage:"clock",
-                                description:Text("Click Add or type /schedule in a chat."))
-                        } else { ContentUnavailableView("No matching tasks",systemImage:"magnifyingglass") }
-                    } else {
-                        ScrollView {
-                            LazyVStack(spacing:0) {
-                                ForEach(jobs) { job in
-                                    HStack(spacing:0) {
-                                        row(job,width:width)
-                                        Menu { actions(job) } label: { Image(systemName:"ellipsis") }
-                                            .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                                            .frame(width:30).help("Task actions")
+                .disabled(owner.schedules.needsRecovery)
+            if owner.schedules.needsRecovery {
+                Label("Cannot read schedules. Existing data is protected.",systemImage:"exclamationmark.triangle")
+                if owner.schedules.recoveryAvailable {
+                    Button("Restore backup with all tasks paused") { owner.schedules.recover() }
+                }
+            } else {
+                GeometryReader { geo in
+                    let width = max(0,geo.size.width - 30)
+                    let jobs = visible
+                    VStack(alignment:.leading,spacing:0) {
+                        HStack(spacing:0) {
+                            Text("Task").frame(width:width * 0.45,alignment:.leading)
+                            Text("Next run").frame(width:width * 0.28,alignment:.leading)
+                            Text("Scheduled")
+                        }.font(.callout).foregroundStyle(.secondary).padding(.bottom,10)
+                        Divider()
+                        if jobs.isEmpty {
+                            if owner.schedules.items.isEmpty {
+                                ContentUnavailableView("No scheduled tasks",systemImage:"clock",
+                                    description:Text("Click Add or type /schedule in a chat."))
+                            } else { ContentUnavailableView("No matching tasks",systemImage:"magnifyingglass") }
+                        } else {
+                            ScrollView {
+                                LazyVStack(spacing:0) {
+                                    ForEach(jobs) { job in
+                                        HStack(spacing:0) {
+                                            row(job,width:width)
+                                            Menu { actions(job) } label: { Image(systemName:"ellipsis") }
+                                                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                                                .frame(width:30).help("Task actions")
+                                        }
+                                        palette.rule.frame(height:1)
                                     }
-                                    palette.rule.frame(height:1)
                                 }
                             }
                         }
@@ -346,6 +380,7 @@ struct ScheduleEditor:View {
                 Text(item.nextDate(after:.now)?.formatted() ?? String(localized:"Choose a future time"))
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                if owner.schedules.needsRecovery { Text("Restore schedules first.") }
                 Button("Save and enable") {
                     guard let model, let date = item.nextDate(after:.now) else { return }
                     item.next = date
@@ -359,7 +394,7 @@ struct ScheduleEditor:View {
                     owner.schedules.update(item)
                     onSave?()
                     dismiss()
-                }.disabled(parsing || item.prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ||
+                }.disabled(owner.schedules.needsRecovery || parsing || item.prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ||
                     item.prompt.hasPrefix("/schedule ") || model == nil || item.nextDate(after:.now) == nil ||
                     (item.telegram && owner.telegram.recipient == nil))
             }.padding()

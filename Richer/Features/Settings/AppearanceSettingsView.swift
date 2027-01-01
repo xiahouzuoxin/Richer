@@ -19,12 +19,14 @@ struct AppearanceSettingsView: View {
                         Button { palette = item } label: {
                             VStack(spacing:5) {
                                 HStack(spacing:0) {
-                                    item.sidebar.frame(width:16)
+                                    item.navigation.frame(width:18)
                                     VStack(alignment:.leading,spacing:5) {
-                                        Capsule().fill(Color(nsColor:item.paint.ink)).frame(width:24,height:3)
-                                        Capsule().fill(Color(nsColor:item.paint.accent)).frame(height:6)
+                                        Capsule().fill(Color(nsColor:item.paint.accent)).frame(width:24,height:5).frame(maxWidth:.infinity,alignment:.trailing)
+                                        Capsule().fill(Color(nsColor:item.paint.ink)).frame(width:32,height:3)
+                                        RoundedRectangle(cornerRadius:item.corner/4).fill(item.editor).frame(height:9)
+                                            .overlay(RoundedRectangle(cornerRadius:item.corner/4).stroke(Color(nsColor:item.paint.accent).opacity(0.6)))
                                     }.padding(7)
-                                }.frame(height:38).background(Color(nsColor:item.background))
+                                }.frame(height:46).background(Color(nsColor:item.background))
                                 .clipShape(.rect(cornerRadius:7))
                                 .overlay(RoundedRectangle(cornerRadius:7).strokeBorder(palette == item ? Color.accentColor : Color.primary.opacity(0.15),lineWidth:palette == item ? 2 : 1))
                                 Text(item.title).interfaceFont(.caption).lineLimit(1)

@@ -1,4 +1,7 @@
 import Foundation
+import AppKit
+import Network
+import os
 import Observation
 import SwiftData
 
@@ -33,6 +36,28 @@ struct TelegramUpdate: Decodable {
 }
 
 private struct BotResponse<T:Decodable>: Decodable { let result:T }
+// Do not surface URLSession descriptions: the request path includes the bot token.
+struct BotFailure:Error {
+    let status:String
+    let retryAfter:Int?
+    init(_ code:Int, retryAfter:Int? = nil) {
+        switch code {
+        case 401,404: status = "Invalid bot token"
+        case 403: status = "Bot access denied"
+        case 409: status = "Polling conflict · Check other clients or webhook"
+        case 429: status = "Rate limited · Retrying"
+        default: status = "Telegram unavailable · Retrying"
+        }
+        self.retryAfter = code == 429 ? max(1,retryAfter ?? 30) : nil
+    }
+    static func message(_ error:Error) -> String {
+        if let failure = error as? BotFailure { return failure.status }
+        if let url = error as? URLError {
+            return url.code == .timedOut ? "Connection timed out · Retrying" : "Network unavailable · Retrying"
+        }
+        return "Unexpected response · Retrying"
+    }
+}
 final class BotAPI {
     let token:String
     let session:URLSession
@@ -64,7 +89,12 @@ final class BotAPI {
             request.httpBody = try JSONSerialization.data(withJSONObject:body)
         }
         let (data,response) = try await session.data(for:request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else {
+            let info = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any]
+            let parameters = info?["parameters"] as? [String:Any]
+            throw BotFailure(code,retryAfter:parameters?["retry_after"] as? Int)
+        }
         return try JSONDecoder().decode(BotResponse<T>.self,from:data).result
     }
 }
@@ -88,7 +118,47 @@ final class BotAPI {
     private(set) var code = ""
     private var expiry = Date.distantPast
     private(set) var status = "Disconnected"
+    private(set) var lastContact:Date?
+    private(set) var canRetry = false
+    private(set) var deliveryFailed = false
+    @ObservationIgnored private var backoff:Task<Void,Never>?
+    // One bounded, short-lived snapshot. Recheck store membership before every use.
+    @ObservationIgnored private var cachedTurns:(id:UUID, stamp:Date, expires:Date, turns:[TextTurn])?
+    private(set) var resending = Set<UUID>()
     private var current:UUID?
+
+    func retryNow() {
+        guard canRetry else { return }
+        canRetry = false
+        backoff?.cancel()
+    }
+
+    // Reuse the existing poll loop. Network and wake observers only exist during backoff.
+    private func waitToRetry(_ seconds:Int, network:Bool, manual:Bool) async {
+        let wait = Task<Void,Never> { try? await Task.sleep(for:.seconds(seconds)) }
+        backoff = wait
+        canRetry = manual
+        let monitor = network ? NWPathMonitor() : nil
+        let center = NSWorkspace.shared.notificationCenter
+        let wake = network ? center.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main) { _ in wait.cancel() } : nil
+        if let monitor {
+            let queue = DispatchQueue(label:"Richer.reconnect")
+            let offline = OSAllocatedUnfairLock(initialState:false)
+            monitor.pathUpdateHandler = { path in
+                offline.withLock { value in
+                    if value && path.status == .satisfied { wait.cancel() }
+                    value = path.status != .satisfied
+                }
+            }
+            monitor.start(queue:queue)
+        }
+        await withTaskCancellationHandler { await wait.value } onCancel: { wait.cancel() }
+        monitor?.cancel()
+        if let wake { center.removeObserver(wake) }
+        guard !Task.isCancelled else { return }
+        backoff = nil
+        canRetry = false
+    }
     private var links:[Int:UUID] = [:]
     private struct Ticket {
         let grant:UUID
@@ -138,6 +208,11 @@ final class BotAPI {
     }
     func stop() {
         needsCredential = false
+        backoff?.cancel()
+        backoff = nil
+        canRetry = false
+        lastContact = nil
+        deliveryFailed = false
         poll?.cancel()
         poll = nil
         api?.session.invalidateAndCancel()
@@ -145,6 +220,7 @@ final class BotAPI {
         approvalNotices.stop()
         tickets.removeAll()
         links.removeAll()
+        cachedTurns = nil
         current = nil
         proposal = nil
         code = ""
@@ -189,6 +265,7 @@ final class BotAPI {
                     "allowed_updates":["message","callback_query"]])
                 guard self.api === bot else { return }
                 self.status = "Connected"
+                lastContact = .now
                 delay = 2
                 for update in batch {
                     guard self.api === bot else { return }
@@ -198,8 +275,11 @@ final class BotAPI {
                 }
             } catch {
                 guard self.api === bot else { return }
-                self.status = "Retrying · Check token, network and webhook"
-                try? await Task.sleep(for:.seconds(delay))
+                self.status = BotFailure.message(error)
+                let rateLimit = (error as? BotFailure)?.retryAfter
+                await waitToRetry(rateLimit ?? delay, network:error is URLError,manual:rateLimit == nil)
+                guard self.api === bot, !Task.isCancelled else { return }
+                self.status = "Connecting…"
                 delay = min(120,delay*2)
             }
         }
@@ -218,12 +298,18 @@ final class BotAPI {
                 if let data = try? JSONEncoder().encode(links) { defaults.set(data,forKey:"tg.links") }
             }
             return result.message_id
-        } catch { if self.api === api { status = "Delivery failed" }; return nil }
+        } catch { if self.api === api { deliveryFailed = true }; return nil }
     }
-    func test() { result(nil,text:"Richer connected. Send /help for commands.") }
-    func result(_ chat:UUID?,text:String,pictures:[Data] = []) {
-        guard let api, recipient != nil else { return }
+    func test() {
+        result(nil,text:"Richer connected. Send /help for commands.") { [weak self] sent in
+            self?.deliveryFailed = !sent
+        }
+    }
+    func result(_ chat:UUID?,text:String,pictures:[Data] = [], completion:((Bool)->Void)? = nil) {
+        guard let api, recipient != nil else { completion?(false); return }
         Task {
+            var sent = false
+            defer { completion?(self.api === api && sent) }
             var remaining = text[...]
             for part in 1...8 where !remaining.isEmpty {
                 guard self.api === api else { return }
@@ -240,6 +326,7 @@ final class BotAPI {
                     return
                 }
             }
+            sent = text.isEmpty ? !pictures.isEmpty : true
         }
     }
     func clearGrant(_ chat:UUID) {
@@ -273,7 +360,7 @@ final class BotAPI {
 
     private func callback(_ cb:TelegramUpdate.Callback) -> String {
         guard let owner, let data = cb.data else { return "Expired" }
-        if let draft = proposal, draft.until > .now, data == "save"+draft.item.id.uuidString,
+        if !owner.schedules.needsRecovery, let draft = proposal, draft.until > .now, data == "save"+draft.item.id.uuidString,
            draft.item.next ?? .distantPast > .now,
            owner.providerStore.activeProvider?.scheduleKey == draft.item.destination {
             proposal = nil
@@ -353,6 +440,7 @@ final class BotAPI {
 extension TelegramService {
     private func scheduleCommand(_ text:String,_ owner:Coordinator,_ bot:BotAPI) async {
         let service = owner.schedules
+        guard !service.needsRecovery else { result(nil,text:"Restore schedules on Mac first."); return }
         let jobs = service.items.filter { $0.telegram && $0.recipient == recipient }
         if text == "/schedule" {
             result(nil,text:jobs.isEmpty ? "Use /schedule followed by your request." : jobs.prefix(30).map {
@@ -389,7 +477,7 @@ extension TelegramService {
 
 extension TelegramService {
     func visible(_ id:UUID) -> Bool {
-        guard let owner, let recipient, !owner.schedules.retiredLogs.contains(id), !HistoryWriter.offline, HistoryWriter.savesChats,
+        guard let owner, let recipient, !owner.schedules.needsRecovery, !owner.schedules.retiredLogs.contains(id), !HistoryWriter.offline, HistoryWriter.savesChats,
               !owner.pendingDeletion.contains(id),
               !owner.liveSessions.contains(where:{ $0.session.chat.id == id && $0.session.temporary })
         else { return false }
@@ -398,6 +486,27 @@ extension TelegramService {
         }
     }
 
+    private struct TextTurn:Decodable { let id:UUID?; let question:String; let answer:String }
+
+    // Look up the exact saved answer. A later turn in this log may be private.
+    func resend(_ job:Schedule) async {
+        guard let api, let recipient, job.telegram, job.recipient == recipient,
+              let turn = job.failedTurnID, let id = job.history.first?.id,
+              let row = entry(id), let data = row.transcript, resending.insert(job.id).inserted else {
+            deliveryFailed = true
+            return
+        }
+        let stamp = row.timestamp
+        defer { resending.remove(job.id) }
+        let turns = try? await Self.decodeTurns(data)
+        guard self.api === api, self.recipient == recipient, owner?.schedules.items.contains(job) == true,
+              entry(id)?.timestamp == stamp, let answer = turns?.first(where:{ $0.id == turn })?.answer,
+              !answer.isEmpty else { deliveryFailed = true; return }
+        let ok = await withCheckedContinuation { resume in
+            result(id,text:answer) { resume.resume(returning:$0) }
+        }
+        if ok { owner?.schedules.resent(job) }
+    }
     private var cutoff:Date {
         let days = UserDefaults.standard.integer(forKey:HistoryWriter.retentionKey)
         return days > 0 ? Calendar.current.date(byAdding:.day,value:-days,to:.now) ?? .now : .distantPast
@@ -497,10 +606,25 @@ extension TelegramService {
         var body = row.resultText
         var buttons = [button("Continue","continue:"+key),button("Chats","chats:0")]
         if action == "history" {
-            guard let index = Int(parts.last ?? ""), let bytes = row.transcript,
-                  let turns = try? await Self.readTurn(bytes,index:index),
-                  api === bot, entry(id) === row else { return "Unavailable" }
-            body = turns
+            guard let index = Int(parts.last ?? ""), let bytes = row.transcript else { return "Unavailable" }
+            let stamp = row.timestamp
+            let turns:[TextTurn]
+            if let cachedTurns, cachedTurns.id == id, cachedTurns.stamp == stamp, cachedTurns.expires > .now {
+                turns = cachedTurns.turns
+            } else {
+                guard let decoded = try? await Self.decodeTurns(bytes), api === bot, entry(id)?.timestamp == stamp else { return "Unavailable" }
+                turns = decoded
+                cachedTurns = nil
+                if bytes.count <= 1_000_000 {
+                    let expiry = Date.now.addingTimeInterval(60)
+                    cachedTurns = (id,stamp,expiry,turns)
+                    DispatchQueue.main.asyncAfter(deadline:.now()+60) { [weak self] in
+                        if self?.cachedTurns?.expires == expiry { self?.cachedTurns = nil }
+                    }
+                }
+            }
+            guard turns.indices.contains(index) else { return "Unavailable" }
+            body = turns[index].question+"\n\n"+turns[index].answer
             if index > 0 { buttons.insert(button("Earlier","history:"+key+":\(index-1)"),at:0) }
         } else if action == "chat" || action == "task" {
             if let count = row.turnCount, count > 0 {
@@ -515,10 +639,7 @@ extension TelegramService {
         return ""
     }
 
-    private nonisolated static func readTurn(_ data:Data,index:Int) async throws -> String? {
-        struct TextTurn:Decodable { let question:String; let answer:String }
-        let turns = try JSONDecoder().decode([TextTurn].self,from:data)
-        guard turns.indices.contains(index) else { return nil }
-        return turns[index].question+"\n\n"+turns[index].answer
+    private nonisolated static func decodeTurns(_ data:Data) async throws -> [TextTurn] {
+        try JSONDecoder().decode([TextTurn].self,from:data)
     }
 }

@@ -15,6 +15,7 @@ struct Schedule: Codable, Identifiable, Equatable {
     var enabled = true
     var next: Date?
     var status = ""
+    var failedTurnID:UUID?
     struct Run: Codable, Identifiable, Equatable {
         let id:UUID
         let date:Date
@@ -74,6 +75,31 @@ struct Schedule: Codable, Identifiable, Equatable {
     private let defaults: UserDefaults
     private let key = "richer.schedules.v1"
     private(set) var items: [Schedule]
+    private(set) var needsRecovery = false
+    @ObservationIgnored private var saved: [Schedule] = []
+    private static func decode(_ raw:Data?) -> [Schedule]? {
+        guard let raw, let plans = try? JSONDecoder().decode([Schedule].self,from:raw),
+              Set(plans.map(\.id)).count == plans.count else { return nil }
+        return plans
+    }
+
+    var recoveryAvailable:Bool {
+        needsRecovery && Self.decode(defaults.data(forKey:key+".backup")) != nil
+    }
+
+    // Never execute a recovered job before its owner has reviewed it.
+    func recover() {
+        guard needsRecovery, var jobs = Self.decode(defaults.data(forKey:key+".backup")) else { return }
+        for i in jobs.indices {
+            jobs[i].enabled = false
+            jobs[i].next = nil
+            jobs[i].status = ""
+        }
+        defaults.set(defaults.data(forKey:key),forKey:key+".unreadable")
+        items = jobs
+        needsRecovery = false
+        persist(force:true)
+    }
     // Removing a schedule must not turn its retained runs into ordinary remote chats.
     private(set) var retiredLogs:Set<UUID>
     @ObservationIgnored private var timer: DispatchSourceTimer?
@@ -85,7 +111,14 @@ struct Schedule: Codable, Identifiable, Equatable {
         self.owner = owner
         self.defaults = defaults
         retiredLogs = Set((defaults.stringArray(forKey:"richer.retiredLogs") ?? []).compactMap(UUID.init(uuidString:)))
-        items = defaults.data(forKey:key).flatMap { try? JSONDecoder().decode([Schedule].self,from:$0) } ?? []
+        let raw = defaults.data(forKey:key)
+        let decoded = Self.decode(raw)
+        items = decoded ?? []
+        needsRecovery = defaults.object(forKey:key) != nil && decoded == nil
+        saved = items
+        if let raw, !needsRecovery, defaults.data(forKey:key+".backup") == nil {
+            defaults.set(raw,forKey:key+".backup")
+        }
         for i in items.indices where ["Running","Queued"].contains(items[i].status) { items[i].status = "Interrupted" }
     }
 
@@ -97,6 +130,7 @@ struct Schedule: Codable, Identifiable, Equatable {
     }
 
     func update(_ item:Schedule, delete:Bool = false) {
+        guard !needsRecovery else { return }
         if delete, let old = items.first(where:{ $0.id == item.id }), !old.history.isEmpty {
             retiredLogs.formUnion(old.history.map(\.id))
             defaults.set(retiredLogs.map(\.uuidString),forKey:"richer.retiredLogs")
@@ -108,8 +142,13 @@ struct Schedule: Codable, Identifiable, Equatable {
         arm()
     }
 
-    private func persist() {
-        if let data = try? JSONEncoder().encode(items) { defaults.set(data,forKey:key) }
+    private func persist(force:Bool = false) {
+        guard !needsRecovery, force || saved != items,
+              let data = try? JSONEncoder().encode(items) else { return }
+        // Mirror the current data only. Deleting a schedule removes its backup too.
+        defaults.set(data,forKey:key+".backup")
+        defaults.set(data,forKey:key)
+        saved = items
     }
 
     func tick(clockChanged:Bool = false) {
@@ -124,7 +163,7 @@ struct Schedule: Codable, Identifiable, Equatable {
                 }
             } else if clockChanged { items[i].next = items[i].nextDate(after:now) }
         }
-        if !items.isEmpty { persist() }
+        persist()
         arm()
         drain()
     }
@@ -195,14 +234,31 @@ struct Schedule: Codable, Identifiable, Equatable {
         persist()
     }
 
-    func finished(_ chat:UUID, success:Bool) {
-        guard let id = active.first(where:{ $0.value == chat })?.key else { return }
+    func deliveryFailed(_ run:Schedule.Run, turn:UUID?) {
+        guard let i = items.firstIndex(where: { $0.history.first == run && $0.status == "Completed" }) else { return }
+        items[i].failedTurnID = turn
+        items[i].status = "Completed · Delivery failed"
+        persist()
+    }
+
+    func resent(_ job:Schedule) {
+        guard let i = items.firstIndex(of:job), job.failedTurnID != nil else { return }
+        items[i].failedTurnID = nil
+        items[i].status = "Completed"
+        persist()
+    }
+
+    @discardableResult func finished(_ chat:UUID, success:Bool) -> Schedule.Run? {
+        guard let id = active.first(where:{ $0.value == chat })?.key else { return nil }
         active[id] = nil
+        defer { Task { @MainActor in self.drain() } }
         if let i = items.firstIndex(where:{ $0.id == id }) {
+            items[i].failedTurnID = nil
             items[i].status = success ? "Completed" : "Stopped or failed"
             persist()
+            return success ? items[i].history.first : nil
         }
-        Task { @MainActor in self.drain() }
+        return nil
     }
 }
 
@@ -300,7 +356,7 @@ extension ScheduleService {
                  _ args:MCPClient.Object) throws -> NativeAction {
         let invalid = ToolFailure("Check schedule fields, ID and future local time. Interval must be 15–10080 minutes.")
         let unavailable = ToolFailure("Schedule unavailable or changed. Check Richer on Mac.")
-        guard let caller, server.plugin == .richer, server.resourceAccess?.contains(.schedules) == true,
+        guard !needsRecovery, let caller, server.plugin == .richer, server.resourceAccess?.contains(.schedules) == true,
               Schedule.tools.contains(where:{ $0.name == name }) else { throw unavailable }
         let remote = host.taskDelivery(caller)
         let recipient = host.telegram.recipient

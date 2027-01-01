@@ -12,6 +12,7 @@ final class InputViewModel {
     let library: SkillLibrary
     @ObservationIgnored var selectionTarget: SelectionTarget?
     var requestedSchedule:Schedule?
+    var shareDraft:ChatExcerpt?
     var onScreenshot: () -> Void = {}
 
     @ObservationIgnored private(set) var editRevision: UInt64 = 0

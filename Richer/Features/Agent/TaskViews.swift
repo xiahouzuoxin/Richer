@@ -523,6 +523,7 @@ enum OriginalAttachment {
 // Keep the common row free of file controls. Menu construction and its
 // draft/recording subscriptions belong to the menu, not to every scroll tick.
 private struct QuestionBubble: View {
+    @Environment(\.richerPalette) private var palette
     @Environment(\.richerInk) private var ink
     @Environment(\.compactTranscript) private var compact
     @Environment(\.chatTextSize) private var size
@@ -545,7 +546,14 @@ private struct QuestionBubble: View {
             }
         }
         .padding(.horizontal, compact ? 10 : 13).padding(.vertical, compact ? 6 : 9)
-        .background(Color.accentColor.opacity(matched ? 0.25 : 0.09), in: RoundedRectangle(cornerRadius: 15, style:.continuous))
+        .background {
+            if palette == .linen && !matched {
+                Capsule().fill(Color.accentColor).frame(width:3).frame(maxWidth:.infinity,alignment:.trailing)
+            } else {
+                RoundedRectangle(cornerRadius:min(16,palette.corner),style:.continuous)
+                    .fill(Color.accentColor.opacity(matched ? 0.28 : 0.12))
+            }
+        }
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
         .contextMenu { QuestionCommands(id:turn.id,question:question,answer:answer) }
     }
@@ -840,6 +848,9 @@ private struct ReplyMenu: View {
 
     @ViewBuilder private func actions(for turn:ReplyTarget) -> some View {
         BranchCommands(vm:vm,id:turn.id,answer:answer)
+        if !vm.session.temporary {
+            Button("Share conversation") { vm.shareConversation(turn.id) }
+        }
         Button("Copy & Close") { if copyAnswer() { vm.hide() } }
         if !turn.question.isEmpty {
             Button("Edit as follow-up") { vm.editDraft(turn.question) }

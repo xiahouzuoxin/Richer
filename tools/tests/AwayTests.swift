@@ -28,6 +28,7 @@ private struct LocalAnswer:LLMClient {
 
 private final class BotFixture:URLProtocol {
     static let lock = NSLock()
+    static var conflict = true
     static var updates = [[String:Any]]()
     static var sent = [[String:Any]]()
     static var callbacks = [String]()
@@ -37,6 +38,11 @@ private final class BotFixture:URLProtocol {
     override func startLoading() {
         let url = request.url!
         precondition(url.host == "api.telegram.org")
+        if url.lastPathComponent == "getUpdates", Self.lock.withLock({ defer { Self.conflict = false }; return Self.conflict }) {
+            client?.urlProtocol(self,didReceive:HTTPURLResponse(url:url,statusCode:409,httpVersion:nil,headerFields:nil)!,cacheStoragePolicy:.notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         var data = request.httpBody ?? Data()
         if let stream = request.httpBodyStream {
             stream.open()
@@ -185,6 +191,50 @@ private final class BotFixture:URLProtocol {
         print("PASS: Scheduled navigation, draft, restored focus, Tab completion, Return and cancel")
     }
 
+    @MainActor static func checkExperience() throws {
+        let suite = "test.045."+UUID().uuidString
+        let prefs = UserDefaults(suiteName:suite)!
+        defer { prefs.removePersistentDomain(forName:suite) }
+        let c = Coordinator(providerStore:ProviderStore(defaults:prefs),defaults:prefs)
+        let key = "richer.schedules.v1"
+        let service = ScheduleService(c,defaults:prefs)
+        defer { service.stop() }
+        let run = Schedule.Run(id:UUID(),date:.now)
+        let job = Schedule(prompt:"test",next:.now.addingTimeInterval(3600),status:"Completed",history:[run])
+        service.update(job)
+        service.tick()
+        precondition(prefs.data(forKey:key) == prefs.data(forKey:key+".backup"))
+        service.deliveryFailed(.init(id:run.id,date:.distantPast),turn:UUID())
+        precondition(service.items == [job])
+        service.deliveryFailed(run,turn:UUID())
+        precondition(service.items[0].issueLabel != nil)
+        service.resent(service.items[0])
+        precondition(service.items == [job])
+        let broken = Data("[{".utf8)
+        prefs.set(broken,forKey:key)
+        let recovered = ScheduleService(c,defaults:prefs)
+        defer { recovered.stop() }
+        recovered.tick()
+        recovered.update(job,delete:true)
+        precondition(recovered.needsRecovery && recovered.recoveryAvailable && prefs.data(forKey:key) == broken)
+        recovered.recover()
+        precondition(!recovered.needsRecovery && recovered.items.first?.enabled == false && recovered.items.first?.next == nil)
+        precondition(prefs.data(forKey:key+".unreadable") == broken)
+        recovered.update(job,delete:true)
+        let backup = try JSONDecoder().decode([Schedule].self,from:prefs.data(forKey:key+".backup")!)
+        precondition(backup.isEmpty)
+        precondition(BotFailure(409).status != BotFailure(401).status && BotFailure(429,retryAfter:17).retryAfter == 17)
+        precondition(BotFailure.message(URLError(.timedOut)) != BotFailure.message(URLError(.notConnectedToInternet)))
+        let turn = ChatSession.Turn(id:UUID(),question:"private",attachments:["private"],skill:"Ask",skillID:"free",
+                                    model:"test",target:"",notes:"private",answer:"</div><script>x</script>&")
+        var copy = ChatExcerpt(turns:[turn],selected:turn.id)
+        precondition(!copy.html.contains("<script>") && copy.html.contains("&lt;script&gt;") && !copy.markdown.contains("private"))
+        copy.lines[1].text = "updated"
+        precondition(copy.markdown.hasSuffix("updated") && turn.answer != "updated" && !copy.html.contains("private"))
+        copy.lines[1].included = false
+        precondition(copy.markdown.isEmpty)
+    }
+
     @MainActor static func main() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         var cal = Calendar(identifier:.gregorian)
@@ -229,6 +279,7 @@ private final class BotFixture:URLProtocol {
         let suite = "test.away." + UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
         defer { prefs.removePersistentDomain(forName:suite) }
+        try checkExperience()
         try await checkScheduleEditor(prefs)
         let model = ProviderConfig(id:UUID(),kind:.ollama,label:"Local",baseURL:"http://localhost:11434",defaultModel:"test",keychainKeyId:nil)
         let store = ProviderStore(defaults:prefs)
@@ -311,7 +362,10 @@ private final class BotFixture:URLProtocol {
         let bot = host.telegram
         let worker = Task { await bot.listen(BotAPI("123:fixture",config:config)) }
         defer { worker.cancel(); bot.stop() }
-        try await wait { !bot.code.isEmpty }
+        try await wait { bot.canRetry }
+        precondition(bot.status == BotFailure(409).status)
+        bot.retryNow()
+        try await wait { !bot.code.isEmpty && bot.lastContact != nil }
         var pair = message(7)
         pair["text"] = bot.code
         BotFixture.lock.withLock { BotFixture.updates = [["update_id":1,"message":pair]] }
@@ -534,9 +588,25 @@ private final class BotFixture:URLProtocol {
         }
         try await tap(18,data)
         precondition(BotFixture.lock.withLock { (BotFixture.sent.last!["text"] as! String).contains("Result fixture") })
+        let first = ChatSession.Turn(id:UUID(),question:"q",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",notes:"",answer:"Saved result")
+        let later = ChatSession.Turn(id:UUID(),question:"q",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",notes:"",answer:"Newer private result")
+        row.transcript = try JSONEncoder().encode([first,later])
+        try context.save()
         var privateJob = Schedule(prompt:"private")
         privateJob.history = [.init(id:row.id,date:.now)]
+        var failed = privateJob
+        failed.telegram = true
+        failed.recipient = 7
+        failed.failedTurnID = first.id
+        failed.status = "Completed · Delivery failed"
+        host.schedules.update(failed)
+        await bot.resend(failed)
+        precondition(BotFixture.lock.withLock { BotFixture.sent.last?["text"] as? String == first.answer })
+        precondition(host.schedules.items.contains { $0.id == failed.id && $0.status == "Completed" && $0.failedTurnID == nil })
         host.schedules.update(privateJob)
+        let count = BotFixture.lock.withLock { BotFixture.sent.count }
+        await bot.resend(failed)
+        precondition(BotFixture.lock.withLock { BotFixture.sent.count == count })
         let filtered = try await command(19,"/chats")
         precondition(!(filtered["text"] as! String).contains("Query fixture"))
         try await tap(20,data)

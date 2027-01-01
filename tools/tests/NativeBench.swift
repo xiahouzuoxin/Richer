@@ -211,8 +211,12 @@ private struct StreamFixture: LLMClient {
         }
         let start = now()
         let vm = InputViewModel(providerStore:store,library:library)
+        // Optional visible run with no OCR, model, clipboard, or global key injection.
+        let present = args.contains("--visible-wake") && !args.contains("--hidden")
+        let sample = present ? "中" : "x"
         var warm = [Double](), retired = [Double](), typing = [Double]()
-        for i in 0...110 {
+        for i in 0...(present ? 1 : 110) {
+            let visible = present && i == 1
             let recycle = i > 0 && i % 11 == 0
             if recycle { controller.retireIfHidden() }
             let begin = now()
@@ -225,20 +229,32 @@ private struct StreamFixture: LLMClient {
             guard let editor = panel.initialFirstResponder as? RicherInputTextView,
                   panel.makeFirstResponder(editor), panel.firstResponder === editor,
                   editor.string.isEmpty else { throw TaskIssue("Editor not ready") }
+            if visible {
+                panel.orderFrontRegardless()
+                render(panel)
+                guard panel.isVisible, panel.firstResponder === editor else { throw TaskIssue("Missing editor") }
+            }
             if i == 0 { print("initial_ms",now()-start,"footprint_KiB",footprint()) }
             else if recycle { retired.append(now()-begin) }
             else { warm.append(now()-begin) }
             let input = now()
-            editor.insertText("x",replacementRange:NSRange(location:0,length:0))
+            editor.insertText(sample,replacementRange:NSRange(location:0,length:0))
             panel.contentView?.layoutSubtreeIfNeeded()
-            guard vm.inputText == "x" else { throw TaskIssue("Lost first input") }
+            if visible { render(panel) }
+            guard vm.inputText == sample else { throw TaskIssue("Lost first input") }
             typing.append(now()-input)
+            if visible {
+                print("warm_display_submit_ms",warm[0],"chinese_insert_submit_ms",typing.last!)
+                try await Task.sleep(for:.milliseconds(220))
+                panel.orderOut(nil)
+            }
             editor.string = ""
             vm.inputText = ""
             panel.makeFirstResponder(nil)
             try await Task.sleep(for:.milliseconds(12))
         }
         for (name,values) in [("warm",warm),("rebuilt",retired),("first_char",typing)] {
+            guard !present else { break }
             let v = values.sorted()
             print(name,v.count,"p50_ms",v[v.count/2],"p95_ms",v[(v.count*95+99)/100-1])
         }

@@ -165,6 +165,7 @@ struct ScheduleList:View {
     let items:[Schedule]
     @State private var editing:Schedule?
     @State private var removing:Schedule?
+    @State private var query = ""
     @FocusState private var searching:Bool
     @State private var filter = Filter.all
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
@@ -192,22 +193,17 @@ struct ScheduleList:View {
     }
 
     private var header:some View {
-        @Bindable var browser = owner.inputController.browser
-        return HStack(spacing:10) {
-            if let vm = owner.inputController.viewModel, vm.sidebarHidden {
-                SidebarToggle(model:vm).padding(.leading,InputView.trafficLightClearance)
-            }
-            Text("Scheduled").font(.title3.weight(.semibold)).fixedSize()
+        HStack(spacing:10) {
+            Text("Scheduled").font(.title2.weight(.semibold)).fixedSize()
             if !owner.schedules.needsRecovery {
-                Text(items.count,format:.number).monospacedDigit().foregroundStyle(.secondary)
                 Spacer(minLength:0)
                 HStack(spacing:6) {
                     Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Search tasks",text:$browser.scheduleQuery).textFieldStyle(.plain)
+                    TextField("Search tasks",text:$query).textFieldStyle(.plain)
                         .focused($searching)
-                        .onChange(of:browser.scheduleSearchRequest) { searching = true }
-                    if !browser.scheduleQuery.isEmpty {
-                        Button { browser.scheduleQuery = "" } label: { Image(systemName:"xmark.circle.fill") }
+                        .onChange(of:owner.inputController.browser.scheduleSearchRequest) { searching = true }
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName:"xmark.circle.fill") }
                             .buttonStyle(.plain).help("Clear search")
                     }
                 }.padding(.horizontal,9).frame(minWidth:64,maxWidth:208,minHeight:27)
@@ -326,7 +322,7 @@ struct ScheduleList:View {
                         ContentUnavailableView {
                             Label("No matching tasks",systemImage:"magnifyingglass")
                         } actions: {
-                            Button("Clear filters") { owner.inputController.browser.scheduleQuery = ""; filter = .all }
+                            Button("Clear filters") { query = ""; filter = .all }
                         }
                     }
                 } else {
@@ -345,7 +341,13 @@ struct ScheduleList:View {
 
     var body:some View {
         VStack(spacing:0) {
-            header.padding(.bottom,18)
+            if let vm = owner.inputController.viewModel, vm.sidebarHidden {
+                SidebarToggle(model:vm)
+                    .frame(height:InputView.toolbarHeight)
+                    .padding(.leading,InputView.trafficLightClearance + 8)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+            }
+            header.padding(.top,10).padding(.bottom,16)
             if owner.schedules.needsRecovery {
                 Label("Cannot read schedules. Existing data is protected.",systemImage:"exclamationmark.triangle")
                 if owner.schedules.recoveryAvailable {
@@ -353,9 +355,9 @@ struct ScheduleList:View {
                 }
                 Spacer()
             } else {
-                list(Self.results(items,filter:filter,query:owner.inputController.browser.scheduleQuery))
+                list(Self.results(items,filter:filter,query:query))
             }
-        }.padding(.horizontal,20).padding(.top,6 + (owner.inputController.viewModel?.toolbarInset ?? 0))
+        }.padding(.horizontal,21).padding(.top,owner.inputController.viewModel?.toolbarInset ?? 0)
         .frame(maxWidth:.infinity,maxHeight:.infinity).background(palette.editor)
         .sheet(item:$editing) { job in ScheduleEditor(owner:owner,item:job) }
         .confirmationDialog("Delete schedule?",isPresented:Binding(get:{ removing != nil },set:{ if !$0 { removing = nil } }),presenting:removing) { job in

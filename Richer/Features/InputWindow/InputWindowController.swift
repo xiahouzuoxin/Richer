@@ -84,9 +84,7 @@ final class ChatWindow: NSWindow, ChatEditorWindow {
                (firstResponder as? NSTextView)?.hasMarkedText() != true {
                 if flags == .command && key == "f" { browser.scheduleSearchRequest += 1; return true }
                 if flags.isEmpty && event.keyCode == 53 {
-                    if event.isARepeat { return true }
                     if !browser.scheduleQuery.isEmpty { browser.scheduleQuery = "" }
-                    else { browser.scheduled = false }
                     return true
                 }
             }

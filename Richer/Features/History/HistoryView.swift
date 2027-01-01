@@ -254,7 +254,7 @@ struct SessionSidebar: View {
                 selection?.cancel()
                 pendingID = nil
                 focused = false
-                state.scheduled.toggle()
+                state.scheduled = true
             } label: {
                 HStack(spacing:8) {
                     Image(systemName:"clock").frame(width:16)

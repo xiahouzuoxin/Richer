@@ -618,11 +618,10 @@ final class Coordinator {
             let rect = await regionController.pickRegion()
             defer { if presentation == token { openInputWindow(returning: true) } }
             guard let rect, presentation == token else { return }
-            guard let image = await ScreenshotCapture.capture(rect: rect),
-                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+            guard let image = await ScreenshotCapture.capture(rect:rect,maxEdge:2048)
             else { vm.session.error = String(localized: "Screenshot failed."); return }
             if presentation == token {
-                vm.session.materials.add([Material(name: String(localized: "Screenshot"), source: .image(png))])
+                vm.session.materials.add([Material(name: String(localized: "Screenshot"), source: .capture(image))])
             }
         }
     }
@@ -652,7 +651,7 @@ final class Coordinator {
             // stale bar lingers from a previous capture.
             actionBarController.dismiss()
 
-            guard let image = await ScreenshotCapture.capture(rect: rect) else {
+            guard let image = await ScreenshotCapture.capture(rect:rect,maxEdge:2048) else {
                 openPopup(
                     with: "",
                     intent: .dictionary,
@@ -661,32 +660,24 @@ final class Coordinator {
                 return
             }
 
-            do {
-                let text: String
-                do { text = try await OCRService.recognize(image) } catch OCRError.noText { text = "" }
-                actionBarController.show(text: text, nearRect: rect) { [weak self] action in
-                    guard let self else { return }
-                    switch action {
-                    case .refine:
-                        self.openPopup(with: text, intent: .refine)
-                    case .translate:
-                        self.openPopup(with: text, intent: .translate)
-                    case .dictionary:
-                        self.openPopup(with: text, intent: .dictionary)
-                    case .attach:
-                        self.openInputWindow()
-                        if let bytes = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
-                            self.inputController.viewModel?.session.materials.add([
-                                Material(name: "Screenshot", source: .image(bytes))
-                            ])
-                        }
-                    case .copy:
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(text, forType: .string)
-                    }
+            actionBarController.show(image:image, nearRect:rect) { [weak self] action, text, recognition in
+                guard let self else { return }
+                switch action {
+                case .refine:
+                    self.openPopup(with: text, intent: .refine)
+                case .translate:
+                    self.openPopup(with: text, intent: .translate)
+                case .dictionary:
+                    self.openPopup(with: text, intent: .dictionary)
+                case .attach:
+                    self.openInputWindow()
+                    self.inputController.viewModel?.session.materials.add([
+                        Material(name:String(localized:"Screenshot"), source:.capture(image), captureText:recognition)
+                    ])
+                case .copy:
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
                 }
-            } catch {
-                openPopup(with: "", intent: .dictionary, errorMessage: error.localizedDescription)
             }
         }
     }
@@ -893,14 +884,15 @@ final class Coordinator {
         openInputWindow(transferred:vm, returning:true, updateDetail:updateDetail)
     }
 
-    private nonisolated static func decodeTranscript(_ data: Data, images:[String:Data]) async throws -> [ChatSession.Turn] {
+    private nonisolated static func decodeTranscript(_ data: Data, images:[String:Data]? = nil) async throws -> [ChatSession.Turn] {
         try Task.checkCancellation()
-        return try HistoryEntry.decode(data, images:images)
+        if let images { return try HistoryEntry.decode(data, images:images) }
+        return try JSONDecoder().decode([ChatSession.Turn].self,from:data)
     }
 
     private func restored(_ entry:HistoryEntry) async throws -> InputViewModel {
         let turns: [ChatSession.Turn]
-        if let data = entry.transcript { turns = try await Self.decodeTranscript(data, images:entry.imageData) }
+        if let data = entry.transcript { turns = try await Self.decodeTranscript(data) }
         else { turns = try entry.conversation() }
         try Task.checkCancellation()
         guard !turns.isEmpty, !entry.isDeleted else { throw TaskIssue("Chat unavailable.") }
@@ -919,6 +911,8 @@ final class Coordinator {
         restoreRequest = request
         let token = presentation
         let vm: InputViewModel
+        await Task.yield()
+        guard !Task.isCancelled, request == restoreRequest, token == presentation, !entry.isDeleted else { return }
         do { vm = try await restored(entry) }
         catch {
             guard !Task.isCancelled, request == restoreRequest, token == presentation else { return }

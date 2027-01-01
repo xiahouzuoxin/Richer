@@ -8,6 +8,7 @@ struct Material: Identifiable, Sendable {
     enum Source: Sendable {
         case file(URL)
         case image(Data)
+        case capture(CGImage)
         case selection(String)
     }
     let id = UUID()
@@ -25,7 +26,21 @@ struct Material: Identifiable, Sendable {
     var error: String?
     var ready = false
     var jpeg: Data?
+    enum ImageMode: CaseIterable, Sendable {
+        case image, text, both
+        var title: String {
+            switch self {
+            case .image: String(localized:"Image")
+            case .text: String(localized:"Text")
+            case .both: String(localized:"Image + text")
+            }
+        }
+    }
     var includeImage = false
+    var imageMode: ImageMode = .image
+    var imageChoice: ImageMode?
+    var recognized: String?
+    var captureText: Task<String, Error>?
     var range: ClosedRange<Int>?
     var automaticPreview = false
     var scannedPreviewDigest: SHA256.Digest?
@@ -44,7 +59,7 @@ struct Material: Identifiable, Sendable {
         if let detectedType { return detectedType }
         switch source {
         case .selection: return "Text"
-        case .image: return "Image"
+        case .image, .capture: return "Image"
         case .file(let url): return url.pathExtension.lowercased() == "pdf" ? "PDF" : "File"
         }
     }
@@ -75,6 +90,12 @@ actor MaterialReader {
             item.text = value
             item.ready = true
             return item
+        case .capture(let image):
+            try Task.checkCancellation()
+            try encode(image, into:&item)
+            item.bytes = item.jpeg?.count ?? 0
+            item.ready = true
+            return item
         case .image(let bytes): data = bytes
         case .file(let url):
             let attrs = try url.resourceValues(forKeys: [
@@ -100,6 +121,15 @@ actor MaterialReader {
             data = try handle.read(upToCount: Self.maxBytes + 1) ?? Data()
         }
         return try await extract(item,data:data,limit:limit,previous:previous)
+    }
+
+    private func encode(_ image:CGImage, into item:inout Material) throws {
+        guard let jpeg = NSBitmapImageRep(cgImage:image).representation(
+            using:.jpeg, properties:[.compressionFactor:0.87]) else { throw DocumentReader.invalid }
+        item.detectedType = "Image"
+        item.jpeg = jpeg
+        if case .file = item.source { return }
+        item.source = .image(jpeg)
     }
 
     func extract(_ source:Material, data:Data, limit:Int, previous:Material?) async throws -> Material {
@@ -179,11 +209,7 @@ actor MaterialReader {
                         kCGImageSourceThumbnailMaxPixelSize: 2048,
                     ] as CFDictionary)
             else { throw DocumentReader.invalid }
-            item.jpeg = NSBitmapImageRep(cgImage: image).representation(
-                using: .jpeg, properties: [.compressionFactor: 0.87])
-            // Clipboard TIFF/PNG originals can be much larger than the bounded vision attachment.
-            if case .image = item.source, let jpeg = item.jpeg { item.source = .image(jpeg) }
-            do { item.text = try await OCRService.recognize(image) } catch OCRError.noText { item.text = "" }
+            try encode(image, into:&item)
         }
         guard item.text.utf8.count <= Self.maxBytes else { throw DocumentReader.tooLarge }
         guard item.jpeg != nil || item.text.contains(where: { !$0.isWhitespace }) else {
@@ -258,12 +284,8 @@ final class Materials {
                 notice = "Only 8 items fit. Review the list before continuing."
                 break
             }
-            var incoming = item
-            if incoming.type != "Text" {
-                incoming.includeImage = UserDefaults.standard.object(forKey: "richer.sendImage") as? Bool ?? true
-            }
-            items.append(incoming)
-            load(incoming)
+            items.append(item)
+            load(item)
         }
     }
 
@@ -275,6 +297,7 @@ final class Materials {
         pending.folder = nil
         pending.text = ""
         pending.jpeg = nil
+        if item.ready { pending.recognized = nil; pending.captureText = nil }
         pending.detectedType = nil
         pending.format = nil
         pending.error = nil
@@ -292,6 +315,7 @@ final class Materials {
             }
             self.items[i] = resolved
             self.reads[item.id] = nil
+            self.applyMode(i)
         }
     }
 
@@ -307,10 +331,63 @@ final class Materials {
         revision = UUID()
     }
 
-    func toggleImage(_ id: UUID) {
-        guard let i = items.firstIndex(where: { $0.id == id }), items[i].jpeg != nil else { return }
-        items[i].includeImage.toggle()
+    struct Policy:Equatable {
+        var vision = true
+        var writing = false
+    }
+    private(set) var policy = Policy()
+    static var legacyTextOnly: Bool { UserDefaults.standard.object(forKey:"richer.sendImage") as? Bool == false }
+
+    func configureImages(vision:Bool, writing:Bool) {
+        let next = Policy(vision:vision,writing:writing)
+        guard next != policy else { return }
+        policy = next
+        for i in items.indices { applyMode(i) }
+    }
+
+    func chooseImage(_ id:UUID, _ mode:Material.ImageMode) {
+        guard let i = items.firstIndex(where:{ $0.id == id }), items[i].jpeg != nil else { return }
+        items[i].imageChoice = mode
+        applyMode(i)
+    }
+
+    func editText(_ id:UUID, _ value:String) {
+        guard let i = items.firstIndex(where:{ $0.id == id }), items[i].imageMode != .image else { return }
+        items[i].recognized = value
+        items[i].text = value
         revision = UUID()
+    }
+
+    private func applyMode(_ i:Int) {
+        guard let jpeg = items[i].jpeg else { return }
+        let id = items[i].id
+        let fallback: Material.ImageMode = policy.writing || Self.legacyTextOnly ? .text : .image
+        let mode = policy.vision ? items[i].imageChoice ?? fallback : .text
+        revision = UUID()
+        items[i].imageMode = mode
+        items[i].includeImage = mode != .text
+        items[i].text = mode == .image ? "" : items[i].recognized ?? ""
+        items[i].error = nil
+        items[i].ready = mode == .image || items[i].recognized != nil
+        guard !items[i].ready, reads[id] == nil else { return }
+        let capture = items[i].captureText
+        reads[id] = Task { [weak self] in
+            let text:String
+            var failure:String?
+            do {
+                if let capture { text = try await capture.value }
+                else { text = try await OCRService.recognize(jpeg:jpeg) }
+            } catch {
+                text = ""
+                failure = error.localizedDescription
+            }
+            guard !Task.isCancelled, let self, let index = self.items.firstIndex(where:{ $0.id == id }) else { return }
+            self.reads[id] = nil
+            self.items[index].captureText = nil
+            self.items[index].recognized = text
+            self.applyMode(index)
+            if self.items[index].imageMode == .text { self.items[index].error = failure }
+        }
     }
 
     func clear() {

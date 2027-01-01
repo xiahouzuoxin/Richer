@@ -9,7 +9,6 @@ struct GeneralSettingsView: View {
     @AppStorage("richer.blank") private var blank = false
     @AppStorage("richer.markdown") private var automatic = true
     @AppStorage("richer.clipboardOnWake") private var clipboard = false
-    @AppStorage("richer.sendImage") private var sendImage = true
 
     @AppStorage("richer.previousDocumentLimit") private var previousLimit = DocumentPages.standard
     @AppStorage(DocumentPages.key) private var pageLimit = DocumentPages.standard
@@ -25,8 +24,6 @@ struct GeneralSettingsView: View {
                 hint("The Ask shortcut adds selected text or Finder files. Plugin shortcuts always use your selection.")
                 Toggle("Use clipboard when no selection is added", isOn: $clipboard)
                 hint("Ask fills the input from the clipboard. Nothing is sent until you press Run.")
-                Toggle("Send images along with recognized text", isOn: $sendImage)
-                hint("Turn off to send only the text extracted from new images. You can change this in each image preview.")
                 Picker("Show answers as", selection: $automatic) {
                     Text("Formatted text").tag(true)
                     Text("Original text").tag(false)

@@ -70,11 +70,24 @@ struct RemoveAttachmentAction: View {
     }
 }
 
+private enum HistoryMediaKey: EnvironmentKey { static let defaultValue:HistoryMedia? = nil }
+extension EnvironmentValues {
+    var historyMedia:HistoryMedia? {
+        get { self[HistoryMediaKey.self] }
+        set { self[HistoryMediaKey.self] = newValue }
+    }
+}
+
 struct ConversationPicture: View {
     let data: Data
     var input = false
     var localPath: String?
     var removal: RemoveAttachmentAction?
+    var key:String?
+    @Environment(\.historyMedia) private var archive
+    @State private var loaded:Data?
+    @State private var retry = false
+    private struct Request: Equatable { let retry:Bool; let key:String?; let data:Data; let owner:UUID? }
     @State private var expanded = false
     @State private var preview: CGImage?
     @State private var aspect: CGFloat?
@@ -82,6 +95,7 @@ struct ConversationPicture: View {
     var body: some View {
         Button {
             if let localPath { OriginalAttachment.open(localPath) }
+            else if data.isEmpty && loaded == nil { retry.toggle() }
             else { expanded = true }
         } label: {
             if let preview {
@@ -98,20 +112,31 @@ struct ConversationPicture: View {
             }
         }
         .buttonStyle(.plain).help(localPath ?? String(localized: "View image")).accessibilityLabel(localPath == nil ? "View image" : "Open attachment")
-        .task(id: data) {
-            let result = await Self.thumbnail(data, size: input ? 440 : 960)
+        .task(id: Request(retry:retry,key:key,data:data,owner:archive?.ownerID)) {
+            loaded = nil
+            preview = nil
+            if data.isEmpty, let key {
+                let bytes = await archive?.load(key)
+                guard !Task.isCancelled, let bytes else { return }
+                loaded = bytes
+            }
+            let result = await Self.thumbnail(loaded ?? data, size: input ? 440 : 960)
             guard !Task.isCancelled else { return }
             aspect = result.map { CGFloat($0.width) / CGFloat($0.height) }
             preview = result
         }
-        .onDisappear { preview = nil }
+        .onDisappear { preview = nil; loaded = nil }
         .contextMenu {
-            Button("View image") { expanded = true }
-            PictureActions(data: data)
+            if data.isEmpty && loaded == nil {
+                Button("Retry") { retry.toggle() }
+            } else {
+                Button("View image") { expanded = true }
+                PictureActions(data: loaded ?? data)
+            }
             removal
         }
         .sheet(isPresented: $expanded) {
-            ImageInspector(data:data)
+            ImageInspector(data:loaded ?? data)
         }
     }
 
@@ -181,6 +206,7 @@ struct AnswerContent: View {
     let images: [Data]
     let parts: [String]?
     var streaming = false
+    var turnID:UUID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -190,10 +216,10 @@ struct AnswerContent: View {
                 ForEach(parts.indices, id: \.self) { index in
                     let text = parts[index].trimmingCharacters(in: .whitespacesAndNewlines)
                     if !text.isEmpty { LinkedAnswer(text: text) }
-                    if index < images.count { ConversationPicture(data: images[index]) }
+                    if index < images.count { ConversationPicture(data:images[index],key:turnID.map { $0.uuidString + "/o/\(index)" }) }
                 }
             } else {
-                ForEach(images.indices, id: \.self) { index in ConversationPicture(data: images[index]) }
+                ForEach(images.indices, id: \.self) { index in ConversationPicture(data:images[index],key:turnID.map { $0.uuidString + "/o/\(index)" }) }
                 if !answer.isEmpty { LinkedAnswer(text: answer, streaming: streaming) }
             }
         }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)

@@ -64,6 +64,7 @@ final class TaskSession {
     // An empty draft keeps its revision so queued text-only turns stay valid.
     func beginNextDraft() {
         let next = Materials()
+        next.configureImages(vision:materials.policy.vision,writing:materials.policy.writing)
         if materials.items.isEmpty { next.revision = materials.revision }
         materials = next
         activeRevision = next.revision
@@ -122,6 +123,7 @@ final class TaskSession {
         guard chat.id == id else { return }
         saveFailed = !stored
         if stored {
+            chat.archive = HistoryMedia(container:context.container,ownerID:id)
             temporary = false
             if error == String(localized: "Enable chat history and applicable MCP history in Settings to save this chat.") {
                 error = nil
@@ -307,6 +309,11 @@ final class TaskSession {
         pending = nil
     }
 
+    func imagePolicy(_ store:ProviderStore) -> Materials.Policy {
+        .init(vision:skill.types.contains("Image") && (provider(store)?.kind.supportsImages ?? true),
+              writing:skill.writing || skill.isLookup)
+    }
+
     func provider(_ store: ProviderStore) -> ProviderConfig? {
         guard var config = baseProvider(store) else { return nil }
         if !scheduledRun, let level = chat.effortOverride(for: config) { config.applyEffort(level) }
@@ -384,6 +391,9 @@ final class TaskSession {
             restoredTurns[restoredTurns.count - 1].agentID = (connection.kind.engine ?? .richer).rawValue
         }
         chat = ChatSession(id: entry.id, turns: restoredTurns, provider: connection)
+        if let container = entry.modelContext?.container {
+            chat.archive = HistoryMedia(container:container,ownerID:entry.id)
+        }
         lastProvider = connection
         override = connection
         routing = TaskRouting()
@@ -490,6 +500,10 @@ final class TaskSession {
     }
 
     func makePlan(_ vm: InputViewModel, resolved: Skill? = nil, submitted: String? = nil, snapshot: Material? = nil) throws -> TaskPlan {
+        if resolved == nil, !self.materials.items.isEmpty {
+            let policy = imagePolicy(vm.providerStore)
+            self.materials.configureImages(vision:policy.vision,writing:policy.writing)
+        }
         let materials = try (resolved == nil ? self.materials : requestMaterials).including(snapshot)
         let skill = resolved ?? self.skill
         if let issue = materials.issue { throw TaskIssue(issue) }
@@ -509,7 +523,7 @@ final class TaskSession {
         guard !items.isEmpty || skill.types.contains("Text") else {
             throw TaskIssue(String(localized: "Add a compatible file."))
         }
-        guard items.allSatisfy({ skill.types.contains($0.type) }) else {
+        guard items.allSatisfy({ skill.types.contains($0.type) || ($0.jpeg != nil && !$0.includeImage && skill.types.contains("Text")) }) else {
             throw TaskIssue(String(localized: "This plugin cannot use these files."))
         }
         guard let provider = provider(vm.providerStore) else {
@@ -533,21 +547,23 @@ final class TaskSession {
         let supportsVision = provider.kind.supportsImages
         var priorImageCount = 0
         var priorInputs = 0
-        if followup, supportsVision, skill.types.contains("Image"), !items.contains(where: { $0.pages > 0 }) {
+        if followup, supportsVision, skill.types.contains("Image"), !skill.writing, !Materials.legacyTextOnly,
+           !items.contains(where: { $0.pages > 0 || ($0.jpeg != nil && !$0.includeImage) }) {
             var left = 12_000_000 - images.reduce(0) { $0 + $1.count }
             for turn in delta.contextTurns.reversed() {
-                for picture in turn.inputs ?? [] where !picture.ocrOnly && images.count < 8 {
-                    guard picture.data.count <= left,
-                          !images.contains(where:{ $0.count == picture.data.count && $0 == picture.data }) else { continue }
-                    images.append(picture.data)
+                for (index,picture) in (turn.inputs ?? []).enumerated() where !picture.ocrOnly && images.count < 8 {
+                    let data = picture.data.isEmpty ? chat.archive?.bytes(turn.id.uuidString + "/i/\(index)") : picture.data
+                    guard let data, !data.isEmpty, data.count <= left, !images.contains(data) else { continue }
+                    images.append(data)
                     priorInputs += 1
-                    left -= picture.data.count
+                    left -= data.count
                 }
                 if images.count == 8 { break }
             }
-            if let previous = delta.contextTurns.last(where: { $0.pictures != nil })?.pictures {
-                for picture in previous where images.count < 8 && picture.count <= left {
-                    guard !images.contains(picture) else { continue }
+            if let turn = delta.contextTurns.last(where: { $0.pictures != nil }) {
+                for (index,raw) in (turn.pictures ?? []).enumerated() where images.count < 8 {
+                    let data = raw.isEmpty ? chat.archive?.bytes(turn.id.uuidString + "/o/\(index)") : raw
+                    guard let picture = data, !picture.isEmpty, picture.count <= left, !images.contains(picture) else { continue }
                     images.append(picture)
                     left -= picture.count
                     priorImageCount += 1
@@ -570,12 +586,17 @@ final class TaskSession {
         let sources: String
         if batch || items.isEmpty { sources = "" }
         else { sources = items.map(\.payload).joined(separator: "\n\n") }
-        let original = useAnswer ? (chat.turns.last?.answer ?? input) : (items.isEmpty ? input : sources)
+        var original = useAnswer ? (chat.turns.last?.answer ?? input) : (items.isEmpty ? input : sources)
         var target = skill.name
         var historyCount = 0
         var messages: [ChatMessage]
         if skill.isLookup {
-            guard items.isEmpty else { throw TaskIssue(String(localized: "Enter a word without files.")) }
+            if !items.isEmpty {
+                guard input.isEmpty, items.count == 1, let item = items.first, item.jpeg != nil, !item.includeImage else {
+                    throw TaskIssue(String(localized: "Enter a word without files."))
+                }
+                original = item.text
+            }
             messages = []
         } else {
             let priorTarget = items.isEmpty && followup && chat.contextTurns.last?.skillID == skill.id ? chat.contextTurns.last?.target : nil

@@ -132,9 +132,9 @@ extension Coordinator {
             guard images.count == 1, let bytes = images[0].jpeg else { throw ToolFailure("Attach one matching image.") }
             target = file
             operation = {
-                guard let source = CGImageSourceCreateWithData(bytes as CFData,nil),
-                      let image = CGImageSourceCreateImageAtIndex(source,0,nil) else { throw ToolFailure("Unreadable image.") }
-                return Output(text:try await OCRService.recognize(image))
+                if let text = images[0].recognized { return Output(text:text) }
+                if let pending = images[0].captureText { return Output(text:try await pending.value) }
+                return Output(text:try await OCRService.recognize(jpeg:bytes))
             }
         case "capture_region","capture_window","capture_screen":
             let allowed: Set<String> = name == "capture_window" ? ["app","output"] :

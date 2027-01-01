@@ -5,6 +5,7 @@ import SwiftUI
 /// the caller, and tears itself down on outside click / Esc / button activation.
 @MainActor
 final class ActionBarController {
+    private var recognition:Task<String,Error>?
     private var panel: ActionBarPanel?
     private var globalMonitor: Any?
     private var keyMonitor: Any?
@@ -12,15 +13,15 @@ final class ActionBarController {
     /// Show the action bar. `nearRect` is in global AppKit coordinates (the same
     /// rect produced by `ScreenshotRegionController.pickRegion`). `onAction` is
     /// invoked once when the user picks a button (or never, if dismissed).
-    func show(text: String, nearRect: NSRect, onAction: @escaping (ActionBarView.Action) -> Void) {
+    func show(image:CGImage, nearRect:NSRect, onAction:@escaping (ActionBarView.Action,String,Task<String,Error>) -> Void) {
         dismiss()
-
-        let view = ActionBarView(recognizedText: text) { [weak self] action in
+        let task = Task { try await OCRService.recognize(image) }
+        recognition = task
+        let view = ActionBarView(recognition:task) { [weak self] action,text in
             guard let self else { return }
-            // Capture and tear down before invoking, so the popup the action opens
-            // doesn't race with the action bar's monitors.
+            self.recognition = nil
             self.dismiss()
-            onAction(action)
+            onAction(action,text,task)
         }
         let hosting = NSHostingView(rootView: view)
         hosting.translatesAutoresizingMaskIntoConstraints = false
@@ -54,6 +55,8 @@ final class ActionBarController {
     }
 
     func dismiss() {
+        recognition?.cancel()
+        recognition = nil
         removeMonitors()
         panel?.orderOut(nil)
         panel = nil

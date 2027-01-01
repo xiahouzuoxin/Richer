@@ -38,6 +38,7 @@ struct MaterialsBar: View {
                         } label: {
                             if let data = item.jpeg {
                                 AttachmentThumbnail(data: data)
+                                Text(item.imageMode.title).font(.caption).foregroundStyle(.secondary)
                                 Text(verbatim: item.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 145)
                             } else {
                                 Label(item.folder == nil ? item.name + (item.pageInfo.isEmpty ? "" : " · " + item.pageInfo) : item.name + " · " + String(localized: "On demand"), systemImage: !item.usable && (item.ready || item.error != nil)
@@ -70,7 +71,7 @@ struct MaterialsBar: View {
                 MaterialPreview(item: item, materials: materials, codex:codex,agent:agent)
             }
         if let problem = materials.items.first(where: { $0.error != nil || ($0.ready && !$0.usable) }) {
-            Text(problem.name + " · " + (problem.error ?? String(localized: "No OCR text. Click to include image.")))
+            Text(problem.name + " · " + (problem.error ?? String(localized: "No text detected. Edit the text or choose a vision model.")))
                 .interfaceFont(.caption).foregroundStyle(.orange).lineLimit(1)
         }
         if let notice = materials.notice {
@@ -91,6 +92,7 @@ struct MaterialPreview: View {
     @State private var start = 1
     @State private var end = 1
     var body: some View {
+        let item = materials.items.first { $0.id == self.item.id } ?? self.item
         VStack(alignment: .leading) {
             Label(item.name, systemImage: item.folder != nil ? "folder" : item.type == "PDF" ? "doc.richtext" : "doc.text").font(
                 .title3.weight(.semibold))
@@ -101,11 +103,18 @@ struct MaterialPreview: View {
             if let error = item.error { Text(error).foregroundStyle(.orange) }
             if let jpeg = item.jpeg, let image = NSImage(data: jpeg) {
                 Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 180)
-                Toggle(
-                    "Include image with OCR text (requires vision)",
-                    isOn: Binding(
-                        get: { materials.items.first { $0.id == item.id }?.includeImage ?? false },
-                        set: { _ in materials.toggleImage(item.id) }))
+                Picker("Send", selection:Binding(get:{ item.imageMode }, set:{ materials.chooseImage(item.id,$0) })) {
+                    ForEach(Material.ImageMode.allCases, id:\.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }.pickerStyle(.segmented).disabled(!materials.policy.vision)
+                if !materials.policy.vision {
+                    Text("Text only · Local OCR").font(.caption).foregroundStyle(.secondary)
+                }
+                if !item.ready { ProgressView("Recognizing text…") }
+                else if item.imageMode != .image {
+                    TextEditor(text:Binding(get:{ item.text },set:{ materials.editText(item.id,$0) }))
+                }
             }
             if item.pages > 1 || item.type == "PDF" {
                 if !item.pageInfo.isEmpty { Text(verbatim:item.pageInfo).interfaceFont(.caption).foregroundStyle(.secondary) }
@@ -141,7 +150,7 @@ struct MaterialPreview: View {
                 Text("When you run a task, the model can list files, search text and request excerpts. Names and excerpts go to the selected provider. Remove the folder to end access.")
                 Text("Only attach trusted folders. Hidden files, links and common keys are excluded. Other private files may still be readable.").foregroundStyle(.secondary)
                 Spacer()
-            } else {
+            } else if item.jpeg == nil {
                 ScrollView {
                     Text(verbatim:item.text).textSelection(.enabled).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
@@ -369,6 +378,7 @@ struct TranscriptScroll: View, Equatable {
                     TranscriptMarker(reflow:reflow).frame(height:1).allowsHitTesting(false).id(end)
                 }
                 .environment(\.transcriptLayout,layout)
+                .environment(\.historyMedia,session.chat.archive)
                 .padding(.horizontal, 2).padding(.vertical, 5)
                 .background {
                     if #unavailable(macOS 15) {
@@ -675,7 +685,7 @@ private struct QuestionFiles: View {
                     row(name,path:input.localPath,source:.image(i),content:true)
                 } else {
                     ConversationPicture(data:input.data,input:true,localPath:input.localPath,
-                                        removal:RemoveAttachmentAction(turnID:turn.id,source:.image(i)))
+                                        removal:RemoveAttachmentAction(turnID:turn.id,source:.image(i)),key:turn.id.uuidString + "/i/\(i)")
                     if input.ocrOnly { Text("OCR only").interfaceFont(.caption).foregroundStyle(.secondary) }
                 }
             }
@@ -970,7 +980,7 @@ private struct ChatExchange: View {
             }
             if !turn.answer.isEmpty || turn.pictures?.isEmpty == false {
                 AnswerContent(answer:turn.answer, images:turn.pictures ?? [],
-                              parts:turn.textParts, streaming:false).lineSpacing(4)
+                              parts:turn.textParts, streaming:false,turnID:turn.id).lineSpacing(4)
                     .environment(\.answerLink, OutputLink.action(folder:turn.outputDirectory, turn:turn))
             }
             if turn.stopped == true {

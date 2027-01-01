@@ -61,7 +61,29 @@ private struct LocalModel: LLMClient {
         precondition(entry.transcript!.count < 10000 && entry.images?.count == 3)
         precondition(loaded.last?.inputs?.first?.data == jpeg && loaded.last?.pictures == [png] && loaded.last?.liveExcerpts == nil)
         let vm = InputViewModel(providerStore:store,library:SkillLibrary(defaults:prefs),toolDefaults:prefs)
-        vm.session.restore(entry,turns:loaded,vm:vm)
+        let metadata = try JSONDecoder().decode([ChatSession.Turn].self,from:entry.transcript!)
+        precondition(metadata.last?.inputs?.first?.data.isEmpty == true && metadata.last?.pictures == [Data()])
+        vm.session.restore(entry,turns:metadata,vm:vm)
+        chat = vm.session.chat
+        let later = turn("After restore")
+        chat.append(later,provider:provider)
+        let appended = await save()
+        precondition(appended)
+        let check = ModelContext(db)
+        let savedAgain = try check.fetch(FetchDescriptor<HistoryEntry>()).first!.conversation()
+        precondition(savedAgain[3].inputs?.first?.data == jpeg && savedAgain[3].pictures == [png])
+        var branch = chat.branch(before:later.id)!
+        precondition(branch.removeAttachmentContext(row.id,source:.image(0)))
+        let branchSaved = await HistoryWriter.record(in:context,kind:.agent,original:"First",result:"Reply",
+            modeOrTargetLang:"free",provider:provider,chat:branch,promoteTemporary:true)
+        precondition(branchSaved)
+        let copy = try context.fetch(FetchDescriptor<HistoryEntry>()).first { $0.id == branch.id }!
+        let copiedTurns = try copy.conversation()
+        precondition(copiedTurns[3].inputs?.first?.data == png && copiedTurns[3].pictures == [png])
+        precondition(chat.archive?.bytes(row.id.uuidString + "/i/0") == jpeg)
+        context.delete(copy)
+        try context.save()
+        print("PASS: lazy transcript append, branch owner isolation and image slot remapping")
         vm.inputText = "Follow up"
         for (engine, expected) in ids {
             vm.session.override = engine.configuration(model:"test")
@@ -74,6 +96,18 @@ private struct LocalModel: LLMClient {
             precondition(ChatSession(turns:loaded).checkpoint(engine) == nil)
         }
         print("PASS: exact per-chat CLI IDs, missing-turn replay, OCR-only exclusion and separate image storage")
+        let optOut = UserDefaults.standard.volatileDomain(forName:UserDefaults.argumentDomain)
+        UserDefaults.standard.setVolatileDomain(["richer.sendImage":false],forName:UserDefaults.argumentDomain)
+        let privateText = try vm.session.makePlan(vm)
+        precondition(privateText.requests[0].images.isEmpty)
+        UserDefaults.standard.setVolatileDomain(optOut,forName:UserDefaults.argumentDomain)
+        precondition(chat.removeAttachmentContext(row.id,source:.image(0)))
+        let shifted = await save()
+        precondition(shifted)
+        let updated = ModelContext(db)
+        let kept = try updated.fetch(FetchDescriptor<HistoryEntry>()).first!.conversation()
+        precondition(kept[3].inputs?.count == 1 && kept[3].inputs?.first?.data == png && kept[3].inputs?.first?.ocrOnly == true)
+        print("PASS: opt-out suppresses old image replay and in-place deletion remaps saved bytes")
         vm.session.temporary = true
         let plan = try vm.session.makePlan(vm)
         precondition(plan.privateSession && plan.cli?.resume == nil && plan.codex?.resume == nil)

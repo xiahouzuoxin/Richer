@@ -151,3 +151,23 @@ final class HistoryEntry {
         self.bytes = bytes
     }
 }
+
+// No managed objects cross isolation boundaries. Branches share turn IDs,
+// so the owning conversation is part of every media lookup.
+struct HistoryMedia: Sendable {
+    let container:ModelContainer
+    let ownerID:UUID
+
+    func bytes(_ key:String) -> Data? {
+        let owner = ownerID
+        let context = ModelContext(container)
+        var query = FetchDescriptor<HistoryImage>(predicate:#Predicate { $0.key == key && $0.owner?.id == owner })
+        query.fetchLimit = 1
+        return try? context.fetch(query).first?.bytes
+    }
+
+    func load(_ key:String) async -> Data? {
+        guard !Task.isCancelled else { return nil }
+        return bytes(key)
+    }
+}

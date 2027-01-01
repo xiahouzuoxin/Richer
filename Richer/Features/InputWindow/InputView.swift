@@ -291,6 +291,9 @@ struct InputView: View {
             if draft.utf8.count < 4096 { expandedDraft = false }
             refreshCompletion()
         }
+        .onChange(of: session.materials.items.isEmpty ? nil : session.imagePolicy(viewModel.providerStore), initial:true) { _, policy in
+            if let policy { session.materials.configureImages(vision:policy.vision,writing:policy.writing) }
+        }
         .onChange(of: session.materials.revision) { _, _ in
             guard session.activeRevision != session.materials.revision else { return }
             if !session.running, let id = session.codexOptions.writableFolder, !session.materials.items.contains(where: { $0.id == id }) {

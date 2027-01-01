@@ -1,8 +1,9 @@
 import SwiftUI
 
 struct ActionBarView: View {
-    let recognizedText: String
-    var onAction: (Action) -> Void
+    @State private var recognizedText:String?
+    var recognition:Task<String,Error>
+    var onAction:(Action,String) -> Void
 
     enum Action {
         case refine, translate, dictionary, copy, attach
@@ -16,7 +17,7 @@ struct ActionBarView: View {
                 actionButton(.translate, label: "Translate", systemImage: "globe")
                 actionButton(.refine, label: "Refine", systemImage: "wand.and.stars")
                 actionButton(.dictionary, label: "Dictionary", systemImage: "book")
-                actionButton(.attach, label: "Attach", systemImage: "paperclip")
+                actionButton(.attach, label: "Ask", systemImage: "bubble.left")
                 actionButton(.copy, label: "Copy", systemImage: "doc.on.doc")
             }
         }
@@ -29,6 +30,7 @@ struct ActionBarView: View {
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
         .shadow(radius: 6, y: 2)
+        .task { recognizedText = (try? await recognition.value) ?? "" }
     }
 
     private var previewLine: some View {
@@ -36,7 +38,7 @@ struct ActionBarView: View {
             Image(systemName: "text.viewfinder")
                 .font(.system(size: 11))
                 .foregroundStyle(.tint)
-            Text(recognizedText)
+            Text(recognizedText.map { $0.isEmpty ? String(localized:"No text detected") : $0 } ?? String(localized:"Recognizing text…"))
                 .font(.system(size: 15))
                 .lineLimit(2)
                 .truncationMode(.tail)
@@ -48,12 +50,13 @@ struct ActionBarView: View {
 
     private func actionButton(_ action: Action, label: LocalizedStringKey, systemImage: String) -> some View {
         Button {
-            onAction(action)
+            onAction(action,recognizedText ?? "")
         } label: {
             Label(label, systemImage: systemImage)
                 .font(.system(size: 12, weight: .medium))
                 .frame(minWidth: 60)
         }
+        .disabled(action != .attach && (recognizedText ?? "").isEmpty)
         .buttonStyle(.borderless)
         .controlSize(.regular).padding(.vertical, 4)
     }

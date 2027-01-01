@@ -357,7 +357,7 @@ private struct StreamFixture: LLMClient {
                 let before = now()
                 let parsed = try await MaterialReader.shared.read(
                     Material(name: "fixture-\(i).png", source: .image(data)))
-                guard parsed.text.contains("2026") else { throw TaskIssue("Vision recognition failed") }
+                guard parsed.text.isEmpty, let jpeg = parsed.jpeg, try await OCRService.recognize(jpeg:jpeg).contains("2026") else { throw TaskIssue("Vision recognition failed") }
                 if i == 0 { print("vision_first_ms", now() - before, "footprint_KiB",footprint()) }
                 let document = try await MaterialReader.shared.read(Material.files([pdf])[0])
                 if i == 0 { print("first_PDF_KiB",footprint()) }

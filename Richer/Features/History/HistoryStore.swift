@@ -111,7 +111,7 @@ enum HistoryWriter {
                     previousData = existing?.transcript
                 } else { previousData = nil }
                 let snapshot = try await encode(turns, previous:previousData, digest:checkpoint?.digest, title:title, provider:provider.label, original:original,
-                                                result:result, paths:paths, images:images)
+                                                result:result, paths:paths, images:images, source:chat?.archive?.ownerID == chat?.id ? nil : chat?.archive)
                 guard generation == clearing, existing == nil || (existing?.isDeleted == false && existing?.modelContext != nil),
                       chat == nil || savesChats else { return false }
                 let entry = existing ?? HistoryEntry(id:id, kind:kind, originalText:original,
@@ -126,9 +126,10 @@ enum HistoryWriter {
                 entry.modeOrTargetLang = modeOrTargetLang
                 var additions = snapshot.media
                 for image in entry.images ?? [] {
-                    if additions.removeValue(forKey:image.key) == nil { context.delete(image) }
+                    guard let data = additions.removeValue(forKey:image.key) else { context.delete(image); continue }
+                    if !data.isEmpty, chat?.reindexed.contains(image.key) == true { image.bytes = data }
                 }
-                for (key, bytes) in additions {
+                for (key, bytes) in additions where !bytes.isEmpty {
                     let image = HistoryImage(key:key, bytes:bytes)
                     context.insert(image)
                     image.owner = entry
@@ -160,7 +161,7 @@ enum HistoryWriter {
     }
 
     private nonisolated static func encode(_ turns:[ChatSession.Turn], previous:Data?, digest:SHA256.Digest?, title:String?, provider:String,
-        original:String, result:String, paths:Bool, images:Bool) async throws -> (data:Data?, index:String, media:[String:Data], digest:SHA256.Digest?) {
+        original:String, result:String, paths:Bool, images:Bool, source:HistoryMedia?) async throws -> (data:Data?, index:String, media:[String:Data], digest:SHA256.Digest?) {
         var media = [String:Data]()
         let clean = turns.map { turn in
             var saved = turn
@@ -200,6 +201,12 @@ enum HistoryWriter {
             data = joined
         } else {
             data = clean.isEmpty ? nil : try JSONEncoder().encode(clean)
+        }
+        if let source {
+            for (key,value) in media where value.isEmpty {
+                guard let bytes = source.bytes(key) else { throw TaskIssue("Missing attachment.") }
+                media[key] = bytes
+            }
         }
         return (data, HistoryEntry.index(clean, title:title, provider:provider, original:original, result:result), media, track ? data.map { SHA256.hash(data:$0) } : nil)
     }

@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import ImageIO
 
 enum OCRError: LocalizedError {
     case noText
@@ -15,11 +16,21 @@ actor OCRService {
 
     static func recognize(_ image: CGImage) async throws -> String {
         try Task.checkCancellation()
-        return try await shared.read(image)
+        return try await shared.read { image }
+    }
+
+    // Queued requests keep only compressed bytes until the worker is free.
+    static func recognize(jpeg:Data) async throws -> String {
+        try Task.checkCancellation()
+        return try await shared.read {
+            guard let source = CGImageSourceCreateWithData(jpeg as CFData,nil),
+                  let image = CGImageSourceCreateImageAtIndex(source,0,nil) else { throw DocumentReader.invalid }
+            return image
+        }
     }
 
     // Serialize the entire exchange, including across suspension points.
-    private func read(_ image:CGImage) async throws -> String {
+    private func read(_ decode:@Sendable () throws -> CGImage) async throws -> String {
         if busy { await withCheckedContinuation { waiters.append($0) } }
         busy = true
         retirement?.cancel()
@@ -36,6 +47,7 @@ actor OCRService {
         try Task.checkCancellation()
         // Render once to a bounded sRGB buffer. Encoding TIFF here can retain
         // several additional full-resolution copies in the host process.
+        let image = try decode()
         let width = image.width, height = image.height
         guard width > 0, height > 0, width <= 65536, height <= 65536,
               width * height <= 64 * 1024 * 1024 else { throw TaskIssue("OCR image too large.") }

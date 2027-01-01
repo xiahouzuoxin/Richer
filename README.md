@@ -38,7 +38,7 @@ Ordinary Mac chats send only approval requests still pending after 30 seconds. T
 | Start with | What you can do |
 | --- | --- |
 | Selected text | Translate, refine or look up a word without switching apps. |
-| An image or screenshot | Paste with **⌘V**, capture a region with **⌥⇧S** for OCR, or ask Richer to capture a particular window and explain an error. |
+| An image or screenshot | Paste with **⌘V** or capture a region with **⌥⇧S**. Choose **Ask** immediately or wait for text actions. Open an attachment to send **Image**, **Text** or **Image + text** and edit recognized text. Ask defaults to an image on vision connections. Writing skills, text-only connections and earlier image opt-outs default to text. |
 | A document | Drop in a PDF, presentation or spreadsheet. Ask *When does this agreement renew? Quote the clause.* Click the attachment to choose a range or read the full file. |
 | A project folder | Drop in a trusted folder and ask *Where is the retry policy defined?* Richer searches and reads relevant excerpts on demand. |
 | A question about the web | Ask Richer to compare sources, follow links or work through a page in an isolated browser. Expand **Tool activity** to check the steps. |

@@ -4,6 +4,8 @@ import Foundation
 /// as a completed answer. File contents are supplied by Materials once per request.
 struct ChatSession {
     let id: UUID
+    var archive:HistoryMedia?
+    private(set) var reindexed = Set<String>()
 
     init(id: UUID = UUID(), turns: [Turn] = [], provider: ProviderConfig? = nil) {
         self.id = id
@@ -26,6 +28,7 @@ struct ChatSession {
             prefix[i].agentSession = nil
         }
         var result = ChatSession(turns: prefix, provider:provider)
+        result.archive = archive
         result.efforts = efforts
         return result
     }
@@ -346,6 +349,16 @@ struct ChatSession {
             turns[index].excludeName(slot)
         case .image(let slot):
             guard turns[index].inputs?.indices.contains(slot) == true else { return false }
+            // Resolve shifted slots before changing their persistent keys.
+            guard var inputs = turns[index].inputs else { return false }
+            for j in inputs.indices where j > slot {
+                if inputs[j].data.isEmpty {
+                    guard let data = archive?.bytes(id.uuidString + "/i/\(j)") else { return false }
+                    inputs[j] = .init(data:data,ocrOnly:inputs[j].ocrOnly,localPath:inputs[j].localPath)
+                }
+                reindexed.insert(id.uuidString + "/i/\(j-1)")
+            }
+            turns[index].inputs = inputs
             let savedNames = turns[index].savedImageNames
             if !savedNames.isEmpty {
                 turns[index].imageNames = Array(savedNames)

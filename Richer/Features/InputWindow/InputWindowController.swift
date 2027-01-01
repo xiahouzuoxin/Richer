@@ -301,8 +301,12 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
             if openingStandard { return }
             attachPanel()
         }
-        hosting.layoutSubtreeIfNeeded()
-        if viewModel.standard { restorePosition(viewModel) }
+        // Coalesce detail replacements with AppKit's layout pass. Restoring
+        // an existing scroll anchor still requires a laid-out document.
+        if !viewModel.standard || positions.contains(where:{ $0.id == viewModel.session.chat.id }) {
+            hosting.layoutSubtreeIfNeeded()
+            if viewModel.standard { restorePosition(viewModel) }
+        }
     }
 
     private func attachPanel() {

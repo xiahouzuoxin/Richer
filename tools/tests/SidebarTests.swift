@@ -271,7 +271,16 @@ import SwiftUI
             current.toggleSidebar()
             try await Task.sleep(for:.milliseconds(120))
             precondition(controller.browser.scheduled && list.window === window)
-            controller.browser.scheduled = false
+            func shortcut(_ key:String, _ code:UInt16, _ flags:NSEvent.ModifierFlags = []) -> Bool {
+                window.performKeyEquivalent(with:NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:flags,
+                    timestamp:0,windowNumber:window.windowNumber,context:nil,characters:key,
+                    charactersIgnoringModifiers:key,isARepeat:false,keyCode:code)!)
+            }
+            let requests = controller.browser.scheduleSearchRequest
+            precondition(shortcut("f",3,.command) && controller.browser.scheduleSearchRequest == requests+1)
+            controller.browser.scheduleQuery = "report"
+            precondition(shortcut("\u{1b}",53) && controller.browser.scheduleQuery.isEmpty && controller.browser.scheduled)
+            precondition(shortcut("\u{1b}",53) && !controller.browser.scheduled)
             try await Task.sleep(for:.milliseconds(120))
         }
         print("PASS: Scheduled restores the sidebar before and after navigation without leaving the page")

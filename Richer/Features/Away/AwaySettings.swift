@@ -149,12 +149,26 @@ extension Schedule {
 
 struct ScheduledTasks:View {
     let owner:Coordinator
+
+    // Keep sorting out of search, filter and window resize updates.
+    static func ordered(_ items:[Schedule]) -> [Schedule] {
+        items.sorted { ($0.next ?? .distantFuture) < ($1.next ?? .distantFuture) }
+    }
+
+    var body:some View {
+        ScheduleList(owner:owner,items:Self.ordered(owner.schedules.items))
+    }
+}
+
+struct ScheduleList:View {
+    let owner:Coordinator
+    let items:[Schedule]
     @State private var editing:Schedule?
     @State private var removing:Schedule?
-    @State private var query = ""
+    @FocusState private var searching:Bool
     @State private var filter = Filter.all
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
-    private enum Filter:String, CaseIterable {
+    enum Filter:String, CaseIterable {
         case all = "All", active = "Active", paused = "Paused", completed = "Completed", issues = "Needs attention"
         func matches(_ job:Schedule) -> Bool {
             switch self {
@@ -167,42 +181,59 @@ struct ScheduledTasks:View {
         }
     }
 
-    private var visible:[Schedule] {
+    static func results(_ items:[Schedule], filter:Filter, query:String) -> [Schedule] {
         let search = query.trimmingCharacters(in:.whitespacesAndNewlines)
-        return owner.schedules.items.filter { job in
-            filter.matches(job) && (search.isEmpty || job.displayName.localizedStandardContains(search) || job.prompt.localizedStandardContains(search) ||
-                job.cadence.localizedStandardContains(search))
-        }.sorted { ($0.next ?? .distantFuture) < ($1.next ?? .distantFuture) }
+        if filter == .all && search.isEmpty { return items }
+        return items.filter { job in
+            guard filter.matches(job) else { return false }
+            return search.isEmpty || job.title?.localizedStandardContains(search) == true ||
+                job.prompt.localizedStandardContains(search) || job.cadence.localizedStandardContains(search)
+        }
     }
 
     private var header:some View {
-        HStack(spacing:12) {
-            Button { owner.inputController.browser.scheduled = false } label: {
-                Image(systemName:"chevron.left")
-            }.buttonStyle(.plain).help("Back to chat")
-            Text("Scheduled").font(.title2.weight(.semibold))
-            Spacer(minLength:0)
-            Menu {
-                Picker("Filter",selection:$filter) {
-                    ForEach(Filter.allCases,id:\.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
-                }.pickerStyle(.inline)
-            } label: {
-                Image(systemName:filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-                    .foregroundStyle(filter == .all ? Color.secondary : .accentColor)
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Filter schedules")
-            HStack(spacing:6) {
-                Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search",text:$query).textFieldStyle(.plain)
-                if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain)
-                }
-            }.padding(.horizontal,10).frame(minWidth:75,maxWidth:208,minHeight:29)
-                .overlay(Capsule().stroke(Color.secondary.opacity(0.28)))
-            Button { editing = Schedule(telegram:owner.telegram.defaultScheduleDelivery) } label: {
-                Label("Add",systemImage:"plus").fixedSize().foregroundStyle(palette.editor)
-                    .padding(.horizontal,13).frame(height:30).background(Color.primary,in:Capsule())
-            }.buttonStyle(.plain)
+        @Bindable var browser = owner.inputController.browser
+        return HStack(spacing:10) {
+            if let vm = owner.inputController.viewModel, vm.sidebarHidden {
+                SidebarToggle(model:vm).padding(.leading,InputView.trafficLightClearance)
+            }
+            Text("Scheduled").font(.title3.weight(.semibold)).fixedSize()
+            if !owner.schedules.needsRecovery {
+                Text(items.count,format:.number).monospacedDigit().foregroundStyle(.secondary)
+                Spacer(minLength:0)
+                HStack(spacing:6) {
+                    Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search tasks",text:$browser.scheduleQuery).textFieldStyle(.plain)
+                        .focused($searching)
+                        .onChange(of:browser.scheduleSearchRequest) { searching = true }
+                    if !browser.scheduleQuery.isEmpty {
+                        Button { browser.scheduleQuery = "" } label: { Image(systemName:"xmark.circle.fill") }
+                            .buttonStyle(.plain).help("Clear search")
+                    }
+                }.padding(.horizontal,9).frame(minWidth:64,maxWidth:208,minHeight:27)
+                    .background(Color.secondary.opacity(0.09),in:.rect(cornerRadius:8))
+                Menu {
+                    Picker("Filter",selection:$filter) {
+                        ForEach(Filter.allCases,id:\.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                    }.pickerStyle(.inline)
+                } label: {
+                    HStack(spacing:5) {
+                        Image(systemName:"line.3.horizontal.decrease.circle")
+                        Text(LocalizedStringKey(filter.rawValue))
+                    }.foregroundStyle(filter == .all ? Color.secondary : Color.accentColor)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Filter schedules")
+                Button { editing = Schedule(telegram:owner.telegram.defaultScheduleDelivery) } label: {
+                    Label("Add",systemImage:"plus").fixedSize()
+                        .padding(.horizontal,10).frame(height:27)
+                        .background(Color.accentColor.opacity(0.12),in:.rect(cornerRadius:8))
+                }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
+            } else { Spacer() }
         }
+    }
+
+    private func openHistory(_ run:Schedule.Run) {
+        owner.inputController.browser.scheduled = false
+        owner.returnToChat(run.id)
     }
 
     private func actions(_ item:Schedule) -> some View {
@@ -224,18 +255,12 @@ struct ScheduledTasks:View {
                 }
             }
             if let log = item.history.first {
-                Button("Run history") {
-                    owner.inputController.browser.scheduled = false
-                    owner.returnToChat(log.id)
-                }
+                Button("Run history") { openHistory(log) }
             }
             if item.history.count > 1 {
                 Menu("History") {
                     ForEach(item.history.dropFirst()) { run in
-                        Button(run.date.formatted()) {
-                            owner.inputController.browser.scheduled = false
-                            owner.returnToChat(run.id)
-                        }
+                        Button(run.date.formatted()) { openHistory(run) }
                     }
                 }
             }
@@ -244,75 +269,93 @@ struct ScheduledTasks:View {
         }
     }
 
-    private func row(_ job:Schedule,width:CGFloat) -> some View {
-        HStack(spacing:0) {
-            HStack(spacing:6) {
-                if job.telegram { Image(systemName:"paperplane.fill").font(.caption).foregroundStyle(.secondary) }
-                VStack(alignment:.leading,spacing:3) {
-                    Text(verbatim:job.displayName).lineLimit(1).help(job.prompt)
-                    if let issue = job.issueLabel {
-                        Label(issue,systemImage:"exclamationmark.triangle")
-                            .font(.caption).foregroundStyle(.orange).lineLimit(1).help(issue)
+    private func row(_ job:Schedule, width:CGFloat, compact:Bool) -> some View {
+        let cadence = job.cadence
+        return HStack(spacing:0) {
+            Button {
+                if !job.busy { editing = job }
+                else if let log = job.history.first { openHistory(log) }
+            } label: {
+                HStack(spacing:0) {
+                    VStack(alignment:.leading,spacing:3) {
+                        HStack(spacing:5) {
+                            Text(verbatim:job.displayName).lineLimit(1).help(job.prompt)
+                            if job.telegram { Image(systemName:"paperplane.fill").font(.caption).foregroundStyle(.secondary).help("Telegram") }
+                        }
+                        if compact { Text(cadence).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(cadence) }
+                        if let issue = job.issueLabel {
+                            Label(issue,systemImage:"exclamationmark.triangle")
+                                .font(.caption).foregroundStyle(.orange).lineLimit(1).help(issue)
+                        }
+                    }.padding(.trailing,12).frame(width:width * (compact ? 0.60 : 0.46),alignment:.leading)
+                    Text(job.nextLabel).foregroundStyle(job.busy ? Color.accentColor : Color.secondary).lineLimit(2)
+                        .padding(.trailing,10).frame(width:width * (compact ? 0.40 : 0.28),alignment:.leading)
+                    if !compact {
+                        Text(cadence).foregroundStyle(.secondary).lineLimit(2).help(cadence)
+                            .frame(maxWidth:.infinity,alignment:.leading)
+                    }
+                }.padding(.vertical,8).frame(minHeight:50).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            HStack(spacing:4) {
+                if let log = job.history.first {
+                    InputView.iconButton(systemName:"clock.arrow.circlepath",help:"Run history") { openHistory(log) }
+                }
+                Menu { actions(job) } label: { Image(systemName:"ellipsis") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                    .frame(width:26).help("Task actions")
+            }.frame(width:56,alignment:.trailing)
+        }.contextMenu { actions(job) }
+    }
+
+    private func list(_ jobs:[Schedule]) -> some View {
+        GeometryReader { geo in
+            let width = max(0,geo.size.width - 56)
+            let compact = width < 600
+            VStack(alignment:.leading,spacing:0) {
+                HStack(spacing:0) {
+                    Text("Task").frame(width:width * (compact ? 0.60 : 0.46),alignment:.leading)
+                    Text("Next run").frame(width:width * (compact ? 0.40 : 0.28),alignment:.leading)
+                    if !compact { Text("Repeat") }
+                }.font(.callout).foregroundStyle(.secondary).padding(.bottom,9)
+                Divider()
+                if jobs.isEmpty {
+                    if items.isEmpty {
+                        ContentUnavailableView("No scheduled tasks",systemImage:"clock",
+                            description:Text("Click Add or type /schedule in a chat."))
+                    } else {
+                        ContentUnavailableView {
+                            Label("No matching tasks",systemImage:"magnifyingglass")
+                        } actions: {
+                            Button("Clear filters") { owner.inputController.browser.scheduleQuery = ""; filter = .all }
+                        }
+                    }
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing:0) {
+                            ForEach(jobs) { job in
+                                row(job,width:width,compact:compact)
+                                palette.rule.frame(height:1)
+                            }
+                        }
                     }
                 }
-            }.padding(.trailing,12).frame(width:width * 0.45,alignment:.leading)
-            Text(job.nextLabel).foregroundStyle(.secondary).lineLimit(2)
-                .padding(.trailing,10).frame(width:width * 0.28,alignment:.leading)
-            Text(job.cadence).foregroundStyle(.secondary).lineLimit(2).help(job.cadence)
-                .frame(maxWidth:.infinity,alignment:.leading)
-        }.frame(minHeight:52).contentShape(Rectangle()).onTapGesture { if !job.busy { editing = job } }
-        .contextMenu { actions(job) }
+            }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+        }
     }
 
     var body:some View {
         VStack(spacing:0) {
-            HStack(spacing:8) {
-                if let vm = owner.inputController.viewModel, vm.sidebarHidden {
-                    SidebarToggle(model:vm)
-                        .padding(.leading,InputView.trafficLightClearance)
-                }
-                header.disabled(owner.schedules.needsRecovery)
-            }.padding(.bottom,22)
+            header.padding(.bottom,18)
             if owner.schedules.needsRecovery {
                 Label("Cannot read schedules. Existing data is protected.",systemImage:"exclamationmark.triangle")
                 if owner.schedules.recoveryAvailable {
                     Button("Restore backup with all tasks paused") { owner.schedules.recover() }
                 }
+                Spacer()
             } else {
-                GeometryReader { geo in
-                    let width = max(0,geo.size.width - 30)
-                    let jobs = visible
-                    VStack(alignment:.leading,spacing:0) {
-                        HStack(spacing:0) {
-                            Text("Task").frame(width:width * 0.45,alignment:.leading)
-                            Text("Next run").frame(width:width * 0.28,alignment:.leading)
-                            Text("Scheduled")
-                        }.font(.callout).foregroundStyle(.secondary).padding(.bottom,10)
-                        Divider()
-                        if jobs.isEmpty {
-                            if owner.schedules.items.isEmpty {
-                                ContentUnavailableView("No scheduled tasks",systemImage:"clock",
-                                    description:Text("Click Add or type /schedule in a chat."))
-                            } else { ContentUnavailableView("No matching tasks",systemImage:"magnifyingglass") }
-                        } else {
-                            ScrollView {
-                                LazyVStack(spacing:0) {
-                                    ForEach(jobs) { job in
-                                        HStack(spacing:0) {
-                                            row(job,width:width)
-                                            Menu { actions(job) } label: { Image(systemName:"ellipsis") }
-                                                .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                                                .frame(width:30).help("Task actions")
-                                        }
-                                        palette.rule.frame(height:1)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                list(Self.results(items,filter:filter,query:owner.inputController.browser.scheduleQuery))
             }
-        }.padding(.horizontal,22).padding(.top,16 + (owner.inputController.viewModel?.toolbarInset ?? 0))
+        }.padding(.horizontal,20).padding(.top,6 + (owner.inputController.viewModel?.toolbarInset ?? 0))
         .frame(maxWidth:.infinity,maxHeight:.infinity).background(palette.editor)
         .sheet(item:$editing) { job in ScheduleEditor(owner:owner,item:job) }
         .confirmationDialog("Delete schedule?",isPresented:Binding(get:{ removing != nil },set:{ if !$0 { removing = nil } }),presenting:removing) { job in

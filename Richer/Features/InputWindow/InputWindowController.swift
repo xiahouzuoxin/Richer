@@ -28,7 +28,11 @@ enum FloatingPlacement {
     var searchRequest = 0
     var searchText = ""
     var current: InputViewModel?
-    var scheduled = false
+    var scheduleSearchRequest = 0
+    var scheduleQuery = ""
+    var scheduled = false {
+        didSet { if !scheduled && !scheduleQuery.isEmpty { scheduleQuery = "" } }
+    }
     var selected: UUID? { scheduled ? nil : current?.session.chat.id }
 }
 
@@ -76,6 +80,16 @@ final class ChatWindow: NSWindow, ChatEditorWindow {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased()
         if attachedSheet == nil {
+            if let browser = owner?.browser, browser.scheduled,
+               (firstResponder as? NSTextView)?.hasMarkedText() != true {
+                if flags == .command && key == "f" { browser.scheduleSearchRequest += 1; return true }
+                if flags.isEmpty && event.keyCode == 53 {
+                    if event.isARepeat { return true }
+                    if !browser.scheduleQuery.isEmpty { browser.scheduleQuery = "" }
+                    else { browser.scheduled = false }
+                    return true
+                }
+            }
             if ChatZoom.handle(event, in: self) || commandAnchor?.handle(event) == true { return true }
             if flags == .command && key == "n" { owner?.viewModel?.newTask?(); return true }
             if flags == .command && key == "w" { performClose(nil); return true }

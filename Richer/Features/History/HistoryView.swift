@@ -353,9 +353,7 @@ struct SessionSidebar: View {
             }.buttonStyle(.plain).padding(.horizontal,14).padding(.vertical,compact ? 9 : 14)
         }
         .background {
-            if palette == .mist {
-                RicherSurface(tint:palette.sidebar,override:0.42).ignoresSafeArea()
-            } else { palette.navigation }
+            ChatSurface(palette:palette,region:.sidebar).ignoresSafeArea()
         }
         .overlay(alignment:.trailing) {
             palette.rule.frame(width:1 / displayScale).allowsHitTesting(false)

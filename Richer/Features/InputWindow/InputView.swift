@@ -119,8 +119,10 @@ struct InputView: View {
             } else { chatContent }
         }
         .background {
-            if palette == .mist {
-                RicherSurface(override:viewModel.standard ? 0 : 0.31).ignoresSafeArea()
+            if viewModel.standard {
+                Color(nsColor:palette.background).ignoresSafeArea()
+            } else {
+                ChatSurface(palette:palette,region:.panel).ignoresSafeArea()
             }
         }
         .onChange(of: session.running) { wasRunning, running in

@@ -138,6 +138,8 @@
     "Older completed temporary chats above the new limit will be discarded. This cannot be undone.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "超出新上限的已完成临时会话将按最近使用时间从旧到新清除。此操作无法撤销。"}}}},
     "Apply": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "应用"}}}},
     "This chat was deleted or has expired.": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"此会话已删除或已过期。"}}}},
+    "Glass effect": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "毛玻璃效果"}}}},
+    "Softens the background of active sidebars and floating windows. Linen stays solid.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "为当前窗口的侧栏和浮窗添加背景模糊。亚麻主题始终保持实色。"}}}},
     "Porcelain": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "瓷白"}}}},
     "Graphite": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "石墨"}}}},
     "Linen": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "亚麻"}}}},

@@ -29,6 +29,44 @@ import KeyboardShortcuts
         let suite = "hotkeys." + UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
         defer { prefs.removePersistentDomain(forName:suite) }
+        let glass = AppStorage(wrappedValue:true,ChatGlass.key,store:prefs)
+        precondition(glass.wrappedValue)
+        glass.wrappedValue = false
+        precondition(!AppStorage(wrappedValue:true,ChatGlass.key,store:prefs).wrappedValue)
+        for palette in RicherPalette.allCases {
+            for flags in 0..<16 {
+                let allowed = ChatGlass.allowed(palette, enabled:flags & 1 != 0, lowPower:flags & 2 != 0,
+                    reduced:flags & 4 != 0, highContrast:flags & 8 != 0)
+                precondition(allowed == (palette != .linen && flags == 1))
+            }
+        }
+        func layers(_ view:NSView) -> Int {
+            if let effect = view as? NSVisualEffectView, effect.blendingMode == .behindWindow,
+               effect.material == .popover { return 1 }
+            return view.subviews.reduce(0) { $0 + layers($1) }
+        }
+        for sidebar in [true,false] {
+            let region:ChatGlass.Region = sidebar ? .sidebar : .panel
+            let strengths = RicherPalette.allCases.map { $0.glassStrength(sidebar:sidebar) }
+            precondition(strengths[2] == 0 && strengths[0] > 0 && strengths[0] < strengths[1] &&
+                         strengths[1] < strengths[3] && strengths[3] < 1)
+            let window:NSWindow = sidebar ? chat : floating
+            for palette in RicherPalette.allCases {
+                let root = NSHostingView(rootView:ChatSurface(palette:palette,region:region)
+                    .frame(width:400,height:240))
+                window.contentView = root
+                for state:ChatGlass.Region? in [region,nil,region,nil] {
+                    ChatGlass.shared.update(state)
+                    try await Task.sleep(for:.milliseconds(55))
+                    root.layoutSubtreeIfNeeded()
+                    let count = layers(root)
+                    precondition(count <= 1)
+                    if state == nil || palette == .linen { precondition(count == 0) }
+                    else if !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency { precondition(count == 1) }
+                }
+            }
+        }
+        print("PASS: four themes, glass preference, power and accessibility policy, native layer removal")
         let layout = AppStorage(wrappedValue: AppAppearance.compactByDefault, AppAppearance.compactKey, store: prefs)
         precondition(layout.wrappedValue && EnvironmentValues().compactTranscript)
         layout.wrappedValue = false

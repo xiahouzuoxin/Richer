@@ -105,6 +105,15 @@ enum RicherPalette: String, CaseIterable {
             ? NSColor(srgbRed:0.045,green:0.05,blue:0.075,alpha:1)
             : NSColor(srgbRed:0.145,green:0.155,blue:0.21,alpha:1)
     }
+    // Fraction of the native material visible through the theme tint.
+    func glassStrength(sidebar:Bool) -> Double {
+        switch self {
+        case .porcelain: sidebar ? 0.30 : 0.22
+        case .graphite: sidebar ? 0.46 : 0.32
+        case .linen: 0
+        case .mist: sidebar ? 0.72 : 0.58
+        }
+    }
     var corner: CGFloat { self == .graphite ? 9 : self == .linen ? 3 : self == .mist ? 21 : 16 }
     var editor: Color { Color(nsColor:paint.editor) }
     var heading: Color { Color(nsColor:paint.ink).opacity(0.74) }
@@ -112,10 +121,61 @@ enum RicherPalette: String, CaseIterable {
     var rule: Color { Color(nsColor:paint.ink).opacity(0.075) }
 }
 
+// Only the key chat window can own a material. Keep window backing and
+// SwiftUI in sync on focus, power and accessibility changes without polling.
+@MainActor @Observable final class ChatGlass {
+    static let key = "richer.glass"
+    static let shared = ChatGlass()
+    enum Region { case sidebar, panel }
+    private(set) var region:Region?
+
+    nonisolated static func allowed(_ palette:RicherPalette, enabled:Bool, lowPower:Bool,
+                                    reduced:Bool, highContrast:Bool) -> Bool {
+        enabled && palette != .linen && !lowPower && !reduced && !highContrast
+    }
+
+    private init() {
+        let center = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            center.addObserver(forName:name,object:nil,queue:.main) { note in
+                MainActor.assumeIsolated {
+                    guard let window = note.object as? NSWindow, window is ChatWindow || window is InputPanel else { return }
+                    AppAppearance.refresh()
+                }
+            }
+        }
+        let refresh:@Sendable (Notification) -> Void = { _ in
+            MainActor.assumeIsolated { AppAppearance.refresh() }
+        }
+        center.addObserver(forName:.NSProcessInfoPowerStateDidChange,object:nil,queue:.main,using:refresh)
+        NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object:nil,queue:.main,using:refresh)
+    }
+
+    func update(_ value:Region?) {
+        if region != value { region = value }
+    }
+}
+
 enum AppAppearance {
     @MainActor private static let surfaces = NSHashTable<NSWindow>.weakObjects()
     @MainActor static func recolor(_ palette:RicherPalette) {
-        for window in surfaces.allObjects { setBacking(window,palette) }
+        let workspace = NSWorkspace.shared
+        let allowed = ChatGlass.allowed(palette,
+            enabled:UserDefaults.standard.object(forKey:ChatGlass.key) as? Bool ?? true,
+            lowPower:ProcessInfo.processInfo.isLowPowerModeEnabled,
+            reduced:workspace.accessibilityDisplayShouldReduceTransparency,
+            highContrast:workspace.accessibilityDisplayShouldIncreaseContrast)
+        var region:ChatGlass.Region?
+        for window in surfaces.allObjects {
+            let glass = allowed && window.isKeyWindow && (window is ChatWindow || window is InputPanel)
+            if glass { region = window is ChatWindow ? .sidebar : .panel }
+            setBacking(window,palette,translucent:glass)
+        }
+        ChatGlass.shared.update(region)
+    }
+    @MainActor static func refresh() {
+        recolor(RicherPalette(rawValue:UserDefaults.standard.string(forKey:RicherPalette.key) ?? "") ?? .porcelain)
     }
     static let compactKey = "richer.compact"
     static let compactByDefault = true
@@ -129,13 +189,13 @@ enum AppAppearance {
             NSColor(srgbRed:0.988,green:0.988,blue:0.992,alpha:1)
     }
 
-    @MainActor private static func setBacking(_ window:NSWindow,_ palette:RicherPalette) {
-        let translucent = palette == .mist && (window is InputPanel || window is ChatWindow)
+    @MainActor private static func setBacking(_ window:NSWindow,_ palette:RicherPalette, translucent:Bool = false) {
         window.isOpaque = !translucent
         window.backgroundColor = translucent ? .clear : palette.background
     }
 
     @MainActor static func applySolidBackground(to window: NSWindow) {
+        _ = ChatGlass.shared
         surfaces.add(window)
         setBacking(window, RicherPalette(rawValue:UserDefaults.standard.string(forKey:RicherPalette.key) ?? "") ?? .porcelain)
     }
@@ -207,17 +267,29 @@ extension View {
     }
 }
 
+struct ChatSurface: View {
+    let palette:RicherPalette
+    let region:ChatGlass.Region
+    var body:some View {
+        let sidebar = region == .sidebar
+        let strength = ChatGlass.shared.region == region ? palette.glassStrength(sidebar:sidebar) : 0
+        RicherSurface(tint:sidebar ? palette.navigation : Color(nsColor:palette.background), override:strength,
+                      darkMaterial:sidebar && palette == .graphite)
+    }
+}
+
 struct RicherSurface: View {
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
     var tint: Color? = nil
     var override: Double? = nil
+    var darkMaterial = false
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduced
     var body: some View {
         let strength = AppAppearance.transparency(override ?? 0, reduced: reduced || contrast == .increased)
         let color = tint ?? Color(nsColor:palette.background)
         if strength > 0 {
-            color.opacity(1 - strength).background(Backdrop()).allowsHitTesting(false)
+            color.opacity(1 - strength).background(Backdrop(dark:darkMaterial)).allowsHitTesting(false)
         } else {
             color.allowsHitTesting(false)
         }
@@ -226,6 +298,7 @@ struct RicherSurface: View {
 
 // Vary the solid fill above a single native blur. Never fade text or controls.
 private struct Backdrop: NSViewRepresentable {
+    let dark:Bool
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = .popover
@@ -233,7 +306,9 @@ private struct Backdrop: NSViewRepresentable {
         view.state = .followsWindowActiveState
         return view
     }
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.appearance = dark ? NSAppearance(named:.darkAqua) : nil
+    }
 }
 
 struct ComposerSurface: View {

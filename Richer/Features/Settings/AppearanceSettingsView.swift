@@ -4,6 +4,7 @@ struct AppearanceSettingsView: View {
     @AppStorage("richer.theme") private var theme = "system"
     @AppStorage("richer.accent") private var accent = AccentChoice.automatic
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
+    @AppStorage(ChatGlass.key) private var glass = true
     @AppStorage(AppAppearance.compactKey) private var compact = AppAppearance.compactByDefault
     @AppStorage(InterfaceSize.key) private var interface = InterfaceSize.standard
     @AppStorage(ChatText.sizeKey) private var customSize: Int?
@@ -41,6 +42,13 @@ struct AppearanceSettingsView: View {
                     Text("Dark").tag("dark")
                 }.pickerStyle(.segmented)
                     .onChange(of:theme) { _, value in AppAppearance.apply(value) }
+                Toggle(isOn:$glass) {
+                    VStack(alignment:.leading,spacing:2) {
+                        Text("Glass effect")
+                        Text("Softens the background of active sidebars and floating windows. Linen stays solid.")
+                            .interfaceFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    }
+                }.onChange(of:glass) { _,_ in AppAppearance.refresh() }
                 Picker("Accent color", selection:$accent) {
                     ForEach(AccentChoice.allCases,id:\.self) { choice in
                         Text(choice.title).tag(choice)
@@ -51,6 +59,7 @@ struct AppearanceSettingsView: View {
                     theme = "system"
                     accent = .automatic
                     palette = .porcelain
+                    glass = true
                     compact = AppAppearance.compactByDefault
                     interface = .standard
                     customSize = nil

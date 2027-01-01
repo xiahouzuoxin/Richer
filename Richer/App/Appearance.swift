@@ -125,6 +125,7 @@ enum RicherPalette: String, CaseIterable {
 // SwiftUI in sync on focus, power and accessibility changes without polling.
 @MainActor @Observable final class ChatGlass {
     static let key = "richer.glass"
+    static let enabledByDefault = false
     static let shared = ChatGlass()
     enum Region { case sidebar, panel }
     private(set) var region:Region?
@@ -162,7 +163,7 @@ enum AppAppearance {
     @MainActor static func recolor(_ palette:RicherPalette) {
         let workspace = NSWorkspace.shared
         let allowed = ChatGlass.allowed(palette,
-            enabled:UserDefaults.standard.object(forKey:ChatGlass.key) as? Bool ?? true,
+            enabled:UserDefaults.standard.object(forKey:ChatGlass.key) as? Bool ?? ChatGlass.enabledByDefault,
             lowPower:ProcessInfo.processInfo.isLowPowerModeEnabled,
             reduced:workspace.accessibilityDisplayShouldReduceTransparency,
             highContrast:workspace.accessibilityDisplayShouldIncreaseContrast)

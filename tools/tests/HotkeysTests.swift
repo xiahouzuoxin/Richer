@@ -29,10 +29,14 @@ import KeyboardShortcuts
         let suite = "hotkeys." + UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
         defer { prefs.removePersistentDomain(forName:suite) }
-        let glass = AppStorage(wrappedValue:true,ChatGlass.key,store:prefs)
-        precondition(glass.wrappedValue)
-        glass.wrappedValue = false
-        precondition(!AppStorage(wrappedValue:true,ChatGlass.key,store:prefs).wrappedValue)
+        func glassSetting() -> AppStorage<Bool> {
+            AppStorage(wrappedValue:ChatGlass.enabledByDefault,ChatGlass.key,store:prefs)
+        }
+        precondition(!glassSetting().wrappedValue)
+        glassSetting().wrappedValue = true
+        precondition(glassSetting().wrappedValue)
+        glassSetting().wrappedValue = ChatGlass.enabledByDefault
+        precondition(!glassSetting().wrappedValue)
         for palette in RicherPalette.allCases {
             for flags in 0..<16 {
                 let allowed = ChatGlass.allowed(palette, enabled:flags & 1 != 0, lowPower:flags & 2 != 0,

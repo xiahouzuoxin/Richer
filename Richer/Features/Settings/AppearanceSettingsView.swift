@@ -3,7 +3,7 @@ import SwiftUI
 struct AppearanceSettingsView: View {
     @AppStorage("richer.theme") private var theme = "system"
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
-    @AppStorage(ChatGlass.key) private var glass = true
+    @AppStorage(ChatGlass.key) private var glass = ChatGlass.enabledByDefault
     @AppStorage(AppAppearance.compactKey) private var compact = AppAppearance.compactByDefault
     @AppStorage(InterfaceSize.key) private var interface = InterfaceSize.standard
     @AppStorage(ChatText.sizeKey) private var customSize: Int?
@@ -52,7 +52,7 @@ struct AppearanceSettingsView: View {
                 Button("Restore appearance defaults") {
                     theme = "system"
                     palette = .porcelain
-                    glass = true
+                    glass = ChatGlass.enabledByDefault
                     compact = AppAppearance.compactByDefault
                     interface = .standard
                     customSize = nil

@@ -22,6 +22,8 @@ private struct StreamFixture: LLMClient {
 
 @main @MainActor final class NativeBench: NSObject, NSApplicationDelegate {
     static func main() {
+        // Record the launch-time mode before clearing it for child processes.
+        print("space_efficient",ProcessInfo.processInfo.environment["MallocSpaceEfficient"] == "1")
         unsetenv("MallocSpaceEfficient")
         let app = NSApplication.shared
         let delegate = NativeBench()
@@ -266,7 +268,7 @@ private struct StreamFixture: LLMClient {
     func run() async throws {
         if CommandLine.arguments.contains("--hidden") {
             let flags = Set(CommandLine.arguments)
-            guard !flags.isDisjoint(with:["--local-history","--pipeline","--workloads","--prepare-only","--transcript"]) else { throw TaskIssue("Unsupported hidden workload") }
+            guard !flags.isDisjoint(with:["--local-history","--pipeline","--workloads","--prepare-only","--transcript","--quiet"]) else { throw TaskIssue("Unsupported hidden workload") }
         }
         if CommandLine.arguments.contains("--pipeline") { try await pipeline(); return }
         if CommandLine.arguments.contains("--workloads") { try workloads(); return }
@@ -281,6 +283,10 @@ private struct StreamFixture: LLMClient {
                 keychainKeyId: nil))
         let container = try ModelContainer(
             for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        if CommandLine.arguments.contains("--quiet") {
+            try await quiet(store,preferences,container)
+            return
+        }
         if CommandLine.arguments.contains("--prepare-only") {
             try await prepareOnly(store,preferences,container)
             return
@@ -702,7 +708,11 @@ private struct StreamFixture: LLMClient {
         print("initial_text_views",visibleTables)
         guard visibleTables < 12 else { throw TaskIssue("All historical tables mounted") }
         // Sample only the synthetic answer area. No snapshots leave memory.
+        // A retina bitmap itself leaves several MiB of idle allocator pages.
+        // Measure without those allocations separately from the visual assertions.
+        let layoutOnly = hidden && CommandLine.arguments.contains("--layout-only")
         func checkVisible(_ view: NSScrollView) throws {
+            if layoutOnly { root.layoutSubtreeIfNeeded(); return }
             let rect = root.convert(view.bounds, from: view).insetBy(dx: 24, dy: 20)
             guard let image = root.bitmapImageRepForCachingDisplay(in: rect) else {
                 throw TaskIssue("Missing transcript bitmap")
@@ -851,10 +861,78 @@ private struct StreamFixture: LLMClient {
         }
         precondition(!hidden || !window.isVisible)
         live.session.running = false
-        print("PASS: long transcript and streaming tables stay visible while scrolling")
+        print(layoutOnly ? "Layout only, bitmap checks skipped" : "PASS: long transcript and streaming tables stay visible while scrolling")
         try await Task.sleep(for:.seconds(2))
         let start = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
         try await Task.sleep(for:.seconds(3))
         print("idle_cpu_percent",Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)-start)/3e7,"footprint_KiB",footprint())
+    }
+}
+
+// --hidden --quiet [--tg] [--many] [-richer.palette mist]
+// Exercise the real 50 s long poll without touching the user's bot or network.
+// Each of two 51 s observation windows covers one empty poll completion.
+private final class QuietBot:URLProtocol {
+    static let lock = NSLock()
+    static var calls = 0
+    override class func canInit(with request:URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request:URLRequest) -> URLRequest { request }
+    override func stopLoading() { work?.cancel() }
+    private var work:DispatchWorkItem?
+    override func startLoading() {
+        precondition(request.url?.lastPathComponent == "getUpdates")
+        Self.lock.withLock { Self.calls += 1 }
+        let block = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:200,httpVersion:nil,headerFields:nil)!,cacheStoragePolicy:.notAllowed)
+            client?.urlProtocol(self,didLoad:Data("{\"ok\":true,\"result\":[]}".utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        work = block
+        DispatchQueue.global().asyncAfter(deadline:.now()+50, execute:block)
+    }
+}
+extension NativeBench {
+    func quiet(_ store:ProviderStore,_ preferences:UserDefaults,_ db:ModelContainer) async throws {
+        let flags = CommandLine.arguments
+        let tg = flags.contains("--tg")
+        preferences.set(tg,forKey:"tg.enabled")
+        preferences.set("7",forKey:"tg.user")
+        let count = flags.contains("--many") ? 100 : 0
+        let jobs = (0..<count).map { _ in Schedule(prompt:"unused",next:.now.addingTimeInterval(7200)) }
+        preferences.set(try JSONEncoder().encode(jobs),forKey:"richer.schedules.v1")
+        let c = Coordinator(providerStore:store,defaults:preferences)
+        c.modelContainer = db
+        c.schedules.tick()
+        precondition(c.schedules.items.count == count)
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [QuietBot.self]
+        let task = Task { if tg { await c.telegram.listen(BotAPI("mock",config:cfg)) } }
+        defer { task.cancel(); c.stop() }
+        let vm = InputViewModel(providerStore:store,library:c.skills,toolDefaults:preferences)
+        c.inputController.prepare(viewModel:vm,modelContainer:db,openingStandard:true,onOpenHistory:{})
+        c.inputController.attachWorkspace()
+        c.inputController.window!.contentView?.layoutSubtreeIfNeeded()
+        precondition(!c.inputController.window!.isVisible)
+        func usage() -> rusage_info_v6 {
+            var info = rusage_info_v6()
+            let rc = withUnsafeMutablePointer(to:&info) { p in
+                p.withMemoryRebound(to:rusage_info_t?.self, capacity:1) { proc_pid_rusage(getpid(),RUSAGE_INFO_V6,$0) }
+            }
+            precondition(rc == 0)
+            return info
+        }
+        try await Task.sleep(for:.seconds(4))
+        for cycle in 1...2 {
+            let start = now(), cpu = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID), a = usage()
+            try await Task.sleep(for:.seconds(51))
+            let b = usage(), dt = now() - start
+            let elapsedCPU = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - cpu
+            let polls = QuietBot.lock.withLock { QuietBot.calls }
+            guard polls == (tg ? cycle+1 : 0) else { throw TaskIssue("Unexpected poll count during idle sample") }
+            print("jobs",count,"tg",tg,"polls",polls,"cpu_pct",Double(elapsedCPU)/1e4/dt,
+                  "mW",Double(b.ri_energy_nj-a.ri_energy_nj)/1e3/dt,
+                  "wakes",b.ri_interrupt_wkups-a.ri_interrupt_wkups,"KiB",footprint())
+        }
     }
 }

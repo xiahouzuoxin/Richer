@@ -5,6 +5,14 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct SidebarToggle: View {
+    let model: InputViewModel
+
+    var body: some View {
+        InputView.iconButton(systemName:"sidebar.left",help:"Toggle sidebar",action:model.toggleSidebar)
+    }
+}
+
 struct InputView: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
@@ -638,17 +646,18 @@ struct InputView: View {
     }
 
     static let toolbarHeight: CGFloat = 26
+    static let trafficLightClearance: CGFloat = 68
 
     private var topToolbar: some View {
         @Bindable var session = session
         return HStack(spacing: 8) {
             if viewModel.standard && viewModel.sidebarHidden {
                 // Keep the native stoplights and their hit regions clear.
-                Color.clear.frame(width:68,height:1).allowsHitTesting(false)
+                Color.clear.frame(width:Self.trafficLightClearance,height:1).allowsHitTesting(false)
                 Self.iconButton(systemName:"square.and.pencil",help:"New task") {
                     if let newTask = viewModel.newTask { newTask() } else { viewModel.resetForFreshInput() }
                 }.disabled(pendingDrops > 0 || viewModel.isRecording)
-                Self.iconButton(systemName: "sidebar.left", help: "Toggle sidebar", action: viewModel.toggleSidebar)
+                SidebarToggle(model:viewModel)
             }
             Text(hasResult ? session.lastSkill?.displayName ?? "Richer" : "Richer")
                 .font(interface.toolbarTitle).lineLimit(1)

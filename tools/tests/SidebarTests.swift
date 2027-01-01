@@ -256,6 +256,26 @@ import SwiftUI
         try verifyHitArea()
         print("PASS: first question and attachment titles, collapse and restore full chat width")
 
+        controller.viewModel?.pluginHost = c
+        for alreadyHidden in [false,true] {
+            if alreadyHidden { controller.toggleSidebar() }
+            controller.browser.scheduled = true
+            try await Task.sleep(for:.milliseconds(120))
+            if !alreadyHidden {
+                controller.toggleSidebar()
+            }
+            try await Task.sleep(for:.milliseconds(120))
+            root.layoutSubtreeIfNeeded()
+            guard let current = controller.viewModel, current.sidebarHidden,
+                  list.window == nil, controller.browser.scheduled else { throw TaskIssue("Scheduled lost collapsed state") }
+            current.toggleSidebar()
+            try await Task.sleep(for:.milliseconds(120))
+            precondition(controller.browser.scheduled && list.window === window)
+            controller.browser.scheduled = false
+            try await Task.sleep(for:.milliseconds(120))
+        }
+        print("PASS: Scheduled restores the sidebar before and after navigation without leaving the page")
+
         let center = window.frame.height - zoom.convert(zoom.bounds, to: nil).midY
         guard let inset = controller.viewModel?.toolbarInset,
               abs(center - inset - InputView.toolbarHeight / 2) <= 0.5 else {

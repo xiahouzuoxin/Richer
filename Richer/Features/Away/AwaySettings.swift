@@ -266,8 +266,13 @@ struct ScheduledTasks:View {
 
     var body:some View {
         VStack(spacing:0) {
-            header.padding(.bottom,22)
-                .disabled(owner.schedules.needsRecovery)
+            HStack(spacing:8) {
+                if let vm = owner.inputController.viewModel, vm.sidebarHidden {
+                    SidebarToggle(model:vm)
+                        .padding(.leading,InputView.trafficLightClearance)
+                }
+                header.disabled(owner.schedules.needsRecovery)
+            }.padding(.bottom,22)
             if owner.schedules.needsRecovery {
                 Label("Cannot read schedules. Existing data is protected.",systemImage:"exclamationmark.triangle")
                 if owner.schedules.recoveryAvailable {

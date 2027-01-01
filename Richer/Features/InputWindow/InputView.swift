@@ -654,9 +654,6 @@ struct InputView: View {
             if viewModel.standard && viewModel.sidebarHidden {
                 // Keep the native stoplights and their hit regions clear.
                 Color.clear.frame(width:Self.trafficLightClearance,height:1).allowsHitTesting(false)
-                Self.iconButton(systemName:"square.and.pencil",help:"New task") {
-                    if let newTask = viewModel.newTask { newTask() } else { viewModel.resetForFreshInput() }
-                }.disabled(pendingDrops > 0 || viewModel.isRecording)
                 SidebarToggle(model:viewModel)
             }
             Text(hasResult ? session.lastSkill?.displayName ?? "Richer" : "Richer")
@@ -1185,10 +1182,8 @@ struct WindowControls: View, Equatable {
     var body: some View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
-                if !viewModel.standard {
-                    InputView.iconButton(systemName: "square.and.pencil", help: "New task") {
-                        if let newTask = viewModel.newTask { newTask() } else { viewModel.resetForFreshInput() }
-                    }
+                InputView.iconButton(systemName: "square.and.pencil", help: "New task") {
+                    if let newTask = viewModel.newTask { newTask() } else { viewModel.resetForFreshInput() }
                 }
                 InputView.iconButton(systemName: "chevron.left", help: "Previous task", enabled: viewModel.previousTask != nil) {
                     viewModel.previousTask?()

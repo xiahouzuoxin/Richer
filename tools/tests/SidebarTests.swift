@@ -176,7 +176,7 @@ import SwiftUI
         print("PASS: chat zoom follows interface, respects bounds, shortcuts and reset")
         let lights = zoom.convert(zoom.bounds,to:root)
         guard lights.maxX < 84, !window.isVisible else { throw TaskIssue("Window buttons overlap toolbar") }
-        for point in [sidebar.frame.maxX - 56, sidebar.frame.maxX - 25, root.bounds.width - 28] {
+        for point in [sidebar.frame.maxX - 25, root.bounds.width - 164, root.bounds.width - 28] {
             let target = NSPoint(x:point,y:root.bounds.height - 19)
             guard let hit = titleFrame.hitTest(root.convert(target,to:titleFrame)), hit.isDescendant(of:root) else {
                 throw TaskIssue("Window title intercepts chat control")

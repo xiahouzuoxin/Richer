@@ -247,9 +247,6 @@ struct SessionSidebar: View {
         VStack(spacing: 0) {
             HStack(spacing:6) {
                 Spacer(minLength:78)
-                InputView.iconButton(systemName:"square.and.pencil",help:"New task") {
-                    coordinator.openInputWindow()
-                }.disabled(state.current?.isRecording == true)
                 if let current = state.current { SidebarToggle(model:current) }
             }.frame(height: InputView.toolbarHeight).padding(.horizontal,12)
                 .padding(.top,state.current?.toolbarInset ?? 3).padding(.bottom,compact ? 9 : 13)

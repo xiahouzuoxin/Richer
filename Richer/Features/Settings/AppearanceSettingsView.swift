@@ -2,7 +2,6 @@ import SwiftUI
 
 struct AppearanceSettingsView: View {
     @AppStorage("richer.theme") private var theme = "system"
-    @AppStorage("richer.accent") private var accent = AccentChoice.automatic
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
     @AppStorage(ChatGlass.key) private var glass = true
     @AppStorage(AppAppearance.compactKey) private var compact = AppAppearance.compactByDefault
@@ -49,15 +48,9 @@ struct AppearanceSettingsView: View {
                             .interfaceFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
                 }.onChange(of:glass) { _,_ in AppAppearance.refresh() }
-                Picker("Accent color", selection:$accent) {
-                    ForEach(AccentChoice.allCases,id:\.self) { choice in
-                        Text(choice.title).tag(choice)
-                    }
-                }
                 Toggle("Compact chat layout",isOn:$compact)
                 Button("Restore appearance defaults") {
                     theme = "system"
-                    accent = .automatic
                     palette = .porcelain
                     glass = true
                     compact = AppAppearance.compactByDefault

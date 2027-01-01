@@ -1421,7 +1421,6 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await snapshot("appearance", SettingsScene(initial: .appearance).defaultAppStorage(uiDefaults), 930, 640)
             uiDefaults.removeObject(forKey: AppAppearance.compactKey)
             precondition(EnvironmentValues().compactTranscript && AppAppearance.compactByDefault)
-            uiDefaults.set("violet",forKey:"richer.accent")
             let compactVM = InputViewModel(providerStore:fixture,library:SkillLibrary())
             compactVM.inputText = "Summarize this note"
             try await snapshot("compact", InputView(viewModel:compactVM,onPinChanged:{ _ in },onOpenHistory:{})
@@ -1430,7 +1429,6 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await snapshot("spacious", InputView(viewModel:compactVM,onPinChanged:{ _ in },onOpenHistory:{})
                 .defaultAppStorage(uiDefaults),560,210)
             uiDefaults.removeObject(forKey: AppAppearance.compactKey)
-            uiDefaults.removeObject(forKey:"richer.accent")
             uiDefaults.set(false, forKey: "richer.caption.follows")
             uiDefaults.set(0x061531, forKey: "richer.caption.background")
             uiDefaults.set(0xFFDE96, forKey: "richer.caption.text")

@@ -228,9 +228,39 @@ private final class BotFixture:URLProtocol {
         let turn = ChatSession.Turn(id:UUID(),question:"private",attachments:["private"],skill:"Ask",skillID:"free",
                                     model:"test",target:"",notes:"private",answer:"</div><script>x</script>&")
         var copy = ChatExcerpt(turns:[turn],selected:turn.id)
-        precondition(!copy.html.contains("<script>") && copy.html.contains("&lt;script&gt;") && !copy.markdown.contains("private"))
+        let html = try copy.html()
+        precondition(!html.contains("<script>") && html.contains("&lt;script&gt;") && !copy.markdown.contains("private"))
         copy.lines[1].text = "updated"
-        precondition(copy.markdown.hasSuffix("updated") && turn.answer != "updated" && !copy.html.contains("private"))
+        let edited = try copy.html()
+        precondition(copy.markdown.hasSuffix("updated") && turn.answer != "updated" && !edited.contains("private"))
+        copy.lines[1].text = #"""
+        ## 公式
+
+        **bold** \(a+b\)
+
+        \[
+        \boxed{a=\frac{\Delta v}{t}}
+        \]
+
+        | name | n |
+        | --- | --- |
+        | A | 1 |
+
+        ```text
+        \(literal\) <script>
+        ```
+
+        [local](file:///secret.txt) [bad](javascript:alert) ![image](https://private.invalid/image)
+        [web](https://example.org) <script>bad()</script>
+        """#
+        let rich = try copy.html(size:18)
+        for marker in ["<h2>公式</h2>","<strong>bold</strong>","<table>","<mfrac>","<pre>","21px/","href=\"https://example.org\""] {
+            precondition(rich.contains(marker))
+        }
+        precondition(rich.components(separatedBy:"<math").count == 3)
+        for forbidden in ["<script","<img","file:///","javascript:","private.invalid","secret.txt","private"] {
+            precondition(!rich.contains(forbidden))
+        }
         copy.lines[1].included = false
         precondition(copy.markdown.isEmpty)
     }

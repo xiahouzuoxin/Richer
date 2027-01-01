@@ -25,26 +25,17 @@ struct ChatExcerpt: Identifiable {
     var markdown:String {
         lines.filter(\.included).map { "## " + $0.label + "\n\n" + $0.text }.joined(separator:"\n\n")
     }
-    var html:String {
-        let rows = lines.filter(\.included).map { line in
-            let text = line.text.replacingOccurrences(of:"&",with:"&amp;")
-                .replacingOccurrences(of:"<",with:"&lt;").replacingOccurrences(of:">",with:"&gt;")
-            return "<article class=\"\(line.user ? "question" : "answer")\"><h2>\(line.label)</h2><div>\(text)</div></article>"
-        }
-        return """
-        <!doctype html><html><head><meta charset="utf-8">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-        <meta name="viewport" content="width=device-width, initial-scale=1"><title>Richer</title>
-        <style>body{color-scheme:light dark;background:Canvas;color:CanvasText;max-width:46em;margin:auto;padding:4vw;font:16px/1.65 system-ui}
-        article{margin:2em 0}h2{font-size:14px;opacity:.7}.question{border-left:3px solid #829bbb;padding-left:1em}
-        div{white-space:pre-wrap;overflow-wrap:anywhere}</style></head><body>\(rows.joined(separator:"\n"))</body></html>
-        """
+    func html(size:Int = ChatText.defaultSize) throws -> String {
+        try ShareHTML.render(lines.filter(\.included),size:size)
     }
 }
 
 struct ShareConversation: View {
     @State var excerpt: ChatExcerpt
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(InterfaceSize.key) private var interface = InterfaceSize.standard
+    @AppStorage(ChatText.sizeKey) private var chatSize:Int?
+    @State private var saving = false
     @State private var editing:UUID?
     @State private var failed = false
     @State private var copied = false
@@ -102,7 +93,7 @@ struct ShareConversation: View {
                     failed = !copied
                 }.disabled(empty).buttonStyle(.borderedProminent)
             }
-        }.padding(20).frame(width:560,height:460).richerSurface()
+        }.disabled(saving).overlay { if saving { ProgressView() } }.padding(20).frame(width:560,height:460).richerSurface()
         .onChange(of:markdown) { _,_ in copied = false }
         .alert("Could not export the conversation.",isPresented:$failed) { Button("OK") {} }
     }
@@ -114,8 +105,17 @@ struct ShareConversation: View {
         panel.allowedContentTypes = [.html]
         panel.nameFieldStringValue = "Richer.html"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try excerpt.html.write(to:url,atomically:true,encoding:.utf8) }
-        catch { failed = true }
+        let snapshot = excerpt
+        let size = interface.chatSize(chatSize)
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                try await Task.detached(priority:.userInitiated) {
+                    try snapshot.html(size:size).write(to:url,atomically:true,encoding:.utf8)
+                }.value
+            } catch { failed = true }
+        }
     }
 }
 

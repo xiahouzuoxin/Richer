@@ -196,7 +196,6 @@ struct SessionSummary: Identifiable, Sendable {
 
 struct SessionSidebar: View {
     @AppStorage(InterfaceSize.key) private var interface = InterfaceSize.standard
-    @AppStorage("richer.accent") private var accent = AccentChoice.automatic
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
     let state: SidebarState
     @Environment(Coordinator.self) private var coordinator
@@ -357,7 +356,7 @@ struct SessionSidebar: View {
         }
         .overlay(alignment:.trailing) {
             palette.rule.frame(width:1 / displayScale).allowsHitTesting(false)
-        }.richerTheme(palette,accent:accent,interface:interface)
+        }.richerTheme(palette,interface:interface)
         .transformEnvironment(\.colorScheme) { if palette == .graphite { $0 = .dark } }
         .onChange(of: coordinator.deletionError, initial: true) { _, error in
             if let error { failure = error; coordinator.deletionError = nil }

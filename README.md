@@ -121,6 +121,7 @@ Customize these in **Settings → Hotkeys**. You can also assign a shortcut to t
 - **Actions.** **Approve for me** can approve lower-risk actions. Review other requests in chat and control agent access in **Settings → Plugins**.
 - **Telegram.** The bot token is kept in Keychain. Messages, results and approval details sent to Telegram pass through its infrastructure. Disconnecting does not remove messages already delivered.
 - **Sharing.** The chosen model and tools may receive your requests, attachments and tool results. Automatic approval can send relevant context and proposed actions to the reviewing model. Temporary chats skip Richer history. Providers and CLI agents may keep separate records.
+- **Share conversation.** Open a reply’s **…** menu or press **⌘K** to choose and edit a copy of selected messages. Copy Markdown or save a standalone HTML file with tables, code and MathML equations. Export uses local renderers and system fonts. Attachments and local links are omitted. Review the selected text before sharing.
 - **Storage.** Saved chats stay on your Mac indefinitely by default. **Settings → General** controls retention, compressed images, file paths, tool activity and storage location. You can export and import unencrypted `.richerhistory` backups. Import skips matching chat IDs.
 
 [Connections, permissions and file limits](docs/connections.md) · [Build and test](docs/development.md) · [0.4.2 performance baseline](docs/performance-0.4.2.md)

@@ -7,7 +7,6 @@ import UniformTypeIdentifiers
 
 struct InputView: View {
     @Environment(\.colorScheme) private var colorScheme
-    @AppStorage("richer.accent") private var accentChoice = AccentChoice.automatic
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
     @Bindable var viewModel: InputViewModel
     @Environment(\.modelContext) private var modelContext
@@ -223,7 +222,7 @@ struct InputView: View {
         .padding(.horizontal,compact ? 15 : 21).padding(.top,viewModel.standard ? viewModel.toolbarInset : (compact ? 6 : 8))
         .padding(.bottom,compact ? 10 : 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .richerTheme(palette,accent:accentChoice,interface:interface)
+        .richerTheme(palette,interface:interface)
         .ignoresSafeArea(.container, edges: .top)
         .overlay {
             if dropping {
@@ -1043,7 +1042,7 @@ struct InputView: View {
             Button(action: submit) {
                 Image(systemName:viewModel.isRecording ? "checkmark" : "arrow.up")
                     .font(.system(size:16,weight:.semibold)).frame(width:31,height:31)
-                    .foregroundStyle(canSubmit ? (colorScheme == .dark && accentChoice == .automatic ? Color.black : .white) : .secondary)
+                    .foregroundStyle(canSubmit ? (colorScheme == .dark ? Color.black : .white) : .secondary)
                     .background(canSubmit ? Color.accentColor : Color.primary.opacity(0.085), in:Circle())
             }.buttonStyle(.plain).disabled(!canSubmit).help(sendLabel).accessibilityLabel(sendLabel)
         }

@@ -213,33 +213,11 @@ enum AppAppearance {
     }
 }
 
-enum AccentChoice: String, CaseIterable {
-    case automatic, system, blue, violet, teal
-    var color: Color {
-        switch self {
-        case .automatic, .system: Color(nsColor:.controlAccentColor)
-        case .blue: .blue
-        case .violet: .indigo
-        case .teal: Color(red:0.02,green:0.48,blue:0.49)
-        }
-    }
-    var title: LocalizedStringKey {
-        switch self {
-        case .automatic: "Theme default"
-        case .system: "Follow System"
-        case .blue: "Blue"
-        case .violet: "Indigo"
-        case .teal: "Teal"
-        }
-    }
-}
-
 private struct WindowTheme: ViewModifier {
     func body(content: Content) -> some View {
-        content.richerTheme(palette, accent:accent, interface:interface)
+        content.richerTheme(palette, interface:interface)
     }
     @AppStorage(InterfaceSize.key) private var interface = InterfaceSize.standard
-    @AppStorage("richer.accent") private var accent = AccentChoice.automatic
     @AppStorage(RicherPalette.key) private var palette = RicherPalette.porcelain
 }
 
@@ -248,10 +226,8 @@ extension View {
         modifier(InterfaceFont(style: style))
     }
 
-    func richerTheme(_ palette:RicherPalette, accent:AccentChoice, interface:InterfaceSize) -> some View {
-        // Inherit native tint without overriding the environment twice.
-        let tint = accent == .automatic ? Color(nsColor:palette.paint.accent) : (accent == .system ? nil : accent.color)
-        return self.accentColor(tint)
+    func richerTheme(_ palette:RicherPalette, interface:InterfaceSize) -> some View {
+        self.accentColor(Color(nsColor:palette.paint.accent))
             .environment(\.interfaceSize, interface)
             .transformEnvironment(\.font) { font in
                 if interface != .standard { font = interface.font(.body) }

@@ -116,9 +116,11 @@ struct ChatSession {
         var agentSession: String?
         var elapsedSeconds: Int?
         var stopped: Bool?
+        var failureReason: String?
         var usage: RunUsage?
         var tools: [ToolRecord]?
         var scheduledAt:Date?
+        var finishedAt:Date?
         var sources: Sources?
         var fileReferences: [String]?
         var imageNames: [String]?
@@ -428,9 +430,10 @@ struct ChatSession {
     }
 
     mutating func interrupt(provider:ProviderConfig, answer:String, pictures:[Data], textParts:[String]?,
-                            tools:[ToolRecord], files:[Material], elapsed:Int) {
+                            tools:[ToolRecord], files:[Material], elapsed:Int, failure:String? = nil) {
         guard var turn = pending else { return }
         turn.stopped = true
+        turn.failureReason = failure
         finish(turn, provider:provider, answer:answer, pictures:pictures, textParts:textParts,
                lane:nil, tools:tools, files:files, elapsed:elapsed, usage:nil)
     }
@@ -455,6 +458,7 @@ struct ChatSession {
         turn.lane = lane ?? turns.last?.lane
         turn.textParts = textParts
         turn.answer = answer
+        turn.finishedAt = .now
         turn.pictures = pictures.isEmpty ? nil : pictures
         if turn.lane != nil, let index = turns.lastIndex(where: { $0.id == turn.id }) { turns.remove(at: index) }
         advanceRevision(append:true)

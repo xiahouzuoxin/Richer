@@ -86,7 +86,7 @@ final class InputViewModel {
     var newTemporary: () -> Void = {}
     var sourceOverride: String? = nil  // nil = auto-detect
     var targetOverride: String? = nil  // nil = auto-select (use primary/secondary fallback)
-    var sttLocale: String = InputViewModel.defaultSTTLocale()
+    var sttLocale: String = STTLocaleOption.defaultCode()
     /// `nil` means follow the OS default input; a non-nil value pins AVAudioEngine to
     /// a specific microphone via its `AVCaptureDevice.uniqueID`.
     var sttDeviceUID: String? = nil
@@ -384,22 +384,7 @@ final class InputViewModel {
         return prefix + (needsSpace ? " " : "") + suffix
     }
 
-    private static func defaultSTTLocale() -> String {
-        let base = Locale.current.language.languageCode?.identifier ?? "en"
-        switch base {
-        case "zh":
-            return (Locale.current.language.script?.identifier == "Hant") ? "zh-TW" : "zh-CN"
-        case "ja": return "ja-JP"
-        case "ko": return "ko-KR"
-        case "es": return "es-ES"
-        case "fr": return "fr-FR"
-        case "de": return "de-DE"
-        case "it": return "it-IT"
-        case "ru": return "ru-RU"
-        case "pt": return "pt-BR"
-        default: return "en-US"
-        }
-    }
+
 
     func consumeDraft(_ plan: TaskPlan) {
         if inputText.trimmingCharacters(in: .whitespacesAndNewlines) == plan.input {
@@ -452,35 +437,5 @@ final class InputViewModel {
         sttBasePrefix = ""
         sttCommittedSuffix = ""
         inputText = ""
-    }
-}
-
-enum STTLocaleOption: CaseIterable, Identifiable {
-    case enUS, zhCN, zhTW, jaJP, koKR, esES, frFR, deDE
-
-    var id: String { code }
-    var code: String {
-        switch self {
-        case .enUS: "en-US"
-        case .zhCN: "zh-CN"
-        case .zhTW: "zh-TW"
-        case .jaJP: "ja-JP"
-        case .koKR: "ko-KR"
-        case .esES: "es-ES"
-        case .frFR: "fr-FR"
-        case .deDE: "de-DE"
-        }
-    }
-    var label: String {
-        switch self {
-        case .enUS: "English"
-        case .zhCN: "简体中文"
-        case .zhTW: "繁體中文"
-        case .jaJP: "日本語"
-        case .koKR: "한국어"
-        case .esES: "Español"
-        case .frFR: "Français"
-        case .deDE: "Deutsch"
-        }
     }
 }

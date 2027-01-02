@@ -6,7 +6,7 @@ import Observation
 final class CaptionWindowController {
     var startedByAgent = false
     static let height:CGFloat = 126
-    @ObservationIgnored private var panel: CaptionPanel?
+    @ObservationIgnored private var panel: PopupPanel?
     @ObservationIgnored private weak var owner:Coordinator?
     @ObservationIgnored private var keyMonitor: Any?
     @ObservationIgnored private var dragMonitor: Any?
@@ -61,7 +61,7 @@ final class CaptionWindowController {
         let visible = NSScreen.screens.first { $0.frame.contains(location) }?.visibleFrame ?? NSScreen.main?.visibleFrame
         let size = NSSize(width:min(660,max(1,(visible?.width ?? 696) - 36)),height:148)
         let origin = point.flatMap { p in visible.map { Self.origin(at:p,size:size,in:$0) } } ?? bottomCenter(for:size)
-        let next = CaptionPanel(contentRect:NSRect(origin:origin,size:size))
+        let next = PopupPanel(contentRect:NSRect(origin:origin,size:size),kind:.caption)
         content.frame = NSRect(origin:.zero,size:size)
         next.contentView = content
         panel = next

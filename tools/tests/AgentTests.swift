@@ -341,13 +341,12 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         try await testRepository(folder, store, config)
         try await codexTests(store, folder:folder)
         try await agentCLITests(store)
-        let photo = Material(name: "sample.png", source: .image(png))
+        let photo = Material(name: "sample.png", source: .image(png), recognized:"")
         direct.materials.add([photo])
         for _ in 0..<500 where direct.materials.items.last?.ready != true {
             try await Task.sleep(for: .milliseconds(10))
         }
-        if !direct.materials.items.last!.includeImage { direct.materials.chooseImage(photo.id, .image) }
-        try await testImageModes(png)
+        try await testImageFallback(png)
         let writingFiles = direct.materials
         let imagePlan = try direct.makePlan(vm)
         precondition(imagePlan.requests[0].images.count == 1 && !direct.requiresReview(imagePlan))
@@ -496,9 +495,6 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         print("PASS: default Eudic survives reorder and removal attempts without changing the active LLM")
         precondition(lib.list[0].primaryTarget == "fr" && lib.list[1].instruction.hasPrefix("Earlier prompt"))
         precondition(lib.list[1].adjustment(.casual) == "Earlier tone" && !lib.list.contains { $0.id == "reply" })
-        // Writing defaults to OCR. A deliberate image choice applies to this
-        // attachment only and must not replay old images on later text turns.
-        writingFiles.chooseImage(photo.id,.image)
         for var skill in lib.list.filter(\.writing) {
             skill.instruction = "Custom \(skill.id) {{materials}} {{input}}"
             skill.format = "JSON"
@@ -1020,7 +1016,6 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             let sample = Material(name: "Richer.png", source: .image(icon))
             visual.materials.add([sample])
             for _ in 0..<500 where visual.materials.items.first?.ready != true { try await Task.sleep(for: .milliseconds(10)) }
-            if visual.materials.items.first?.includeImage != true { visual.materials.chooseImage(sample.id, .image) }
             visualVM.inputText = "这个图标配什么英文文案？"
             visual.prepare(visualVM, context: container.mainContext)
             for _ in 0..<300 where visual.running { try await Task.sleep(for: .milliseconds(5)) }
@@ -1414,8 +1409,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
                 "popup", PopupView(viewModel: PopupViewModel(input: vm, intent: .refine), onClose: {}), 510, 342,
                 dark: true)
             try await snapshot(
-                "ocr", ActionBarView(recognition:Task { "Can you send me the final slides by noon?" }, onAction: { _,_ in }),
-                610, 102)
+                "ocr", ActionBarView(image:card.cgImage!, onAction: { _,_ in }),
+                460, 240)
             let captions = CaptionViewModel(startImmediately: false)
             captions.commitPhrase("我们先把周五的试用安排确认下来，再更新项目计划。")
             try await snapshot(
@@ -3168,26 +3163,21 @@ extension AgentTests {
         print("PASS: recent transcript bounds, no idle translator and teardown")
     }
 
-    @MainActor static func testImageModes(_ png:Data) async throws {
+    @MainActor static func testImageFallback(_ png:Data) async throws {
         let modes = Materials()
         var capture = Material(name:"capture",source:.image(png))
-        capture.captureText = Task { "Cached OCR" }
-        modes.add([capture])
-        for _ in 0..<500 where modes.items.first?.ready != true { try await Task.sleep(for:.milliseconds(10)) }
-        precondition(modes.items[0].text.isEmpty && modes.items[0].recognized == nil)
+        capture.recognized = "Cached OCR"
         modes.configureImages(vision:true,writing:true)
-        for _ in 0..<100 where modes.items[0].ready == false { await Task.yield() }
+        modes.add([capture,Material(name:"blank",source:.image(png),recognized:"")])
+        for _ in 0..<500 where modes.items.contains(where:{ !$0.ready }) { try await Task.sleep(for:.milliseconds(10)) }
         precondition(!modes.items[0].includeImage && modes.items[0].text == "Cached OCR")
-        modes.editText(capture.id,"corrected")
-        modes.chooseImage(capture.id,.both)
-        modes.configureImages(vision:false,writing:false)
-        precondition(!modes.items[0].includeImage && modes.items[0].text == "corrected")
+        precondition(modes.items[1].includeImage && modes.issue == nil)
+        modes.configureImages(vision:false,writing:true)
+        precondition(!modes.items[1].includeImage && !modes.items[1].usable)
         modes.configureImages(vision:true,writing:false)
-        precondition(modes.items[0].includeImage && modes.items[0].text == "corrected")
-        modes.chooseImage(capture.id,.image)
-        precondition(modes.items[0].text.isEmpty)
+        precondition(modes.items.allSatisfy { $0.includeImage && $0.text.isEmpty })
         modes.clear()
-        print("PASS: image-only skips OCR, text reuse, edits and provider fallback")
+        print("PASS: writing uses text first, image fallback only on vision connections")
         let prefs = UserDefaults.standard
         let original = prefs.volatileDomain(forName:UserDefaults.argumentDomain)
         defer { prefs.setVolatileDomain(original,forName:UserDefaults.argumentDomain) }

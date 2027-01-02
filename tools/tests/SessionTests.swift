@@ -387,6 +387,12 @@ private struct LocalModel: LLMClient {
         direct.prepare(editor,context:context,clearDraft:true)
         for _ in 0..<300 where direct.running { try await Task.sleep(for:.milliseconds(10)) }
         precondition(editor.inputText.isEmpty && direct.output == "Offline answer" && direct.chat.turns.count == 1)
+        let completed = direct.chat.turns[0]
+        let encoded = try JSONEncoder().encode([completed,turn("legacy")])
+        let restoredTimes = try HistoryEntry.decode(encoded,images:[:])
+        precondition(completed.finishedAt != nil && restoredTimes.first?.finishedAt == completed.finishedAt)
+        precondition(restoredTimes.last?.finishedAt == nil)
+        print("PASS: per-reply completion time survives history encoding and legacy rows stay undated")
         let rich = try await copied(["Selected","Selected"],rich:true)
         precondition(rich.directText(for:translate) == "Selected")
         print("PASS: plain and RTF copies verified without editor metadata, direct Translate runs exactly once")

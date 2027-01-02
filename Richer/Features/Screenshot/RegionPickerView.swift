@@ -64,10 +64,11 @@ final class RegionPickerView: NSView {
         dim.setFill()
         path.fill()
 
-        // Accent border around the selection.
+        // Keep the entire stroke outside the pixels returned on mouse-up.
         NSColor.controlAccentColor.setStroke()
-        let border = NSBezierPath(rect: selection.insetBy(dx: 0.5, dy: 0.5))
-        border.lineWidth = 1.5
+        let width: CGFloat = 1.5
+        let border = NSBezierPath(rect: selection.insetBy(dx: -width/2, dy: -width/2))
+        border.lineWidth = width
         border.stroke()
     }
 

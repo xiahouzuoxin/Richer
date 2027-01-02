@@ -294,7 +294,10 @@ final class TaskSession {
     }
     var lastProvider: ProviderConfig?
     var lastSkill: Skill?
-    var entry: DictionaryEntry?
+    private(set) var lookupTime:Date?
+    var entry: DictionaryEntry? {
+        didSet { lookupTime = entry == nil ? nil : .now }
+    }
     var review = false
     @ObservationIgnored private weak var runContext: ModelContext?
     private var task: Task<Void, Never>?
@@ -410,31 +413,46 @@ final class TaskSession {
         needsReattachment = turns.contains { $0.attachments.count > ($0.inputs?.count ?? 0) }
     }
 
-    private func preserveInterruptedTurn() {
-        guard runContext != nil, let turn = chat.pending, let provider = lastProvider else { return }
-        chat.interrupt(provider:provider, answer:output, pictures:pictures, textParts:textParts,
-                       tools:toolRecords, files:requestMaterials.items, elapsed:max(0,Int(Date().timeIntervalSince(startedAt))))
-        guard let context = runContext, !temporary, HistoryWriter.savesChats, !HistoryWriter.offline else { return }
-        let kind = HistoryKind(rawValue:turn.skillID) ?? .agent
-        let save = HistoryWriter.enqueue(in:context,kind:kind,original:turn.question,result:output,
-            modeOrTargetLang:kind == .agent ? turn.skillID : turn.target,provider:provider,
-            refineOptions:options,replyContext:turn.notes,chat:chat)
-        let revision = chat.revision
-        Task { [weak self] in
-            let saved = await save.value
-            guard let self, self.chat.revision == revision, !self.running else { return }
-            self.saveFailed = !saved
+    // Never persist HTTP bodies or arbitrary provider diagnostics in the run log.
+    static func runFailure(_ error:Error) -> String {
+        switch error {
+        case LLMError.http(let code, _): return "Provider returned HTTP \(code)."
+        case LLMError.decoding: return "Could not decode the provider response."
+        case let issue as LLMError: return issue.localizedDescription
+        case let network as URLError: return URLError(network.code).localizedDescription
+        case let issue as TaskIssue: return String(issue.message.prefix(300))
+        default:
+            let ns = error as NSError
+            return "Execution failed (\(ns.domain), \(ns.code))."
         }
     }
 
-    func stop(discard:Bool = false) {
+    private func preserveInterruptedTurn(failure:String?) -> Task<Bool,Never>? {
+        guard runContext != nil, let turn = chat.pending, let provider = lastProvider else { return nil }
+        chat.interrupt(provider:provider, answer:output, pictures:pictures, textParts:textParts,
+                       tools:toolRecords, files:requestMaterials.items, elapsed:max(0,Int(Date().timeIntervalSince(startedAt))), failure:failure)
+        guard let context = runContext, !temporary, HistoryWriter.savesChats, !HistoryWriter.offline else { return nil }
+        let kind = HistoryKind(rawValue:turn.skillID) ?? .agent
+        return HistoryWriter.enqueue(in:context,kind:kind,original:turn.question,result:output,
+            modeOrTargetLang:kind == .agent ? turn.skillID : turn.target,provider:provider,
+            refineOptions:options,replyContext:turn.notes,chat:chat)
+    }
+
+    func stop(discard:Bool = false, failure:String? = nil) {
         agentInput.close()
         task?.cancel()
         consent?.resume(throwing: CancellationError())
         consent = nil
         grant = nil
         task = nil
-        if running && !discard { preserveInterruptedTurn() }
+        if running && !discard, let save = preserveInterruptedTurn(failure:failure) {
+            let revision = chat.revision
+            Task { [weak self] in
+                let saved = await save.value
+                guard let self, self.chat.revision == revision, !self.running else { return }
+                self.saveFailed = !saved
+            }
+        }
         runContext = nil
         releaseSubmittedFiles()
         let interrupted = running
@@ -964,6 +982,13 @@ final class TaskSession {
                     }
                     if plan.provider.kind.engine != nil { self.output = "" }
                     self.error = error.localizedDescription
+                    if self.scheduledRun {
+                        self.retry = nil
+                        let reason = Self.runFailure(error)
+                        self.error = reason
+                        let save = self.preserveInterruptedTurn(failure:reason)
+                        self.saveFailed = await save?.value != true
+                    }
                 }
                 if self.retry != nil, !fresh.isEmpty {
                     if self.materials.revision == self.activeRevision {

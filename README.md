@@ -1,10 +1,12 @@
 # Richer
 
-**A native macOS agent one shortcut away.** Press **⌥A** to open a floating chat near your pointer. Ask about selected text, drop in a document or give Richer a task that takes several tools. Pin the window while you work, or press **Esc** to put it away.
+**A lightweight macOS agent, one shortcut away.** Stay in the app where you’re working. Select a paragraph, press **⌥A** and ask for a clearer version. A floating chat opens near your pointer. Press **Esc** to put it away, or expand it into the standard window to keep working.
+
+Richer uses the same conversation in both windows. Start with a quick question, add files when you need more context and let the agent use tools as the task grows. You choose which tools are available and can review requests for access in the chat.
 
 <img src="image/floating-window.jpg" width="660" alt="Richer’s floating window with a temporary chat asking what’s new in the latest Swift release">
 
-**Stable release 0.4.4** · [Apple silicon](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.4/Richer-0.4.4-arm64.zip) · [Intel](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.4/Richer-0.4.4-x86_64.zip) · [Release notes and checksums](https://github.com/xiahouzuoxin/Richer/releases/tag/v0.4.4)
+**Stable release 0.4.5** · [Apple silicon](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.5/Richer-0.4.5-arm64.zip) · [Intel](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.5/Richer-0.4.5-x86_64.zip) · [Release notes and checksums](https://github.com/xiahouzuoxin/Richer/releases/tag/v0.4.5)
 
 ## Get started
 
@@ -12,7 +14,53 @@
 2. **Choose an agent.** In **Settings → Providers**, sign in with ChatGPT, add an API key or connect to Ollama. Choose your model in **Settings → Agents → Richer**. Or select an installed, signed-in CLI agent under **Agents**.
 3. **Try a selection.** Enable **Accessibility** in **Settings → Privacy**. Select part of an email, press **⌥A**, type *What do I need to do by Friday?* and press **Return**. Use **Shift-Return** for a new line.
 
-The 0.4.4 archives use an Apple Development signature and are not notarized by Apple. Check the archive against the SHA-256 checksum on the release page. If macOS blocks first launch, review the warning in **System Settings → Privacy & Security**.
+The release archives use an Apple Development signature and are not notarized by Apple. Check the archive against the SHA-256 checksum on the release page. If macOS blocks first launch, review the warning in **System Settings → Privacy & Security**.
+
+## Work in the floating window
+
+| Start with | What you can do |
+| --- | --- |
+| Selected text | Translate, refine or look up a word without switching apps. |
+| An image or screenshot | Paste with **⌘V** or capture a region with **⌥⇧S**. Ask attaches the screenshot. Text actions run local OCR on demand. If recognition fails, Translate and Refine use the screenshot automatically on vision connections. Copy puts the screenshot on the clipboard without OCR. Dictionary requires text. Earlier image opt-outs remain text-only. |
+| A document | Drop in a PDF, presentation or spreadsheet. Ask *When does this agreement renew? Quote the clause.* Click the attachment to choose a range or read the full file. |
+| A project folder | Drop in a trusted folder and ask *Where is the retry policy defined?* Richer searches and reads relevant excerpts on demand. |
+| A question about the web | Ask Richer to compare sources, follow links or work through a page in an isolated browser. Expand **Tool activity** to check the steps. |
+| Your voice | Dictate a message, listen to a reply or turn live speech into bilingual captions. |
+
+Answers stream into the chat. Read formatted text, tables, code, equations, images and supported SVG or Mermaid flowcharts. Switch to source view to copy the original output. [Rendering support and limits](docs/markdown-kit.md)
+
+### Live captions
+
+Press **⌥⇧C** or choose **+ → Start live captions**. Drag the handle to float captions above another app. Click the inward arrows to dock them. On macOS 15 or later, select a language for on-device translation in short segments.
+
+**Send with message** is on by default, even when the bar floats independently. It adds up to 800 characters of recent original speech to your next message. Turn it off to keep captions out of the chat. Click **×** to stop listening and clear the live buffer.
+
+## Keep a conversation going
+
+Expand the floating chat into the standard window to work with the sidebar. Your draft, attachments and running task come with you.
+
+- **Pick up where you left off.** Search saved chats, pin important ones and use **↑ / ↓** to move through the sidebar. **⌘K** finds actions and chats in either window. **⌘F** searches the current chat.
+- **Change direction.** Press **Stop**, then add your next message. Richer keeps your question and any partial reply in the conversation. Stopping cannot undo actions a tool has already taken.
+- **Manage attachments.** Open the paperclip beside the chat title, or right-click a sent attachment and choose **Remove from context**. This excludes it from future Richer requests. The original file and previous messages stay intact. CLI agents may retain their own history.
+- **Step away.** Enable **Task notifications** in **Settings → General** for completed tasks and approval requests in chats you aren’t viewing. Click a notification to return to the chat. You still review any pending action there.
+
+![Richer’s standard window showing a weekly traffic chart from visits.csv and sample chats in the sidebar](image/standard-window.png)
+
+### Share a conversation
+
+In a saved chat, open a reply’s **…** menu or press **⌘K**. Choose the messages to include and edit the copy without changing the original. Copy Markdown for a document or save a standalone HTML page to preserve tables, code and equations offline. Attachments stay out of the export. Check the selected text for private details before sharing.
+
+### Temporary chats
+
+Both windows save new chats by default. Enable **Start new chats in temporary mode** in **Settings → General** to change this. Reopen a chat under **Temporary chats** in the standard sidebar, or right-click to save or discard it. Expanding a floating window keeps its temporary status.
+
+Richer keeps the five most recent completed temporary chats in memory. Change **Temporary chat limit** under **Settings → General → History** (1–20). The open chat, running tasks, pending approvals, queued messages and unsent drafts are protected. Quitting Richer clears all unsaved temporary chats.
+
+### Appearance and usage
+
+- **Settings → Appearance** offers Porcelain, Graphite, Linen and Mist. **Glass effect** is off by default. Linen stays solid. Chat text follows the interface size until you adjust it. Use **⌘+** or **⌘−** in either chat window to resize the text and **⌘0** to match the interface again.
+- **Settings → Usage** shows active days, completed tasks and reported tokens over the last 365 days. Switch the heatmap between tasks and tokens. Hover over a day for its totals. Each newly saved, completed reply counts once. Temporary chats are excluded. Some providers and CLI agents omit token counts.
+- To ask *How many tokens did I use this week?*, check **Settings → Plugins → Richer → Usage**. This permission gives agents access to aggregate counts. You can reset the counters in **Usage** without deleting chats.
 
 ## Schedule a task
 
@@ -33,20 +81,7 @@ Create a dedicated bot with [BotFather](https://t.me/BotFather). Enter its token
 
 Ordinary Mac chats send only approval requests still pending after 30 seconds. Telegram tasks send approvals immediately and return results. Each schedule has its own Telegram switch. [Pairing, notification rules and scheduling limits](docs/schedules-and-telegram.md)
 
-## Work in the floating window
-
-| Start with | What you can do |
-| --- | --- |
-| Selected text | Translate, refine or look up a word without switching apps. |
-| An image or screenshot | Paste with **⌘V** or capture a region with **⌥⇧S**. Choose **Ask** immediately or wait for text actions. Open an attachment to send **Image**, **Text** or **Image + text** and edit recognized text. Ask defaults to an image on vision connections. Writing skills, text-only connections and earlier image opt-outs default to text. |
-| A document | Drop in a PDF, presentation or spreadsheet. Ask *When does this agreement renew? Quote the clause.* Click the attachment to choose a range or read the full file. |
-| A project folder | Drop in a trusted folder and ask *Where is the retry policy defined?* Richer searches and reads relevant excerpts on demand. |
-| A question about the web | Ask Richer to compare sources, follow links or work through a page in an isolated browser. Expand **Tool activity** to check the steps. |
-| Your voice | Dictate a message, listen to a reply or turn live speech into bilingual captions. |
-
-Answers stream into the chat. Read formatted text, tables, code, equations, images and supported SVG or Mermaid flowcharts. Switch to source view to copy the original output. [Rendering support and limits](docs/markdown-kit.md)
-
-### Models and plugins
+## Models and plugins
 
 **Richer** uses your selected model and discovers tools as needed. **Codex**, **Claude Code** and **OpenCode** use their own credentials, tools and session handling. Switch agents in the chat or send a follow-up while work is in progress.
 
@@ -57,7 +92,7 @@ Answers stream into the chat. Read formatted text, tables, code, equations, imag
 
 ### Default plugins
 
-A fresh install includes the following plugins. In 0.4.4, prompt plugins are called **Skills**. The built-in Reply skill has been retired. Earlier conversations remain readable.
+A fresh install includes the following plugins. Manage prompt-based actions in **Settings → Plugins → Skills**.
 
 | Plugin | What it does |
 | --- | --- |
@@ -73,35 +108,6 @@ A fresh install includes the following plugins. In 0.4.4, prompt plugins are cal
 
 Browser and desktop helpers download on first use. Enabling a plugin does not grant macOS permissions. Add **Apple Shortcuts**, **Desktop Commander MCP** or your own MCP connections under **Settings → Plugins**.
 
-### Live captions
-
-Press **⌥⇧C** or choose **+ → Start live captions**. Drag the handle to float captions above another app. Click the inward arrows to dock them. On macOS 15 or later, select a language for on-device translation in short segments.
-
-**Send with message** is on by default, even when the bar floats independently. It adds up to 800 characters of recent original speech to your next message. Turn it off to keep captions out of the chat. Click **×** to stop listening and clear the live buffer.
-
-## Keep a conversation going
-
-Expand the floating chat into the standard window to work with the sidebar. Your draft, attachments and running task come with you.
-
-- **Pick up where you left off.** Search saved chats, pin important ones and use **↑ / ↓** to move through the sidebar. **⌘K** finds actions and chats in either window. **⌘F** searches the current chat.
-- **Change direction.** Press **Stop**, then add your next message. Richer keeps your question and any partial reply in the conversation. Stopping cannot undo actions a tool has already taken.
-- **Manage attachments.** Open the paperclip beside the chat title, or right-click a sent attachment and choose **Remove from context**. This excludes it from future Richer requests. The original file and previous messages stay intact. CLI agents may retain their own history.
-- **Step away.** Enable **Task notifications** in **Settings → General** for completed tasks and approval requests in chats you aren’t viewing. Click a notification to return to the chat. You still review any pending action there.
-
-![Richer’s standard window showing a weekly traffic chart from visits.csv and sample chats in the sidebar](image/standard-window.png)
-
-### Temporary chats
-
-Both windows save new chats by default. Enable **Start new chats in temporary mode** in **Settings → General** to change this. Reopen a chat under **Temporary chats** in the standard sidebar, or right-click to save or discard it. Expanding a floating window keeps its temporary status.
-
-Richer keeps the five most recent completed temporary chats in memory. Change **Temporary chat limit** under **Settings → General → History** (1–20). The open chat, running tasks, pending approvals, queued messages and unsent drafts are protected. Quitting Richer clears all unsaved temporary chats.
-
-### Appearance and usage
-
-- **Settings → Appearance** controls the theme, spacing and interface size. Chat text follows the interface size until you adjust it. Use **⌘+** or **⌘−** in either chat window to resize the text and **⌘0** to match the interface again.
-- **Settings → Usage** shows active days, completed tasks and reported tokens over the last 365 days. Switch the heatmap between tasks and tokens. Hover over a day for its totals. Each newly saved, completed reply counts once. Tracking starts with 0.4.4 and excludes temporary chats. Some providers and CLI agents omit token counts.
-- To ask *How many tokens did I use this week?*, check **Settings → Plugins → Richer → Usage**. This permission gives agents access to aggregate counts. You can reset the counters in **Usage** without deleting chats.
-
 ## Global shortcuts
 
 | Shortcut | Action |
@@ -110,7 +116,7 @@ Richer keeps the five most recent completed temporary chats in memory. Change **
 | **⌥⇧T** | Translate the selection |
 | **⌥⇧R** | Refine the selection |
 | **⌥⇧D** | Look up a word |
-| **⌥⇧S** | Capture and look up text |
+| **⌥⇧S** | Preview a screenshot and choose an action |
 | **⌥⇧C** | Toggle live captions |
 
 Customize these in **Settings → Hotkeys**. You can also assign a shortcut to the standard window.
@@ -121,11 +127,10 @@ Customize these in **Settings → Hotkeys**. You can also assign a shortcut to t
 - **Actions.** **Approve for me** can approve lower-risk actions. Review other requests in chat and control agent access in **Settings → Plugins**.
 - **Telegram.** The bot token is kept in Keychain. Messages, results and approval details sent to Telegram pass through its infrastructure. Disconnecting does not remove messages already delivered.
 - **Sharing.** The chosen model and tools may receive your requests, attachments and tool results. Automatic approval can send relevant context and proposed actions to the reviewing model. Temporary chats skip Richer history. Providers and CLI agents may keep separate records.
-- **Share conversation.** Open a reply’s **…** menu or press **⌘K** to choose and edit a copy of selected messages. Copy Markdown or save a standalone HTML file with tables, code and MathML equations. Export uses local renderers and system fonts. Attachments and local links are omitted. Review the selected text before sharing.
 - **Storage.** Saved chats stay on your Mac indefinitely by default. **Settings → General** controls retention, compressed images, file paths, tool activity and storage location. You can export and import unencrypted `.richerhistory` backups. Import skips matching chat IDs.
 
 [Connections, permissions and file limits](docs/connections.md) · [Build and test](docs/development.md) · [0.4.2 performance baseline](docs/performance-0.4.2.md)
 
 ## Thanks
 
-[Bob](https://bobtranslate.com/) inspired Richer’s selection shortcuts.
+[Bob](https://bobtranslate.com/) inspired Richer’s selection shortcuts. Offline HTML export uses [markdown-it](Richer/Resources/markdown-it-LICENSE.txt) and [KaTeX](Richer/Resources/katex-LICENSE.txt).

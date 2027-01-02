@@ -172,6 +172,7 @@ struct PopupView: View {
             errorSection(error)
         } else if case .dictionary(let entry) = viewModel.result {
             dictionarySection(entry: entry)
+            if let date = viewModel.session.lookupTime { ReplyTime(date:date) }
         } else {
             textResultSection
         }
@@ -210,9 +211,12 @@ struct PopupView: View {
 
     @ViewBuilder
     private var textResultSection: some View {
-        Text(resultLabel)
-            .interfaceFont(.caption)
-            .foregroundStyle(.secondary)
+        HStack {
+            Text(resultLabel).interfaceFont(.caption).foregroundStyle(.secondary)
+            if !viewModel.isStreaming, let date = viewModel.session.chat.turns.last?.finishedAt {
+                ReplyTime(date:date)
+            }
+        }
         ScrollView {
             AnswerContent(answer: viewModel.result.streamingText, images: viewModel.session.pictures,
                               parts: viewModel.session.textParts, streaming: viewModel.isStreaming)

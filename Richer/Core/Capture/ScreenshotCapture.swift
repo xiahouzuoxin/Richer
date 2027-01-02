@@ -62,7 +62,7 @@ enum ScreenshotCapture {
         return try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
     }
 
-    @MainActor static func capture(rect: CGRect, excludingRicher:Bool = false,maxEdge:CGFloat? = nil) async -> CGImage? {
+    @MainActor static func capture(rect: CGRect, overlayID:CGWindowID? = nil, excludingRicher:Bool = false,maxEdge:CGFloat? = nil) async -> CGImage? {
         let center = CGPoint(x: rect.midX, y: rect.midY)
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }),
               let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
@@ -70,7 +70,11 @@ enum ScreenshotCapture {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard let display = content.displays.first(where: { $0.displayID == number.uint32Value }) else { return nil }
-            let hidden = excludingRicher ? content.windows.filter { $0.owningApplication?.processID == getpid() } : []
+            // orderOut may precede the compositor by a frame. Exclude only the
+            // picker for interactive screenshots, keeping Richer chats capturable.
+            let hidden = content.windows.filter { window in
+                window.windowID == overlayID || (excludingRicher && window.owningApplication?.processID == getpid())
+            }
             let filter = SCContentFilter(display: display, excludingWindows: hidden)
             let config = SCStreamConfiguration()
             config.sourceRect = crop

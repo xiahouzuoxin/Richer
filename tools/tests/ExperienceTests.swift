@@ -551,6 +551,12 @@ import SwiftData
         }
         print("PASS: bottom anchoring, subpixel tolerance and independent streaming threshold")
         precondition(TranscriptScroll.liveTail(short) == 8)
+        var dense = a
+        dense.answer = String(repeating:"测",count:350)
+        for n in [10,32,33,1000] {
+            precondition(TranscriptScroll.liveTail(Array(repeating:dense,count:n)) == 2)
+        }
+        precondition(TranscriptScroll.liveTail(Array(repeating:dense,count:3)) == 3)
         precondition(TranscriptScroll.liveTail(short + [large]) == 1)
         precondition(TranscriptScroll.liveTail([a,large]) == 2)
         precondition(TranscriptScroll.liveTail([large,a,b]) == 3)

@@ -38,7 +38,6 @@ struct MaterialsBar: View {
                         } label: {
                             if let data = item.jpeg {
                                 AttachmentThumbnail(data: data)
-                                Text(item.imageMode.title).font(.caption).foregroundStyle(.secondary)
                                 Text(verbatim: item.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 145)
                             } else {
                                 Label(item.folder == nil ? item.name + (item.pageInfo.isEmpty ? "" : " · " + item.pageInfo) : item.name + " · " + String(localized: "On demand"), systemImage: !item.usable && (item.ready || item.error != nil)
@@ -61,17 +60,23 @@ struct MaterialsBar: View {
                             }
                             Button("Move left") { materials.move(item.id, by: -1) }
                             Button("Move right") { materials.move(item.id, by: 1) }
-                            Button("Retry") { materials.load(item, range: item.range) }
+                            if item.jpeg == nil || !item.usable {
+                                Button("Retry") { materials.load(item, range: item.range) }
+                            }
                         }
                 }
             }
         }.fixedSize(horizontal: false, vertical: true)
             .quickLookPreview($quickLook)
             .sheet(item: $preview) { item in
-                MaterialPreview(item: item, materials: materials, codex:codex,agent:agent)
+                if let data = item.jpeg, item.includeImage, item.usable {
+                    ConversationPicture.ImageInspector(data:data)
+                } else {
+                    MaterialPreview(item: item, materials: materials, codex:codex,agent:agent)
+                }
             }
         if let problem = materials.items.first(where: { $0.error != nil || ($0.ready && !$0.usable) }) {
-            Text(problem.name + " · " + (problem.error ?? String(localized: "No text detected. Edit the text or choose a vision model.")))
+            Text(problem.name + " · " + (problem.error ?? String(localized: "No text detected. Try another selection.")))
                 .interfaceFont(.caption).foregroundStyle(.orange).lineLimit(1)
         }
         if let notice = materials.notice {
@@ -103,17 +108,10 @@ struct MaterialPreview: View {
             if let error = item.error { Text(error).foregroundStyle(.orange) }
             if let jpeg = item.jpeg, let image = NSImage(data: jpeg) {
                 Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 180)
-                Picker("Send", selection:Binding(get:{ item.imageMode }, set:{ materials.chooseImage(item.id,$0) })) {
-                    ForEach(Material.ImageMode.allCases, id:\.self) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }.pickerStyle(.segmented).disabled(!materials.policy.vision)
-                if !materials.policy.vision {
-                    Text("Text only · Local OCR").font(.caption).foregroundStyle(.secondary)
-                }
                 if !item.ready { ProgressView("Recognizing text…") }
-                else if item.imageMode != .image {
-                    TextEditor(text:Binding(get:{ item.text },set:{ materials.editText(item.id,$0) }))
+                else if !item.includeImage {
+                    Text("Text only · Local OCR").font(.caption).foregroundStyle(.secondary)
+                    ScrollView { Text(verbatim:item.text).textSelection(.enabled) }
                 }
             }
             if item.pages > 1 || item.type == "PDF" {
@@ -157,14 +155,21 @@ struct MaterialPreview: View {
                 }.background(.background, in: .rect(cornerRadius: 10))
             }
             HStack {
-                Button("Retry") {
-                    materials.load(item, range: item.range)
-                    dismiss()
+                if item.jpeg == nil || !item.usable {
+                    Button("Retry") {
+                        materials.load(item, range: item.range)
+                        dismiss()
+                    }
                 }
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                if item.jpeg == nil {
+                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                }
             }
         }.padding().frame(width: 520, height: 430).richerSurface()
+            .overlay(alignment:.topTrailing) {
+                if item.jpeg != nil { ImageCloseButton() }
+            }
     }
 }
 
@@ -335,17 +340,20 @@ struct TranscriptScroll: View, Equatable {
         // already fills the viewport. Pinning its predecessor too can shift
         // the anchor when SwiftUI corrects estimated heights on reversal.
         if turns.count > 32, let last = turns.last, last.answer.utf8.count > 4096 { return 1 }
-        var remaining = turns.count > 32 ? 3600 : 12000
+        // Bound the eager layout by content, including in medium-sized chats.
+        // A dense pair typically fills the viewport. Tiny exchanges still keep eight rows.
+        var bytes = 0
         var count = 0
         for turn in turns.suffix(8).reversed() {
             // A dense table owns a TextKit backing store. Virtualize it
             // as soon as a newer turn can cover the viewport.
             if turns.count > 32 && count > 0 && turn.answer.utf8.count > 4096 { break }
-            remaining -= turn.answer.utf8.count + turn.question.utf8.count
+            bytes += turn.answer.utf8.count + turn.question.utf8.count
             // A single lazy row above the eager tail can shift the scroll
             // origin by its entire height when it leaves the viewport.
             let lonePrefix = count == turns.count - 1
-            if count >= 2 && (remaining < 0 || (!lonePrefix && turn.answer.utf8.count > 3000)
+            let budget = lonePrefix ? 12000 : 2400
+            if count >= 2 && (bytes > budget
                 || turn.inputs?.isEmpty == false || turn.pictures?.isEmpty == false) { break }
             count += 1
         }
@@ -486,7 +494,7 @@ private struct LiveExchange: View {
             } else if session.running {
                 AgentProgress(session:session)
             }
-            if let error = session.error {
+            if let error = session.error, error != session.chat.turns.last?.failureReason {
                 if error.utf8.count > 190 || error.contains("\n") {
                     DisclosureGroup {
                         Text(verbatim:error).interfaceFont(.callout).textSelection(.enabled)
@@ -712,13 +720,28 @@ private struct QuestionFiles: View {
     }
 }
 
+struct ReplyTime: View {
+    let date:Date
+
+    var body: some View {
+        let calendar = Calendar.current
+        let style:Date.FormatStyle.DateStyle = calendar.isDateInToday(date) ? .omitted : .numeric
+        Text(verbatim:date.formatted(date:style,time:.shortened))
+            .interfaceFont(.caption).foregroundStyle(.secondary).monospacedDigit()
+            .lineLimit(1).fixedSize()
+            .help(date.formatted(date:.long,time:.standard))
+    }
+}
+
 struct AnswerActions: View {
     let answer: String
     private let detail: String?
+    private let finishedAt: Date?
     private let usage: RunUsage?
     private let menu: ReplyTarget?
 
-    init(answer:String,turn:ChatSession.Turn? = nil,showActions:Bool = true) {
+    init(answer:String,turn:ChatSession.Turn? = nil,showActions:Bool = true,lookupTime:Date? = nil) {
+        finishedAt = turn?.finishedAt ?? lookupTime
         self.answer = answer
         detail = turn?.attribution
         usage = turn?.usage
@@ -799,6 +822,10 @@ struct AnswerActions: View {
             if let detail {
                 Text(verbatim: detail).interfaceFont(.caption).lineLimit(1).truncationMode(.middle)
                     .help(detail + (usage.map { "\n" + $0.summary } ?? "")).accessibilityLabel(Text(verbatim: detail))
+            }
+            if let finishedAt {
+                if detail != nil { Text("·").interfaceFont(.caption) }
+                ReplyTime(date:finishedAt)
             }
         }.labelStyle(.iconOnly).buttonStyle(.borderless)
             .foregroundStyle(.secondary)
@@ -983,7 +1010,10 @@ private struct ChatExchange: View {
                               parts:turn.textParts, streaming:false,turnID:turn.id).lineSpacing(4)
                     .environment(\.answerLink, OutputLink.action(folder:turn.outputDirectory, turn:turn))
             }
-            if turn.stopped == true {
+            if let reason = turn.failureReason {
+                Label { Text(verbatim:"Failed · " + reason).textSelection(.enabled) } icon: { Image(systemName:"exclamationmark.triangle") }
+                    .interfaceFont(.callout).foregroundStyle(.orange)
+            } else if turn.stopped == true {
                 Label("Stopped",systemImage:"stop.circle").interfaceFont(.callout).foregroundStyle(.secondary)
             }
             if let records = turn.tools, records.contains(where:ScheduleReceipt.matches) {
@@ -1019,7 +1049,7 @@ struct TaskResultView: View {
                 ScrollView {
                     VStack(alignment:.leading) {
                         DictionaryEntryView(entry:entry,onAddToWordbook:wordbookHandler)
-                        if !session.output.isEmpty { AnswerActions(answer:session.output) }
+                        if !session.output.isEmpty { AnswerActions(answer:session.output,lookupTime:session.lookupTime) }
                         if let error = session.error { Text(verbatim:error).foregroundStyle(.orange) }
                     }
                 }

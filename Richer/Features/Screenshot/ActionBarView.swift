@@ -1,16 +1,17 @@
 import SwiftUI
 
 struct ActionBarView: View {
-    @State private var recognizedText:String?
-    var recognition:Task<String,Error>
-    var onAction:(Action,String) -> Void
+    @State private var pending:Action?
+    @State private var failed = false
+    let image:CGImage
+    var onAction:(Action,String?) -> Void
 
     enum Action {
         case refine, translate, dictionary, copy, attach
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(spacing: 6) {
             previewLine
             Divider().opacity(0.6)
             HStack(spacing: 8) {
@@ -29,34 +30,50 @@ struct ActionBarView: View {
             RoundedRectangle(cornerRadius: 15)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
-        .shadow(radius: 6, y: 2)
-        .task { recognizedText = (try? await recognition.value) ?? "" }
+        .task(id:pending) {
+            guard let action = pending else { return }
+            let text = (try? await OCRService.recognize(image))?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+            guard !Task.isCancelled else { return }
+            if text.isEmpty && action == .dictionary {
+                failed = true
+                pending = nil
+            } else {
+                onAction(action,text)
+            }
+        }
     }
 
     private var previewLine: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "text.viewfinder")
-                .font(.system(size: 11))
-                .foregroundStyle(.tint)
-            Text(recognizedText.map { $0.isEmpty ? String(localized:"No text detected") : $0 } ?? String(localized:"Recognizing text…"))
-                .font(.system(size: 15))
-                .lineLimit(2)
-                .truncationMode(.tail)
-                .textSelection(.enabled)
-                .foregroundStyle(.primary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        let height = min(180, max(48, 400 * CGFloat(image.height) / CGFloat(image.width)))
+        return Image(decorative:image,scale:2)
+            .resizable().scaledToFit()
+            .frame(width:400,height:height)
+            .background(Color.primary.opacity(0.035),in:.rect(cornerRadius:8))
+            .clipShape(.rect(cornerRadius:8))
+            .accessibilityLabel("Screenshot")
+            .overlay(alignment:.bottom) {
+                if pending != nil || failed {
+                    Text(failed ? "No text detected" : "Recognizing text…")
+                        .font(.caption).padding(.horizontal,10).padding(.vertical,4)
+                        .background(.background,in:Capsule()).padding(4)
+                }
+            }
     }
 
     private func actionButton(_ action: Action, label: LocalizedStringKey, systemImage: String) -> some View {
         Button {
-            onAction(action,recognizedText ?? "")
+            if action == .attach || action == .copy {
+                pending = nil
+                onAction(action,failed ? "" : nil)
+            } else if failed {
+                onAction(action,"")
+            } else { pending = action }
         } label: {
             Label(label, systemImage: systemImage)
                 .font(.system(size: 12, weight: .medium))
                 .frame(minWidth: 60)
         }
-        .disabled(action != .attach && (recognizedText ?? "").isEmpty)
+        .disabled(action != .attach && action != .copy && (pending != nil || (failed && action == .dictionary)))
         .buttonStyle(.borderless)
         .controlSize(.regular).padding(.vertical, 4)
     }

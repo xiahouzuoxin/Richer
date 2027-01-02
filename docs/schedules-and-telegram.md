@@ -43,6 +43,17 @@ With **Run once if missed** enabled, recurring jobs catch up once if the latest 
 - Long polling backs off on failure. Delivery is best effort. There is no durable outgoing queue. Check local history after network loss. Schedule state is saved before dispatch to avoid silently repeating side effects. Interrupted work is not automatically replayed.
 - A change to Telegram access does not undo work already executed. Stop running tasks separately. Previews and results travel through Telegram infrastructure.
 
+## Troubleshooting a run
+
+| What you see | What to check |
+| --- | --- |
+| Failed | Choose **Run history**. A failed execution can leave an error and tool activity even without an answer. If the task could not start, check the message in **Scheduled**. |
+| Stopped | Look for partial output in the run chat. Check any completed actions before choosing **Run now**. |
+| Completed · Delivery failed | Confirm the same Telegram account is paired, then choose **Resend saved text** from the task menu if available. Images are not resent. |
+| Telegram reconnecting | Open **Settings → Messaging**, check the last connection and use **Retry now** when available. Send a test after reconnecting. |
+
+If Richer cannot read the schedule list, it protects the existing data. If a backup is available, restore it with all tasks paused. Check the timing and delivery account before resuming each task.
+
 ## Recovering from a Keychain access failure
 
 If macOS denies access, Telegram settings offers **Retry Keychain access**. To pair again, enter a bot token in the secure field and choose **Save and pair again**. Richer saves the new token under a fresh Keychain account and retains the inaccessible item. A successful save resets the bot pairing, message links and remote permissions. Verify the new user ID and review each schedule’s delivery setting. Disconnect removes only the active token. Old entries can still contain valid credentials. Revoke the old token in BotFather if needed.

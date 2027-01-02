@@ -92,57 +92,10 @@ struct CaptionView: View {
         .help(viewModel.isRecording ? "Stop dictating" : "Dictate")
     }
 
-    // MARK: - Language + microphone chooser (reuses STTLocaleOption from InputView)
-
     private var languageDeviceMenu: some View {
-        WindowMenu {
-            Section("Language") {
-                ForEach(STTLocaleOption.allCases) { option in
-                    Button {
-                        viewModel.configure(source:option.code)
-                    } label: {
-                        if viewModel.sttLocale == option.code {
-                            Label(option.label, systemImage: "checkmark")
-                        } else {
-                            Text(option.label)
-                        }
-                    }
-                }
-            }
-            Section("Microphone") {
-                Button {
-                    viewModel.sttDeviceUID = nil
-                } label: {
-                    if viewModel.sttDeviceUID == nil {
-                        Label("System default", systemImage: "checkmark")
-                    } else {
-                        Text("System default")
-                    }
-                }
-                ForEach(AudioDeviceList.availableMicrophones()) { device in
-                    Button {
-                        viewModel.sttDeviceUID = device.uniqueID
-                    } label: {
-                        if viewModel.sttDeviceUID == device.uniqueID {
-                            Label(device.name, systemImage: "checkmark")
-                        } else {
-                            Text(device.name)
-                        }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(caption.foreground.opacity(0.72))
-                .frame(width: 12, height: 22)
-                .contentShape(.rect)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .disabled(viewModel.isRecording)
-        .help("Dictation language & microphone")
+        SpeechInputMenu(language:Binding(get:{ viewModel.sttLocale },set:{ viewModel.configure(source:$0) }),
+                        deviceUID:$viewModel.sttDeviceUID,
+                        recording:viewModel.isRecording, tint:caption.foreground.opacity(0.72), height:22)
     }
 
     private var translationMenu: some View {

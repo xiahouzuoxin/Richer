@@ -248,13 +248,13 @@ struct Schedule: Codable, Identifiable, Equatable {
         persist()
     }
 
-    @discardableResult func finished(_ chat:UUID, success:Bool) -> Schedule.Run? {
+    @discardableResult func finished(_ chat:UUID, success:Bool, failure:String? = nil) -> Schedule.Run? {
         guard let id = active.first(where:{ $0.value == chat })?.key else { return nil }
         active[id] = nil
         defer { Task { @MainActor in self.drain() } }
         if let i = items.firstIndex(where:{ $0.id == id }) {
             items[i].failedTurnID = nil
-            items[i].status = success ? "Completed" : "Stopped or failed"
+            items[i].status = success ? "Completed" : (failure.map { "Failed · " + $0 } ?? "Stopped")
             persist()
             return success ? items[i].history.first : nil
         }

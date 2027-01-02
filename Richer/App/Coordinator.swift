@@ -615,10 +615,10 @@ final class Coordinator {
                 return
             }
             inputController.minimize()
-            let rect = await regionController.pickRegion()
+            let selection = await regionController.pickRegion()
             defer { if presentation == token { openInputWindow(returning: true) } }
-            guard let rect, presentation == token else { return }
-            guard let image = await ScreenshotCapture.capture(rect:rect,maxEdge:2048)
+            guard let selection, presentation == token else { return }
+            guard let image = await ScreenshotCapture.capture(rect:selection.rect,overlayID:selection.overlayID,maxEdge:2048)
             else { vm.session.error = String(localized: "Screenshot failed."); return }
             if presentation == token {
                 vm.session.materials.add([Material(name: String(localized: "Screenshot"), source: .capture(image))])
@@ -644,14 +644,14 @@ final class Coordinator {
                 return
             }
 
-            guard let rect = await regionController.pickRegion() else {
+            guard let selection = await regionController.pickRegion() else {
                 return  // user cancelled
             }
             // Action-bar dismiss has its own click-outside monitor, so make sure no
             // stale bar lingers from a previous capture.
             actionBarController.dismiss()
 
-            guard let image = await ScreenshotCapture.capture(rect:rect,maxEdge:2048) else {
+            guard let image = await ScreenshotCapture.capture(rect:selection.rect,overlayID:selection.overlayID,maxEdge:2048) else {
                 openPopup(
                     with: "",
                     intent: .dictionary,
@@ -660,23 +660,25 @@ final class Coordinator {
                 return
             }
 
-            actionBarController.show(image:image, nearRect:rect) { [weak self] action, text, recognition in
+            let rect = selection.rect
+            actionBarController.show(image:image, nearRect:rect) { [weak self] action, result in
                 guard let self else { return }
+                let text = result ?? ""
                 switch action {
-                case .refine:
-                    self.openPopup(with: text, intent: .refine)
-                case .translate:
-                    self.openPopup(with: text, intent: .translate)
-                case .dictionary:
-                    self.openPopup(with: text, intent: .dictionary)
+                case .refine, .translate:
+                    self.openPopup(with:text, intent:action == .translate ? .translate : .refine,
+                                   fallbackImage:text.isEmpty ? image : nil)
                 case .attach:
                     self.openInputWindow()
                     self.inputController.viewModel?.session.materials.add([
-                        Material(name:String(localized:"Screenshot"), source:.capture(image), captureText:recognition)
+                        Material(name:String(localized:"Screenshot"),source:.capture(image),recognized:result)
                     ])
+                case .dictionary:
+                    self.openPopup(with: text, intent: .dictionary)
                 case .copy:
+                    let screenshot = NSImage(cgImage:image,size:rect.size)
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
+                    NSPasteboard.general.writeObjects([screenshot])
                 }
             }
         }
@@ -684,7 +686,7 @@ final class Coordinator {
 
     func openPopup(
         with text: String, intent: WriteIntent, errorMessage: String? = nil, refineOptions: RefineOptions = .polish,
-        providerID: UUID? = nil
+        providerID: UUID? = nil, fallbackImage:CGImage? = nil
     ) {
         guard let modelContainer else {
             NSLog("[Richer] openPopup aborted: modelContainer not set")
@@ -694,7 +696,29 @@ final class Coordinator {
             openInputWindow(skill: skill, prefilledText: text)
             guard let vm = inputController.viewModel else { return }
             vm.session.options = refineOptions
-            if !text.isEmpty { vm.session.prepare(vm, context: modelContainer.mainContext, clearDraft: true) }
+            if !text.isEmpty {
+                vm.session.prepare(vm, context:modelContainer.mainContext, clearDraft:true)
+            } else if let fallbackImage {
+                let session = vm.session
+                guard !Materials.legacyTextOnly, session.imagePolicy(providerStore).vision,
+                      let destination = session.provider(providerStore) else {
+                    session.error = String(localized:"No text detected. Try another selection.")
+                    return
+                }
+                let item = Material(name:String(localized:"Screenshot"),source:.capture(fallbackImage),recognized:"")
+                let files = session.materials
+                files.configureImages(vision:true,writing:true)
+                files.add([item])
+                let token = presentation
+                Task { [weak self] in
+                    await files.waitForRead(item.id)
+                    guard let self, self.presentation == token, self.inputController.viewModel === vm,
+                          session.materials === files, files.items.count == 1, files.items.first?.id == item.id,
+                          files.items.first?.usable == true, vm.inputText.isEmpty, session.skill == skill,
+                          session.provider(self.providerStore)?.sameRequest(as:destination) == true else { return }
+                    session.prepare(vm,context:modelContainer.mainContext,clearDraft:true)
+                }
+            }
             return
         }
         let input = makeInput()
@@ -1036,7 +1060,8 @@ extension Coordinator {
         let run:Schedule.Run?
         if away.removeValue(forKey:id) != nil {
             delivery[id] = nil
-            run = schedules.finished(id,success:completed)
+            let failure = session.saveFailed && !completed ? "Could not save run history." : session.chat.turns.last?.failureReason
+            run = schedules.finished(id,success:completed,failure:failure)
         } else { run = nil }
         if deliver {
             let turn = session.chat.turns.last?.id
@@ -1063,7 +1088,9 @@ extension Coordinator {
         if away[id] != nil {
             deadlines[id] = Task { [weak vm] in
                 do { try await Task.sleep(for:.seconds(600)) } catch { return }
-                if vm?.session.grant?.id == grant.id { vm?.session.stop() }
+                if let session = vm?.session, session.grant?.id == grant.id {
+                    session.stop(failure:session.scheduledRun ? "Approval timed out after 10 minutes." : nil)
+                }
             }
         }
     }

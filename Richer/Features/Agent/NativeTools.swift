@@ -132,8 +132,10 @@ extension Coordinator {
             guard images.count == 1, let bytes = images[0].jpeg else { throw ToolFailure("Attach one matching image.") }
             target = file
             operation = {
-                if let text = images[0].recognized { return Output(text:text) }
-                if let pending = images[0].captureText { return Output(text:try await pending.value) }
+                if let text = images[0].recognized {
+                    guard !text.isEmpty else { throw OCRError.noText }
+                    return Output(text:text)
+                }
                 return Output(text:try await OCRService.recognize(jpeg:bytes))
             }
         case "capture_region","capture_window","capture_screen":
@@ -164,7 +166,7 @@ extension Coordinator {
                     let area:CGRect
                     if manual {
                         guard let picked = await host.regionController.pickRegion() else { throw CancellationError() }
-                        area = picked
+                        area = picked.rect
                     } else {
                         guard let displayID, let current = NSScreen.screens.first,
                               current.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber == displayID,

@@ -1,11 +1,11 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "No text detected. Edit the text or choose a vision model.": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"未识别到文字，请编辑文字或选择支持图片的模型。"}}}},
+    "Wait for files or remove unavailable items.": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"请等待文件就绪或移除不可用的附件。"}}}},
+    "No text detected. Try another selection.": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"未识别到文字，请重新选取区域。"}}}},
     "Text only · Local OCR": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"仅发送文字 · 本机识别"}}}},
     "No text detected": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"未识别到文字"}}}},
     "Recognizing text…": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"正在识别文字…"}}}},
-    "Image + text": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"图片和文字"}}}},
     "Resend saved text": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "重发已保存的文本"}}}},
     "Invalid bot token": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "机器人令牌无效"}}}},
     "Bot access denied": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "机器人访问被拒绝"}}}},
@@ -799,7 +799,6 @@
     "Choose a connection first." : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Choose a connection first."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "请先选择模型连接。"}}}},
     "Choose a vision model or use OCR only." : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Choose a vision model or use OCR only."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "请选择视觉模型或仅使用识别文本。"}}}},
     "Enter a request or choose a plugin." : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Enter a request or choose a plugin."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "请输入要求或选择插件。"}}}},
-    "Wait for files, include images or remove unavailable items." : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Wait for files, include images or remove unavailable items."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "请等待读取完成，勾选包含图片，或移除不可用的材料。"}}}},
     "File exceeds 20 MB." : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "File exceeds 20 MB."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "文件超过 20 MB。"}}}},
     "Context exceeds 120 KB. Select fewer pages or start a new task." : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Context exceeds 120 KB. Select fewer pages or start a new task."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "上下文超过 120 KB，请减少页数或新建任务。"}}}},
     "Enter a word without files." : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Enter a word without files."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "查词只接受文字，请移除附件。"}}}},

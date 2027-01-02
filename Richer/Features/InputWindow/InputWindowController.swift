@@ -289,9 +289,11 @@ final class InputWindowController: NSObject, NSWindowDelegate, NSSplitViewDelega
                 window.makeFirstResponder(nil)
             }
             window.initialFirstResponder = nil
-            if let host { host.removeFromSuperview() }
+            // Replacing a detail normally leaves the split unchanged. Avoid
+            // proposing full-window width to SwiftUI before the sidebar inset.
+            hosting.frame = host?.frame ?? workspace.bounds
+            host?.removeFromSuperview()
             host = hosting
-            hosting.frame = workspace.bounds
             workspace.addSubview(hosting)
             layoutPanes(workspace)
         } else {

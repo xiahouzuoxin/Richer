@@ -4,9 +4,49 @@ import KeyboardShortcuts
 @testable import Richer
 
 @main @MainActor struct HotkeysTests {
+    // Simulate the last picker frame still being visible during capture.
+    private static func checkSelectionEdges() {
+        let bounds = NSRect(x:0,y:0,width:80,height:60)
+        let window = NSWindow(contentRect:bounds,styleMask:.borderless,backing:.buffered,defer:false)
+        let picker = RegionPickerView(frame:bounds)
+        window.contentView = picker
+        func mouse(_ type:NSEvent.EventType, _ point:NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],timestamp:0,
+                windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!
+        }
+        for scale in [1,2] {
+            let inset = 10 * scale
+            let bitmap = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:80*scale,pixelsHigh:60*scale,
+                bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,
+                bytesPerRow:0,bitsPerPixel:0)!
+            picker.mouseDown(with:mouse(.leftMouseDown,NSPoint(x:70,y:50)))
+            picker.mouseDragged(with:mouse(.leftMouseDragged,NSPoint(x:10,y:10)))
+            NSGraphicsContext.saveGraphicsState()
+            let context = NSGraphicsContext(bitmapImageRep:bitmap)!
+            NSGraphicsContext.current = context
+            context.cgContext.scaleBy(x:CGFloat(scale),y:CGFloat(scale))
+            NSColor.clear.setFill()
+            bounds.fill(using:.copy)
+            picker.draw(bounds)
+            NSGraphicsContext.restoreGraphicsState()
+            precondition(bitmap.colorAt(x:0,y:0)!.alphaComponent > 0)
+            for y in inset..<(bitmap.pixelsHigh-inset) {
+                for x in inset..<(bitmap.pixelsWide-inset) {
+                    precondition(bitmap.colorAt(x:x,y:y)!.alphaComponent == 0)
+                }
+            }
+        }
+        print("PASS: picker leaves the entire selection transparent at 1x and 2x")
+    }
+
     static func main() async throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
+        checkSelectionEdges()
+        for (id,code) in [("zh-Hans","zh-CN"),("zh-Hant","zh-TW"),("de","de-DE"),("ru","ru-RU"),("pt","pt-BR"),("xx","en-US")] {
+            precondition(STTLocaleOption.defaultCode(for:Locale(identifier:id)) == code)
+        }
+        print("PASS: shared dictation and caption language defaults")
         let menu = MenuBarContent.visibleSkills(Skill.defaults + [Skill(name:"Reply"), Skill(name:"Hidden", enabled:false)])
         precondition(!Skill.defaults.contains { $0.id == "reply" } && !menu.contains { $0.id == "reply" })
         precondition(menu.contains { $0.name == "Reply" } && !menu.contains { !$0.enabled })

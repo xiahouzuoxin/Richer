@@ -26,21 +26,9 @@ struct Material: Identifiable, Sendable {
     var error: String?
     var ready = false
     var jpeg: Data?
-    enum ImageMode: CaseIterable, Sendable {
-        case image, text, both
-        var title: String {
-            switch self {
-            case .image: String(localized:"Image")
-            case .text: String(localized:"Text")
-            case .both: String(localized:"Image + text")
-            }
-        }
-    }
     var includeImage = false
-    var imageMode: ImageMode = .image
-    var imageChoice: ImageMode?
+    // nil means untried. An empty result can fall back to the image without retrying OCR.
     var recognized: String?
-    var captureText: Task<String, Error>?
     var range: ClosedRange<Int>?
     var automaticPreview = false
     var scannedPreviewDigest: SHA256.Digest?
@@ -228,7 +216,7 @@ final class Materials {
     var revision = UUID()
     var issue: String? {
         if items.contains(where: { !$0.usable }) {
-            return String(localized: "Wait for files, include images or remove unavailable items.")
+            return String(localized: "Wait for files or remove unavailable items.")
         }
         if items.reduce(0, { $0 + $1.bytes }) > 50 * 1024 * 1024 { return "Total exceeds 50 MB." }
         return notice
@@ -297,7 +285,7 @@ final class Materials {
         pending.folder = nil
         pending.text = ""
         pending.jpeg = nil
-        if item.ready { pending.recognized = nil; pending.captureText = nil }
+        if item.ready { pending.recognized = nil }
         pending.detectedType = nil
         pending.format = nil
         pending.error = nil
@@ -317,6 +305,10 @@ final class Materials {
             self.reads[item.id] = nil
             self.applyMode(i)
         }
+    }
+
+    func waitForRead(_ id:UUID) async {
+        await reads[id]?.value
     }
 
     func remove(_ id: UUID) {
@@ -345,48 +337,24 @@ final class Materials {
         for i in items.indices { applyMode(i) }
     }
 
-    func chooseImage(_ id:UUID, _ mode:Material.ImageMode) {
-        guard let i = items.firstIndex(where:{ $0.id == id }), items[i].jpeg != nil else { return }
-        items[i].imageChoice = mode
-        applyMode(i)
-    }
-
-    func editText(_ id:UUID, _ value:String) {
-        guard let i = items.firstIndex(where:{ $0.id == id }), items[i].imageMode != .image else { return }
-        items[i].recognized = value
-        items[i].text = value
-        revision = UUID()
-    }
-
     private func applyMode(_ i:Int) {
         guard let jpeg = items[i].jpeg else { return }
         let id = items[i].id
-        let fallback: Material.ImageMode = policy.writing || Self.legacyTextOnly ? .text : .image
-        let mode = policy.vision ? items[i].imageChoice ?? fallback : .text
+        let vision = policy.vision && !Self.legacyTextOnly
+        let recognized = items[i].recognized
+        let sendImage = vision && (!policy.writing || recognized == "")
         revision = UUID()
-        items[i].imageMode = mode
-        items[i].includeImage = mode != .text
-        items[i].text = mode == .image ? "" : items[i].recognized ?? ""
+        items[i].includeImage = sendImage
+        items[i].text = sendImage ? "" : recognized ?? ""
         items[i].error = nil
-        items[i].ready = mode == .image || items[i].recognized != nil
+        items[i].ready = sendImage || recognized != nil
         guard !items[i].ready, reads[id] == nil else { return }
-        let capture = items[i].captureText
         reads[id] = Task { [weak self] in
-            let text:String
-            var failure:String?
-            do {
-                if let capture { text = try await capture.value }
-                else { text = try await OCRService.recognize(jpeg:jpeg) }
-            } catch {
-                text = ""
-                failure = error.localizedDescription
-            }
+            let text = (try? await OCRService.recognize(jpeg:jpeg))?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
             guard !Task.isCancelled, let self, let index = self.items.firstIndex(where:{ $0.id == id }) else { return }
             self.reads[id] = nil
-            self.items[index].captureText = nil
             self.items[index].recognized = text
             self.applyMode(index)
-            if self.items[index].imageMode == .text { self.items[index].error = failure }
         }
     }
 

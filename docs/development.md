@@ -70,6 +70,10 @@ xcodebuild -project Richer.xcodeproj -scheme Richer -configuration Release \
   -derivedDataPath build ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
 products="$PWD/build/Build/Products/Release"
 tools/tests/run-native-bench.sh "$products"
+tools/tests/run-native-bench.sh "$products" --prepare-only
+tools/tests/run-native-bench.sh "$products" --hidden --switch-history
+tools/tests/run-native-bench.sh "$products" --hidden --quiet
+tools/tests/run-native-bench.sh "$products" --hidden --quiet --tg --many
 tools/tests/run-native-bench.sh "$products" --transcript
 tools/tests/run-native-bench.sh "$products" --transcript --distinct
 tools/tests/run-native-bench.sh "$products" --workloads
@@ -77,6 +81,8 @@ tools/tests/run-native-bench.sh "$products" --workloads --energy
 tools/tests/run-native-bench.sh "$products" --pipeline --reference
 tools/tests/run-native-bench.sh "$products" --pipeline
 ```
+
+The hidden switch test cycles through four synthetic chats (1, 10, 100 and 1,000 turns), warms up once per chat and measures 100 selections through synchronous layout. It checks window release after closing. The quiet test samples two 51-second windows. Add `--tg --many` for a simulated Telegram long poll and 100 future schedules. The process energy counter excludes the real network and does not measure whole-device battery drain.
 
 The script compiles optimized app sources with a benchmark entry point. It reads the packaged allocator preference and applies it to the benchmark process before launch. A direct invocation of the executable from a shell bypasses Launch Services. For comparisons use matching products for each revision. Use the same compiler options, display, text size and window position, and avoid running builds or other GUI tests while measuring. The default run exercises panel presentation, typing, cancellation and repeated window lifecycles. The transcript run resizes and scrolls 180 synthetic turns, including twelve 80-row tables, then checks for blank viewports while streaming. Use --distinct to vary every answer and table, so repeated fixtures cannot hide layout work. Paced timings include a 16 ms yield per event. Measure idle CPU and memory separately on the packaged app.
 

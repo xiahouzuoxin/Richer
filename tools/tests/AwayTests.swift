@@ -6,6 +6,10 @@ private struct LocalAnswer:LLMClient {
     var supportsTools:Bool { true }
     func stream(_ request:LLMRequest) -> AsyncThrowingStream<TextDelta,Error> {
         AsyncThrowingStream { stream in
+            if request.messages.last?.content == "scheduled-failure" {
+                stream.finish(throwing:LLMError.http(status:429,body:"private-body"))
+                return
+            }
             if request.messages.last?.content == "scheduled-clock" {
                 precondition(request.historyCount == 0 && request.images.isEmpty)
                 precondition(!request.messages.contains { $0.content.contains("Offline answer") || $0.content.contains("prior-marker") })
@@ -99,6 +103,13 @@ private final class BotFixture:URLProtocol {
         let session = TaskSession(clientFactory:{ _,_ in LocalAnswer() })
         let vm = InputViewModel(providerStore:host.providerStore,library:host.skills,session:session,toolDefaults:prefs)
         host.inputController.browser.current = vm
+        let first = TaskSession(clientFactory:{ _,_ in LocalAnswer() })
+        let newVM = InputViewModel(providerStore:host.providerStore,library:host.skills,session:first,toolDefaults:prefs)
+        let failedKey = try host.runAway("scheduled-failure",continuing:newVM,scheduled:true,destination:model.scheduleKey,telegram:false)
+        try await wait { !first.running }
+        let initial = try await host.scheduleLog(failedKey)
+        precondition(initial?.session.chat.turns.count == 1 && initial?.session.chat.turns.first?.failureReason == "Provider returned HTTP 429.")
+        print("PASS: first scheduled run failed without output and reloaded")
         let key = try host.runAway("prior-marker",continuing:vm,scheduled:true,destination:model.scheduleKey,telegram:false)
         try await wait { !session.running }
         precondition(session.chat.id == key && session.chat.turns.first?.scheduledAt != nil)
@@ -128,11 +139,31 @@ private final class BotFixture:URLProtocol {
         host.inputController.browser.current = nil
         let restored = try await host.scheduleLog(key)
         precondition(restored?.session.chat.turns.count == 3 && restored?.session.chat.turns.allSatisfy { $0.scheduledAt != nil } == true)
+        host.inputController.browser.current = vm
+        item.prompt = "scheduled-failure"
+        item.telegram = false
+        host.schedules.update(item)
+        host.schedules.run(item.id)
+        try await wait { !session.running && session.chat.turns.count == 4 }
+        precondition(host.schedules.items.first?.status == "Failed · Provider returned HTTP 429.")
+        host.inputController.browser.current = nil
+        let failed = try await host.scheduleLog(key)
+        let last = failed?.session.chat.turns.last
+        precondition(last?.failureReason == "Provider returned HTTP 429." && last?.scheduledAt != nil)
+        precondition(last?.stopped == true && last?.answer == "" && session.retry == nil)
+        host.inputController.browser.current = vm
+        item.prompt = "scheduled-clock"
+        host.schedules.update(item)
+        host.schedules.run(item.id)
+        try await wait { !session.running && session.chat.turns.count == 5 }
+        precondition(host.schedules.items.first?.status == "Completed")
+        precondition(session.chat.turns[3].failureReason != nil && session.chat.turns.last?.failureReason == nil)
+        print("PASS: scheduled failure persisted, HTTP body excluded, next run recovered")
         vm.editDraft("Draft in the log")
         host.inputController.browser.current = vm
         host.schedules.run(item.id)
         try await wait { host.schedules.items.first?.status.contains("busy") == true }
-        precondition(session.chat.turns.count == 3 && vm.inputText == "Draft in the log")
+        precondition(session.chat.turns.count == 5 && vm.inputText == "Draft in the log")
         let saved = ScheduleService(host,defaults:prefs)
         precondition(saved.items.first?.history.first?.id == key)
         host.schedules.update(item,delete:true)

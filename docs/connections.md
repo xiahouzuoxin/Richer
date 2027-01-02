@@ -100,7 +100,7 @@ The built-in loop allows up to 24 decisions. The tool executor limits unique cal
 |---|---|
 | Text, code, logs, CSV, JSON | Content detection works without a file extension. Text with no explicit page breaks is split into logical pages of 4,000 characters. |
 | PDF | Uses embedded text where available and Vision OCR for scanned pages. |
-| Images and screenshots | OCR text and an optional JPEG up to 2,048 pixels on the longest side. Check the preview before sharing. |
+| Images and screenshots | Ask uses the image on vision connections. Text-only connections use local OCR. Translate and Refine try OCR first and can send the image when no text is recognized. Prior image-sharing opt-outs are respected. Image file previews are limited to 2,048 pixels on the longest side. |
 | DOCX, XLSX, PPTX, OpenDocument | Reads selected XML parts in memory. Sheets and slides count as pages. Hidden cells or slides can be included. Macros are never run. |
 | RTF and binary property lists | Extracts text locally. |
 | Folder or repository | The built-in agent requests listings, literal searches and numbered text excerpts on demand. |

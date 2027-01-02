@@ -265,10 +265,73 @@ private struct StreamFixture: LLMClient {
         print("released_KiB",footprint())
     }
 
+    // Keep the fixture bounded. Repeatedly creating fresh SwiftData rows here
+    // would measure retained test records instead of the cost of switching.
+    func switchHistory(_ store:ProviderStore, _ prefs:UserDefaults, _ db:ModelContainer) async throws {
+        let owner = Coordinator(providerStore:store,defaults:prefs)
+        owner.modelContainer = db
+        let controller = owner.inputController
+        let vm = InputViewModel(providerStore:store,library:owner.skills)
+        let prose = String(repeating:"A short **example** with a few details. ",count:26)
+        let counts = [1,10,100,1000]
+        var rows = [HistoryEntry]()
+        for n in counts {
+            let turns = (0..<n).map { i in
+                ChatSession.Turn(id:UUID(),question:"Question \(i)",attachments:[],skill:"Ask",skillID:"free",
+                                 model:"fixture",target:"",notes:"",answer:"\(i) " + prose,finishedAt:.now)
+            }
+            let entry = HistoryEntry(kind:.agent,originalText:"Test",resultText:prose,
+                                     modeOrTargetLang:"free",providerLabel:"Fixture",modelID:"fixture")
+            entry.transcript = try JSONEncoder().encode(turns)
+            entry.updateSummary(turns)
+            db.mainContext.insert(entry)
+            rows.append(entry)
+        }
+        try db.mainContext.save()
+        controller.prepare(viewModel:vm,modelContainer:db,openingStandard:true,onOpenHistory:{})
+        controller.attachWorkspace()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        weak var root = controller.window?.contentView
+        var selection = counts.map { _ in [Double]() }
+        var layout = selection
+        var totals = selection
+        var peak = footprint()
+        print("fixture_KiB",peak)
+        for i in 0..<104 {
+            let j = i % rows.count
+            let start = now()
+            try await owner.selectSession(rows[j].id,context:db.mainContext)
+            let ready = now()
+            root?.layoutSubtreeIfNeeded()
+            let end = now()
+            guard controller.window?.isVisible == false, root != nil,
+                  controller.viewModel?.session.chat.turns.count == counts[j] else {
+                throw TaskIssue("Unexpected history selection")
+            }
+            if i >= 4 {
+                selection[j].append(ready-start)
+                layout[j].append(end-ready)
+                totals[j].append(end-start)
+            }
+            try await Task.sleep(for:.milliseconds(55))
+            peak = max(peak,footprint())
+            if (i+1).isMultiple(of:20) { print("switches",i+1,"KiB",footprint()) }
+        }
+        for (j,n) in counts.enumerated() {
+            let times = totals[j].sorted()
+            print("turns",n,"select_ms",selection[j].sorted()[12],"layout_ms",layout[j].sorted()[12],
+                  "total_p50",times[12],"p95",times[23])
+        }
+        controller.close()
+        try await Task.sleep(for:.seconds(6))
+        guard root == nil, controller.window == nil else { throw TaskIssue("Workspace retained") }
+        print("peak_sample_KiB",peak,"closed_KiB",footprint())
+    }
+
     func run() async throws {
         if CommandLine.arguments.contains("--hidden") {
             let flags = Set(CommandLine.arguments)
-            guard !flags.isDisjoint(with:["--local-history","--pipeline","--workloads","--prepare-only","--transcript","--quiet"]) else { throw TaskIssue("Unsupported hidden workload") }
+            guard !flags.isDisjoint(with:["--local-history","--pipeline","--workloads","--prepare-only","--transcript","--quiet","--switch-history"]) else { throw TaskIssue("Unsupported hidden workload") }
         }
         if CommandLine.arguments.contains("--pipeline") { try await pipeline(); return }
         if CommandLine.arguments.contains("--workloads") { try workloads(); return }
@@ -283,6 +346,10 @@ private struct StreamFixture: LLMClient {
                 keychainKeyId: nil))
         let container = try ModelContainer(
             for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        if CommandLine.arguments.contains("--switch-history") {
+            try await switchHistory(store,preferences,container)
+            return
+        }
         if CommandLine.arguments.contains("--quiet") {
             try await quiet(store,preferences,container)
             return

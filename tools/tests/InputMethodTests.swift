@@ -5,6 +5,14 @@ import SwiftUI
 @main struct InputMethodTests {
     @MainActor static func main() {
         _ = NSApplication.shared
+        for kind in [PopupPanel.Kind.popup, .caption, .screenshot] {
+            let overlay = PopupPanel(contentRect:NSRect(x:0,y:0,width:480,height:320),kind:kind)
+            precondition(overlay.canBecomeKey == (kind != .screenshot) && !overlay.canBecomeMain)
+            precondition(overlay.level == (kind == .screenshot ? .popUpMenu : .floating))
+            precondition(overlay.collectionBehavior.contains(kind == .caption ? .stationary : .transient))
+            precondition(overlay.styleMask.contains(.nonactivatingPanel) && overlay.collectionBehavior.contains(.fullScreenAuxiliary))
+            overlay.close()
+        }
         let panel = InputPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 380))
         precondition(panel.styleMask.contains(.nonactivatingPanel))
         precondition(panel.level == .floating)

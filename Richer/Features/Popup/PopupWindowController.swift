@@ -5,12 +5,10 @@ import SwiftUI
 @MainActor
 final class PopupWindowController {
     private var panel: PopupPanel?
-    private var localMonitor: Any?
     private var globalMonitor: Any?
     private var keyMonitor: Any?
 
     func show(viewModel: PopupViewModel, at point: NSPoint, modelContainer: ModelContainer) {
-        NSLog("[Richer] PopupWindowController.show entered")
         dismiss()
 
         let view = PopupView(viewModel: viewModel) { [weak self] in
@@ -22,26 +20,16 @@ final class PopupWindowController {
         hosting.translatesAutoresizingMaskIntoConstraints = false
 
         let panelRect = NSRect(x: 0, y: 0, width: 510, height: 342)
-        let panel = PopupPanel(contentRect: panelRect, canBecomeKey: true)
+        let panel = PopupPanel(contentRect: panelRect, kind: .popup)
 
-        let container = NSView(frame: panelRect)
-        container.autoresizingMask = [.width, .height]
-        container.addSubview(hosting)
-        NSLayoutConstraint.activate([
-            hosting.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            hosting.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            hosting.topAnchor.constraint(equalTo: container.topAnchor),
-            hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
         panel.contentMinSize = NSSize(width: 480, height: 320)
-        panel.contentView = container
+        panel.host(hosting)
 
         FloatingPlacement.place(panel,at:point,minimum:panel.minSize)
         panel.orderFrontRegardless()
 
         self.panel = panel
         installMonitors()
-        NSLog("[Richer] popup panel shown at \(panel.frame)")
     }
 
     func dismiss() {
@@ -65,8 +53,7 @@ final class PopupWindowController {
     }
 
     private func removeMonitors() {
-        [localMonitor, globalMonitor, keyMonitor].forEach { if let m = $0 { NSEvent.removeMonitor(m) } }
-        localMonitor = nil
+        [globalMonitor, keyMonitor].forEach { if let m = $0 { NSEvent.removeMonitor(m) } }
         globalMonitor = nil
         keyMonitor = nil
     }

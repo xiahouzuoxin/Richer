@@ -1,27 +1,26 @@
 import AppKit
 import SwiftUI
 
-/// Shows the post-OCR action bar near the captured rect, dispatches button taps to
+/// Shows the screenshot action bar near the captured rect, dispatches button taps to
 /// the caller, and tears itself down on outside click / Esc / button activation.
 @MainActor
 final class ActionBarController {
-    private var recognition:Task<String,Error>?
-    private var panel: ActionBarPanel?
+    private var captureID:UUID?
+    private var panel: PopupPanel?
     private var globalMonitor: Any?
     private var keyMonitor: Any?
 
     /// Show the action bar. `nearRect` is in global AppKit coordinates (the same
     /// rect produced by `ScreenshotRegionController.pickRegion`). `onAction` is
     /// invoked once when the user picks a button (or never, if dismissed).
-    func show(image:CGImage, nearRect:NSRect, onAction:@escaping (ActionBarView.Action,String,Task<String,Error>) -> Void) {
+    func show(image:CGImage, nearRect:NSRect, onAction:@escaping (ActionBarView.Action,String?) -> Void) {
         dismiss()
-        let task = Task { try await OCRService.recognize(image) }
-        recognition = task
-        let view = ActionBarView(recognition:task) { [weak self] action,text in
-            guard let self else { return }
-            self.recognition = nil
+        let id = UUID()
+        captureID = id
+        let view = ActionBarView(image:image) { [weak self] action,text in
+            guard let self, self.captureID == id else { return }
             self.dismiss()
-            onAction(action,text,task)
+            onAction(action,text)
         }
         let hosting = NSHostingView(rootView: view)
         hosting.translatesAutoresizingMaskIntoConstraints = false
@@ -31,21 +30,17 @@ final class ActionBarController {
         let width = min(max(intrinsic.width, 360), 760)
         let height = max(intrinsic.height, 102)
         let panelRect = NSRect(x: 0, y: 0, width: width, height: height)
-        let panel = ActionBarPanel(contentRect: panelRect)
+        let panel = PopupPanel(contentRect: panelRect, kind: .screenshot)
 
-        let container = NSView(frame: panelRect)
-        container.autoresizingMask = [.width, .height]
-        container.addSubview(hosting)
-        NSLayoutConstraint.activate([
-            hosting.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            hosting.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            hosting.topAnchor.constraint(equalTo: container.topAnchor),
-            hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
-        panel.contentView = container
+        panel.host(hosting)
 
+        // Prefer a side that leaves the selection visible.
+        let below = nearRect.minY - height - 8
+        let above = nearRect.maxY + 8
+        let visible = NSScreen.screens.first { $0.frame.contains(NSPoint(x:nearRect.midX,y:nearRect.midY)) }?.visibleFrame
+        let placeAbove = visible.map { below < $0.minY && above + height <= $0.maxY } ?? false
         let origin = clamp(
-            origin: NSPoint(x: nearRect.midX - width / 2, y: nearRect.minY - height - 8),
+            origin: NSPoint(x: nearRect.midX - width / 2, y: placeAbove ? above : below),
             panelSize: panelRect.size)
         panel.setFrameOrigin(origin)
         panel.orderFrontRegardless()
@@ -55,8 +50,8 @@ final class ActionBarController {
     }
 
     func dismiss() {
-        recognition?.cancel()
-        recognition = nil
+        captureID = nil
+        panel?.contentView = nil
         removeMonitors()
         panel?.orderOut(nil)
         panel = nil

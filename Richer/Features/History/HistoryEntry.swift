@@ -106,7 +106,7 @@ final class HistoryEntry {
         let skillID = kind == .agent ? modeOrTargetLang : kind.rawValue
         return [.init(id: id, question: originalText, attachments: [], skill: skillID == "free" ? "Ask" : skillID,
                       skillID: skillID, model: modelID, target: modeOrTargetLang,
-                      notes: replyContext ?? "", answer: resultText)]
+                      notes: replyContext ?? "", answer: resultText, finishedAt:timestamp)]
     }
 
     var refineOptions: RefineOptions {

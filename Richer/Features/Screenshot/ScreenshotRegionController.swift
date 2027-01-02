@@ -5,14 +5,19 @@ import AppKit
 /// user cancelled (Esc, or click without dragging).
 @MainActor
 final class ScreenshotRegionController {
+    struct Selection {
+        let rect: NSRect
+        let overlayID: CGWindowID
+    }
+
     private var panels: [(panel: ScreenshotRegionPanel, screen: NSScreen, view: RegionPickerView)] = []
     private var keyMonitor: Any?
     private var pushedCursor = false
-    private var continuation: CheckedContinuation<NSRect?, Never>?
+    private var continuation: CheckedContinuation<Selection?, Never>?
 
     private var requestID = UUID()
 
-    func pickRegion() async -> NSRect? {
+    func pickRegion() async -> Selection? {
         guard !Task.isCancelled, !NSScreen.screens.isEmpty else { return nil }
         let id = UUID()
         requestID = id
@@ -86,10 +91,10 @@ final class ScreenshotRegionController {
             width: rectInView.width,
             height: rectInView.height
         )
-        cleanup(result: global)
+        cleanup(result: Selection(rect:global, overlayID:CGWindowID(entry.panel.windowNumber)))
     }
 
-    private func cleanup(result: NSRect?) {
+    private func cleanup(result: Selection?) {
         for entry in panels { entry.panel.orderOut(nil) }
         panels.removeAll()
         if let m = keyMonitor {

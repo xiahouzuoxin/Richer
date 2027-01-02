@@ -857,54 +857,9 @@ struct InputView: View {
             }
             .foregroundStyle(viewModel.isRecording ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
 
-            WindowMenu {
-                Section("Language") {
-                    ForEach(STTLocaleOption.allCases) { option in
-                        Button {
-                            viewModel.sttLocale = option.code
-                        } label: {
-                            if viewModel.sttLocale == option.code {
-                                Label(option.label, systemImage: "checkmark")
-                            } else {
-                                Text(option.label)
-                            }
-                        }
-                    }
-                }
-                Section("Microphone") {
-                    Button {
-                        viewModel.sttDeviceUID = nil
-                    } label: {
-                        if viewModel.sttDeviceUID == nil {
-                            Label("System default", systemImage: "checkmark")
-                        } else {
-                            Text("System default")
-                        }
-                    }
-                    ForEach(AudioDeviceList.availableMicrophones()) { device in
-                        Button {
-                            viewModel.sttDeviceUID = device.uniqueID
-                        } label: {
-                            if viewModel.sttDeviceUID == device.uniqueID {
-                                Label(device.name, systemImage: "checkmark")
-                            } else {
-                                Text(device.name)
-                            }
-                        }
-                    }
-                }
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 12, height: 26)
-                    .contentShape(.rect)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .disabled(viewModel.isRecording)
-            .help("Dictation language & microphone")
+            SpeechInputMenu(language:$viewModel.sttLocale,
+                            deviceUID:$viewModel.sttDeviceUID,
+                            recording:viewModel.isRecording)
         }
     }
 

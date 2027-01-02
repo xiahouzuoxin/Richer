@@ -78,6 +78,16 @@ extension EnvironmentValues {
     }
 }
 
+struct ImageCloseButton: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        Button { dismiss() } label: {
+            Label("Close",systemImage:"xmark").labelStyle(.iconOnly)
+                .frame(width:24,height:24).background(.background,in:Circle())
+        }.buttonStyle(.plain).keyboardShortcut(.cancelAction).help("Close").padding(8)
+    }
+}
+
 struct ConversationPicture: View {
     let data: Data
     var input = false
@@ -140,9 +150,8 @@ struct ConversationPicture: View {
         }
     }
 
-    private struct ImageInspector: View {
+    struct ImageInspector: View {
         let data: Data
-        @Environment(\.dismiss) private var dismiss
         @State private var image: NSImage?
         @State private var zoom = 1.0
         var body: some View {
@@ -163,9 +172,9 @@ struct ConversationPicture: View {
                     Button { zoom = min(4,zoom + 0.5) } label: { Label("Zoom in",systemImage:"plus.magnifyingglass") }
                         .disabled(zoom >= 4)
                     Spacer()
-                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
                 }
             }.padding().frame(width: 660, height: 460).richerSurface().labelStyle(.iconOnly)
+             .overlay(alignment:.topTrailing) { ImageCloseButton() }
              .onAppear { image = NSImage(data:data) }
         }
     }

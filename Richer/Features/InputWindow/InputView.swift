@@ -35,7 +35,7 @@ struct InputView: View {
     private var workspace: Material? { session.materials.items.first { $0.directory != nil } }
     private var completing: Bool { composer.token != nil }
     private var engine: AgentEngine? {
-        session.skill.id != "dictionary" ? session.override?.kind.engine : nil
+        session.composerEngine
     }
     private var nativeAgent: Bool { engine != nil }
     @State private var dropping = false
@@ -47,7 +47,7 @@ struct InputView: View {
     @State private var writingOptions = false
     @State private var pausedCaption = false
     private var session: TaskSession { viewModel.session }
-    private var hasFiles: Bool { !session.materials.items.isEmpty }
+    private var hasFiles: Bool { session.materials.items.contains { $0.chatReference == nil } }
     private var hasResult: Bool { session.running || !session.status.isEmpty || !session.output.isEmpty || !session.chat.turns.isEmpty }
     @State private var expandedDraft = false
     private var editorHeight: CGFloat {
@@ -110,7 +110,7 @@ struct InputView: View {
         }
         if hasResult || session.retry != nil { return 520 + extra }
         var height = (compact ? 110 : 124) + editorHeight + extra
-        if !dismissSetup && session.provider(viewModel.providerStore) == nil { height += 30 }
+        if !dismissSetup && session.provider(viewModel.providerStore,for:session.oneTurnAgent) == nil { height += 30 }
         if hasFiles { height += 44 }
         if session.materials.notice != nil { height += 38 }
         if session.materials.items.contains(where: { $0.error != nil || ($0.ready && !$0.usable) }) { height += 28 }
@@ -141,7 +141,7 @@ struct InputView: View {
                     viewModel.select(nextSkill)
                 } else if session.skill.id != "dictionary" {
                     if !session.skill.writing && session.skill.id != "free" && session.routing == TaskRouting() {
-                        session.override = session.lastProvider
+                        if session.chat.turns.last?.returnChoice == nil { session.override = session.lastProvider }
                         session.skill = .free
                     }
                 }
@@ -191,7 +191,7 @@ struct InputView: View {
                 }
                 if !session.agentInput.unconfirmed.isEmpty || !session.agentInput.pending.isEmpty { agentMessages }
                 if !viewModel.followUps.isEmpty { followUpQueue }
-                if !dismissSetup && !hasResult && session.provider(viewModel.providerStore) == nil {
+                if !dismissSetup && !hasResult && session.provider(viewModel.providerStore,for:session.oneTurnAgent) == nil {
                     HStack {
                         Label("Choose a model below or connect a local agent.",systemImage:"sparkles")
                         Spacer()
@@ -288,6 +288,9 @@ struct InputView: View {
             }
         }
         .onChange(of: viewModel.inputText) { _, draft in
+            if composer.editor?.hasMarkedText() != true && (session.oneTurnAgent != nil || draft.utf8.contains(64)) {
+                viewModel.syncAgentMention()
+            }
             if draft.utf8.count < 4096 { expandedDraft = false }
             refreshCompletion()
         }
@@ -367,10 +370,17 @@ struct InputView: View {
         let editor = composer.editor
         guard editor?.hasMarkedText() != true else { return }
         let range = editor?.string == text ? editor?.selectedRange() : nil
+        if !browse, let agent = session.oneTurnAgent,
+           let token = CodexToken.parse(text,selection:range ?? NSRange(location:text.utf16.count,length:0)),
+           token.marker == "@", ("@" + token.query).caseInsensitiveCompare(agent.mention) == .orderedSame {
+            composer.dismiss()
+            return
+        }
         composer.update(text,selection:range ?? NSRange(location:text.utf16.count,length:0),
                         folder:workspace,engine:engine ?? .richer,
                         skills:(nativeAgent ? [] : [.free]) + viewModel.pickerSkills,
                         servers:session.running ? [] : viewModel.pickerTools,browse:browse,
+                        agents:!session.running && !session.skill.isLookup && session.oneTurnAgent == nil && session.codexOptions.skill == nil,
                         chats:text.utf8.contains(64) && viewModel.pluginHost?.canReferenceChats == true ? viewModel.matchingChats : nil)
     }
 
@@ -439,10 +449,15 @@ struct InputView: View {
 
     private func accept(_ row: CodexSuggestion) {
         switch row.action {
+        case .agent(let agent):
+            if !session.running { composer.replace(agent.mention + " ",vm:viewModel) }
         case .chat(let chat):
-            if composer.replace("",vm:viewModel) { viewModel.addReference(chat) }
+            viewModel.addReference(chat,composer:composer)
         case .attach: chooseWorkspace()
-        case .file(let path): composer.replace(CodexComposer.reference(path),vm:viewModel)
+        case .file(let path):
+            if composer.replace(CodexComposer.reference(path),vm:viewModel) {
+                viewModel.workspaceMentions.insert(InlineMention.token(path))
+            }
         case .richer(let skill):
             guard skill == .free || viewModel.library.list.contains(skill) else {
                 composer.dismiss()
@@ -481,7 +496,7 @@ struct InputView: View {
         VStack(alignment:.leading,spacing:6) {
             Divider()
             HStack {
-                Text(verbatim:composer.token?.marker == "@" ? engine?.title ?? "" : String(localized:"Plugins")).interfaceFont(.subheadline).fontWeight(.medium).foregroundStyle(.secondary)
+                Text(verbatim:composer.token?.marker == "@" ? String(localized:"Mentions") : String(localized:"Plugins")).interfaceFont(.subheadline).fontWeight(.medium).foregroundStyle(.secondary)
                 Spacer()
                 if composer.loading { ProgressView().controlSize(.small) }
             }
@@ -512,6 +527,7 @@ struct InputView: View {
 
     private var canSubmit: Bool {
         if pendingDrops > 0 || session.savingTemporary { return false }
+        if session.running && AgentEngine.mentioned(in:viewModel.inputText) != nil { return false }
         if viewModel.isRecording || completing { return true }
         if viewModel.inputText.contains(where: { !$0.isWhitespace }) { return true }
         guard !session.running else { return false }
@@ -542,6 +558,10 @@ struct InputView: View {
         if complete() { return }
         if session.running {
             viewModel.enqueue(modelContext)
+            return
+        }
+        guard viewModel.syncAgentMention() else {
+            session.error = String(localized:"Choose one agent per message.")
             return
         }
         if nativeAgent {
@@ -614,7 +634,7 @@ struct InputView: View {
                             } label: {
                                 HStack {
                                     Label { Text(verbatim:tool.displayName).lineLimit(1) }
-                                        icon: { Image(systemName:tool.plugin?.icon ?? "puzzlepiece.extension") }
+                                        icon: { Image(systemName:tool.icon) }
                                     Spacer()
                                     if checked { Image(systemName:"checkmark").foregroundStyle(.tint) }
                                 }.padding(7).contentShape(Rectangle())
@@ -867,7 +887,7 @@ struct InputView: View {
 
     @ViewBuilder private var attachments: some View {
             if hasFiles || session.materials.notice != nil {
-                MaterialsBar(materials: session.materials, codex:engine == .codex ? session.codexOptions : nil, agent:engine,openChat:viewModel.openReference)
+                MaterialsBar(materials: session.materials, codex:engine == .codex ? session.codexOptions : nil, agent:engine)
             }
     }
 
@@ -881,6 +901,7 @@ struct InputView: View {
             RicherTextEditor(
                 text: $viewModel.inputText,
                 fontSize: CGFloat(size),
+                mentionColor:palette.paint.accent, mentionTokens:viewModel.mentionTokens,
                 placeholder: placeholder,
                 focusRequest: viewModel.focusRequest,
                 onSubmit: submit,
@@ -1189,7 +1210,7 @@ private struct ChatStart: View {
             result.append(.init(id:"/schedule",title:String(localized:"Scheduled"),icon:"calendar.badge.plus",action:schedule))
         }
         for tool in tools where result.count < 7 {
-            result.append(.init(id:tool.id.uuidString,title:tool.displayName,icon:tool.plugin?.icon ?? "puzzlepiece.extension") {
+            result.append(.init(id:tool.id.uuidString,title:tool.displayName,icon:tool.icon) {
                 vm.selectPlugin(tool.id)
             })
         }

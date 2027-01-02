@@ -46,6 +46,7 @@ for line in sys.stdin:
         event("turn/completed", turn={"id":turn,"status":"completed"})
     elif method == "turn/start":
         text = p["input"][0]["text"]
+        assert "\nCurrent request:\n" in text
         assert p["threadId"] == thread and "Result" not in text
         send(id=msg["id"],result={"turn":{"id":turn}})
         if "test-live" in text:
@@ -55,7 +56,7 @@ for line in sys.stdin:
             assert p["input"][-1]["type"] == "skill"
             approval()
         elif "fixture-two" in text:
-            assert resume
+            assert resume and "fixture-one" not in text and "Conversation history" not in text
             complete()
         elif "fixture-stop" in text:
             approval()

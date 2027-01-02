@@ -76,31 +76,21 @@ struct TaskRuntime {
     init?(vm: InputViewModel, session: TaskSession, provider: ProviderConfig, input: String) throws {
         supportsImages = provider.kind.supportsImages
         let routing = session.routing
+        let oneTurnAgent = session.oneTurnAgent
         let items = session.requestMaterials.items
-        let choices = session.skill.allowsDiscovery && routing.pluginID == nil && session.codexOptions.skill == nil ? vm.library.list.filter { skill in
-            skill.enabled && !skill.isLookup
-                && max(1, items.count) >= skill.minItems && items.allSatisfy { skill.types.contains($0.type) }
-        } : []
+        let plugins = vm.plugins
+        let choices = session.skill.allowsDiscovery && routing.pluginID == nil && session.codexOptions.skill == nil
+            ? plugins.candidates(for:items) : []
         attachments = AttachmentTool.available(for:items)
-        let available = vm.mcpServers
-        let selected: [MCPServer]
-        if let id = routing.pluginID {
-            guard let tool = available.first(where: { $0.id == id }) else {
-                throw TaskIssue(String(localized:"Plugin unavailable. Choose another plugin or Ask."))
-            }
-            selected = [tool] + available.filter { $0.id != id && $0.supportsReferences(items) }
-        } else {
-            selected = available
-        }
+        let selected = try plugins.tools(selected:routing.pluginID,materials:items)
         let bridge = provider.kind.engine == nil ? nil : vm.pluginReviewer
         bridgeProvider = bridge
         let automatic = vm.automaticApprovals
         automaticApprovals = automatic
         guard !attachments.isEmpty || !choices.isEmpty || !selected.isEmpty else { return nil }
         let revision = session.requestMaterials.revision
-        let reviewerEffort = session.baseProvider(vm.providerStore)?.effort
+        let reviewerEffort = session.baseProvider(vm.providerStore,for:oneTurnAgent)?.effort
         let original = session.skill
-        let library = vm.library.list
         let callerID = session.chat.id
         self.client = { [weak vm] server in
             let client = MCPClient(server)
@@ -113,13 +103,13 @@ struct TaskRuntime {
         current = { [weak vm, weak session] in
             guard let vm, let session else { return false }
             return session.chat.id == callerID && session.requestMaterials.revision == revision &&
-                (!automatic || reviewerEffort == session.baseProvider(vm.providerStore)?.effort) &&
-                (provider.kind.engine == nil || vm.pluginReviewer == bridge) && session.routing == routing && session.skill == original && provider.sameRequest(as:session.provider(vm.providerStore)) &&
-                vm.library.list == library && vm.mcpServers == available && vm.automaticApprovals == automatic
+                (!automatic || reviewerEffort == session.baseProvider(vm.providerStore,for:oneTurnAgent)?.effort) &&
+                (provider.kind.engine == nil || vm.pluginReviewer == bridge) && session.routing == routing && session.skill == original && provider.sameRequest(as:session.provider(vm.providerStore,for:oneTurnAgent)) &&
+                vm.plugins == plugins && vm.automaticApprovals == automatic
         }
         resolve = { [weak session, weak vm] skill in
             guard let session, let vm else { throw Self.changed }
-            return try session.makePlan(vm, resolved: skill, submitted: input)
+            return try session.makePlan(vm, resolved: skill, submitted: input, resolvedAgent:oneTurnAgent)
         }
     }
 

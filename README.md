@@ -6,7 +6,7 @@ Richer uses the same conversation in both windows. Start with a quick question, 
 
 <img src="image/floating-window.jpg" width="660" alt="Richer’s floating window with a temporary chat asking what’s new in the latest Swift release">
 
-**Stable release 0.4.5** · [Apple silicon](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.5/Richer-0.4.5-arm64.zip) · [Intel](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.5/Richer-0.4.5-x86_64.zip) · [Release notes and checksums](https://github.com/xiahouzuoxin/Richer/releases/tag/v0.4.5)
+**Stable release 0.4.6** · [Apple silicon](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.6/Richer-0.4.6-arm64.zip) · [Intel](https://github.com/xiahouzuoxin/Richer/releases/download/v0.4.6/Richer-0.4.6-x86_64.zip) · [Release notes and checksums](https://github.com/xiahouzuoxin/Richer/releases/tag/v0.4.6)
 
 ## Get started
 
@@ -66,7 +66,9 @@ Richer keeps the five most recent completed temporary chats in memory. Change **
 
 Open **Scheduled → Add** in the standard window or type `/schedule` in a chat. With the Richer plugin’s **Scheduled** access enabled, try *Every weekday at 9 AM, summarize the latest Swift release notes.* Review the request, model, time and delivery setting before approving. Use the task card to edit the schedule or open its run history.
 
-Each schedule keeps one chat for its results. Each run starts with fresh context. Keep Richer running, saved history enabled and the Mac awake. **Run once if missed** catches up at most once. For recurring tasks the latest missed run must be within the past hour.
+Each schedule keeps one chat for its results. Runs start fresh by default. Turn on **Use previous results** to share excerpts from the last 1–10 successful runs with the selected agent. Tell it how to use them, for example *Compare today’s numbers with the previous report* or *Choose a story different from the recent titles and put its title first*.
+
+Keep Richer running, saved history enabled and the Mac awake. **Run once if missed** catches up at most once. For recurring tasks the latest missed run must be within the past hour.
 
 ## Check in from Telegram
 
@@ -85,9 +87,10 @@ Ordinary Mac chats send only approval requests still pending after 30 seconds. T
 
 **Richer** uses your selected model and discovers tools as needed. **Codex**, **Claude Code** and **OpenCode** use their own credentials, tools and session handling. Switch agents in the chat or send a follow-up while work is in progress.
 
+- **Choose an agent for one message.** At the start of a Mac message or after whitespace, type `@Codex`, `@Claude`, `@OpenCode` or `@Richer`. The agent receives the same conversation context as when selected in the picker. The picker stays on your usual agent for the next turn.
 - **Tune a chat.** Adjust ChatGPT reasoning effort or DeepSeek thinking mode and effort beside a supported model. Choose **Default settings** to follow the agent again. Set your preferred response style in **Settings → Agents → Richer**.
 - **Guide a task.** Type **/** or **$** to choose one plugin. Return to **Ask** to let Richer combine enabled tools. In a workspace, **@** also finds files.
-- **Reference another chat.** Type **@** and part of a title or message, or right-click a saved chat and choose **Reference in new chat**. Remove the chip before sending to cancel. The selected agent can read linked messages on demand for this request. Links inside a chat are never followed automatically.
+- **Reference another chat.** Type **@** and part of a title or message, or right-click a saved chat and choose **Reference in new chat**. Delete the highlighted mention before sending to remove the reference. The selected agent can read linked messages on demand for this request. Links inside a chat are never followed automatically.
 - **Extend Richer.** In **Settings → Plugins**, edit prompts, create plugins, import a `SKILL.md` from a file or URL, or connect an MCP server. Integrated CLI agents can also use Richer plugins.
 
 ### Default plugins

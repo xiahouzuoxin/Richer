@@ -155,6 +155,10 @@ class Endpoint(BaseHTTPRequestHandler):
             turn = requests.count("dialog")
             expected = ["Start", "Part 1", "Continue", "Part 2", "Shorten it"][:turn*2-1]
             rows = data["messages"][1:]
+            for row in rows:
+                if row["role"] == "assistant":
+                    assert row["content"].startswith("[") and not row["content"].startswith("[Ended "), rows
+                    row["content"] = row["content"].split("] ", 1)[1]
             assert [m["content"] for m in rows] == expected, rows
             assert [m["role"] for m in rows] == ["user", "assistant", "user", "assistant", "user"][:len(expected)]
             parts = ["<in", "put>", f"Part {turn}", "</inp", "ut>"]

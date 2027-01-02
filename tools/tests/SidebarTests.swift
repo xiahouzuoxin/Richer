@@ -74,9 +74,9 @@ import SwiftUI
             return entry
         }
         var turn = ChatSession.Turn(id:UUID(),question:"\nInitial title\nMore",attachments:[],
-                                    skill:"Ask",skillID:"free",model:"Test",target:"",notes:"")
+                                    skill:"Ask",skillID:"free",model:"Test",target:"")
         let follow = ChatSession.Turn(id:UUID(),question:"Follow-up",attachments:[],
-                                      skill:"Ask",skillID:"free",model:"Test",target:"",notes:"")
+                                      skill:"Ask",skillID:"free",model:"Test",target:"")
         let other = InputViewModel(providerStore:c.providerStore,library:c.skills)
         other.session.restore(entries[1],turns:[turn],vm:other)
         c.bindTaskEvents(other)

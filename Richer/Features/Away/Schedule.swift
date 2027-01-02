@@ -12,6 +12,8 @@ struct Schedule: Codable, Identifiable, Equatable {
     var minutes = 60
     var telegram = false
     var catchUp = true
+    var previousResults:Int?
+    var resultCount:Int { rule == .once ? 0 : min(10,max(0,previousResults ?? 0)) }
     var enabled = true
     var next: Date?
     var status = ""
@@ -226,7 +228,7 @@ struct Schedule: Codable, Identifiable, Equatable {
         do {
             guard !job.telegram || (job.recipient != nil && job.recipient == owner.telegram.recipient)
             else { throw TaskIssue("Check Telegram pairing.") }
-            let chat = try owner.runAway(job.prompt,continuing:vm,scheduled:true,destination:job.destination,telegram:job.telegram,agent:job.agent)
+            let chat = try owner.runAway(job.prompt,continuing:vm,scheduledResults:job.resultCount,destination:job.destination,telegram:job.telegram,agent:job.agent)
             active[job.id] = chat
             // The first link is the stable log. Preserve distinct pre-upgrade runs.
             items[i].history = [Schedule.Run(id:chat,date:.now)] + job.history.filter { $0.id != chat }.prefix(19)
@@ -286,6 +288,8 @@ extension Schedule {
         rule (once, daily, weekdays, weekly, custom or interval), start (first future local yyyy-MM-dd HH:mm),
         days (array of weekday numbers Sunday=1 through Saturday=7, for custom only),
         minutes (integer 15 to 10080 for interval only), telegram (boolean).
+        previousResults (0 by default, 1–10 only when prior results are requested, e.g. 1 for progress,
+        10 to avoid repeats). Keep the requested continuity in prompt.
         Return {} if missing task or timing. No code fences.
         """
         let request = LLMRequest(model:model.defaultModel,messages:[.init(role:.system,content:system),
@@ -301,6 +305,7 @@ extension Schedule {
             let days:Set<Int>?
             let minutes:Int?
             let telegram:Bool?
+            let previousResults:Int?
         }
         let draft = try JSONDecoder().decode(Draft.self,from:Data(json.utf8))
         guard let date = formatter.date(from:draft.start), date > .now,
@@ -311,6 +316,7 @@ extension Schedule {
         else { throw TaskIssue("Check the schedule.") }
         var item = Schedule(prompt:draft.prompt,rule:draft.rule,start:date,days:draft.days ?? [],
                             minutes:draft.minutes ?? 60,telegram:draft.telegram ?? false)
+        item.previousResults = draft.previousResults
         item.destination = model.scheduleKey
         item.next = item.nextDate(after:.now)
         return item
@@ -340,7 +346,7 @@ extension Schedule {
                 readOnly:read,requiresConfirmation:!read,repeatableObservation:read)
         }
         let id = #""id":{"type":"string"}"#
-        let fields = #""prompt":{"type":"string","description":"Single run instructions without recurrence"},"rule":{"type":"string","enum":["once","daily","weekdays","weekly","custom","interval"]},"start":{"type":"string","description":"First future local yyyy-MM-dd HH:mm. Optional for interval."},"minutes":{"type":"integer","minimum":15,"maximum":10080},"days":{"type":"array","items":{"type":"integer","minimum":1,"maximum":7}},"telegram":{"type":"boolean"}"#
+        let fields = #""prompt":{"type":"string","description":"Single run instructions without recurrence"},"rule":{"type":"string","enum":["once","daily","weekdays","weekly","custom","interval"]},"start":{"type":"string","description":"First future local yyyy-MM-dd HH:mm. Optional for interval."},"minutes":{"type":"integer","minimum":15,"maximum":10080},"days":{"type":"array","items":{"type":"integer","minimum":1,"maximum":7}},"telegram":{"type":"boolean"},"previousResults":{"type":"integer","minimum":0,"maximum":10,"description":"Default 0. Share successful result excerpts with agent only for requested continuity, e.g. 1 for progress or 10 to avoid repeats. Keep instructions in prompt."}"#
         return [
             tool("list","Local time and schedules with IDs. Page by offset.",#""offset":{"type":"integer","minimum":0}"#),
             tool("create","Schedule future or recurring tasks. Use interval + minutes for every N minutes/hours. Custom days Sun=1. Get local time via schedule_list.",fields,#""prompt","rule""#),
@@ -375,7 +381,7 @@ extension ScheduleService {
         let clock = Schedule.localFormatter()
         func describe(_ job:Schedule) -> String {
             let next = job.next.map(clock.string(from:)) ?? "off"
-            return "\(job.id) · \(job.title ?? "") · \(job.summary) · next \(next) · \(job.agent) · Telegram \(job.telegram)\n\(job.prompt)"
+            return "\(job.id) · \(job.title ?? "") · \(job.summary) · next \(next) · \(job.agent) · Telegram \(job.telegram) · Previous results \(job.resultCount)\n\(job.prompt)"
         }
         if name == "schedule_list" {
             guard Set(args.keys).isSubset(of:["offset"]) else { throw invalid }
@@ -395,9 +401,9 @@ extension ScheduleService {
         guard opening != job.id, active[job.id] == nil, !waiting.contains(job.id) else { throw unavailable }
         if create || update {
             struct Change:Decodable {
-                let prompt:String?, rule:Schedule.Rule?, start:String?, minutes:Int?, days:Set<Int>?, telegram:Bool?, enabled:Bool?
+                let prompt:String?, rule:Schedule.Rule?, start:String?, minutes:Int?, days:Set<Int>?, telegram:Bool?, enabled:Bool?, previousResults:Int?
             }
-            let keys:Set<String> = ["prompt","rule","start","minutes","days","telegram"]
+            let keys:Set<String> = ["prompt","rule","start","minutes","days","telegram","previousResults"]
             guard Set(args.keys).isSubset(of:update ? keys.union(["id","enabled"]) : keys),
                   !args.values.contains(where:{ $0 is NSNull }), !update || args.count > 1,
                   let patch = try? JSONDecoder().decode(Change.self,from:Data(json.utf8)),
@@ -405,6 +411,8 @@ extension ScheduleService {
             job.rule = patch.rule ?? job.rule
             job.prompt = (patch.prompt ?? job.prompt).trimmingCharacters(in:.whitespacesAndNewlines)
             job.telegram = patch.telegram ?? job.telegram
+            guard (0...10).contains(patch.previousResults ?? 0) else { throw invalid }
+            job.previousResults = job.rule == .once ? nil : patch.previousResults ?? job.previousResults
             job.enabled = patch.enabled ?? job.enabled
             job.minutes = patch.minutes ?? job.minutes
             job.days = patch.days ?? job.days

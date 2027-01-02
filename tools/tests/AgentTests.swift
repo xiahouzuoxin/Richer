@@ -228,10 +228,8 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             defaultModel: "fake", keychainKeyId: nil)
         store.add(config)
         defer { store.remove(config.id) }
-        precondition(!config.isLocal)
         var local = config
         local.baseURL = "http://127.0.0.1:11434"
-        precondition(local.isLocal)
         let vm = InputViewModel(
             providerStore: store, library: SkillLibrary())
         let session = vm.session
@@ -312,16 +310,17 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
         for _ in 0..<100 where item.running { try await Task.sleep(for: .milliseconds(5)) }
         guard let retry = item.retry else { fatalError("missing checkpoint") }
         precondition(retry.step == 1 && retry.completed == ["answer 1"])
+        precondition(item.chat.turns.last?.failureReason != nil && item.chat.pending == nil)
         item.run(retry, store: store, context: container.mainContext)
         for _ in 0..<100 where item.running { try await Task.sleep(for: .milliseconds(5)) }
-        precondition(item.output == "answer 3" && item.chat.messages.count == 2)
+        precondition(item.output == "answer 3" && item.chat.messages.count == 2 && item.chat.turns.count == 1 && item.chat.turns.first?.failureReason == nil)
         let count = try container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>())
         precondition(count == 1)
         let attachmentRow = try container.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first!
         precondition(attachmentRow.originalText == "compare" && !String(decoding:attachmentRow.transcript!,as:UTF8.self).contains("June 19"))
         item.review = false
         let followup = try item.makePlan(vm)
-        precondition(followup.requests[0].messages.contains { $0.content == "answer 3" })
+        precondition(followup.requests[0].messages.contains { $0.content.hasSuffix("] answer 3") })
         item.run(followup, store: store, context: container.mainContext)
         try await Task.sleep(for: .milliseconds(10))
         item.stop()
@@ -783,7 +782,9 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
                 precondition(dialog.output == "Part " + String(index + 1))
                 precondition(dialog.chat.turns.last?.usage?.requests == 1 && dialog.chat.turns.last?.usage?.firstTextMS != nil)
             }
-            precondition(dialog.chat.messages.map(\.content) == ["Start", "Part 1", "Continue", "Part 2", "Shorten it", "Part 3"])
+            let transcript = dialog.chat.messages
+            precondition(transcript.filter { $0.role == .user }.map(\.content) == ["Start","Continue","Shorten it"])
+            precondition(transcript.filter { $0.role == .assistant }.map { $0.content.components(separatedBy:"] ").last! } == ["Part 1","Part 2","Part 3"])
             let reopened = ModelContext(container)
             let dialogID = dialog.chat.id
             let rows = try reopened.fetch(FetchDescriptor<HistoryEntry>(predicate:#Predicate { $0.id == dialogID }))
@@ -1515,12 +1516,12 @@ private final class MenuBarTestDelegate: NSObject, NSApplicationDelegate {
             try await snapshot("cliMenu",ConnectionMenu(store:single, selected:cliTask.override, session:cliTask, showsAgents: true, select:{ _ in }).pickerContent,338,390)
             single.codexDefaultModel = "codex-test"
             precondition(ProviderStore(defaults:onePrefs).codexDefaultModel == "codex-test" && single.defaultAgent == .richer)
-            single.inputCodexModel = ""
-            precondition(ProviderStore(defaults:onePrefs).inputCodexModel == "")
+            single.defaultAgent = .codex
+            precondition(ProviderStore(defaults:onePrefs).defaultAgent == .codex)
             single.setActive(pickerAccount.id)
             precondition(ProviderStore(defaults:onePrefs).defaultAgent == .codex)
             single.defaultAgent = .richer
-            precondition(ProviderStore(defaults:onePrefs).inputCodexModel == nil)
+            precondition(ProviderStore(defaults:onePrefs).defaultAgent == .richer)
             onePrefs.removeObject(forKey:"richer.defaultAgent")
             onePrefs.set(true,forKey:"richer.useCodex")
             let migrated = ProviderStore(defaults:onePrefs)
@@ -2257,10 +2258,33 @@ extension AgentTests {
             stopped.session.allow(stale)
             precondition(!stopped.session.running && stopped.session.grant == nil)
             let denied = make()
-            denied.inputText = "test-error"
+            denied.inputText = "\(engine.mention) test-error"
+            precondition(denied.syncAgentMention())
+            denied.session.prepare(denied,context:db.mainContext,clearDraft:true)
+            try await wait(denied.session)
+            let failure = denied.session.chat.turns.last
+            precondition(denied.session.error == "Login needed" && failure?.failureReason == "Login needed")
+            precondition(failure?.displayedQuestion == "\(engine.mention) test-error" && denied.session.chat.pending == nil)
+            let expected = denied.session.chat.messages.map(\.content)
+            precondition(expected.count == 2 && expected[0] == "test-error" && !denied.session.saveFailed)
+            precondition(expected[1].hasPrefix("[") && !expected[1].contains("Ended ") && expected[1].hasSuffix("] [\(engine.title) failed: Login needed]"))
+            let saved = try db.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first { $0.id == denied.session.chat.id }!
+            let firstSave = try saved.conversation()
+            precondition(firstSave.count == 1 && firstSave[0].failureReason == "Login needed")
+            denied.inputText = "test-recovery"
             denied.session.prepare(denied,context:db.mainContext)
             try await wait(denied.session)
-            precondition(denied.session.error == "Login needed" && denied.session.chat.turns.isEmpty)
+            guard let approval = denied.session.grant else { fatalError(denied.session.error ?? "missing follow-up grant") }
+            denied.session.allow(approval.id)
+            try await wait(denied.session)
+            let history = try saved.conversation()
+            let reopened = make()
+            reopened.session.restore(saved,turns:history,vm:reopened)
+            let turns = reopened.session.chat.turns
+            precondition(turns.count == 2 && turns[0].id == failure?.id && turns[0].failureReason == "Login needed")
+            precondition(turns[1].answer == "Answer" && turns[1].failureReason == nil)
+            precondition(reopened.session.chat.messages.prefix(2).map(\.content) == expected)
+            print("PASS: \(engine.title) failed request and reason survive follow-up and reload")
             print("PASS: \(engine.title) native streaming, one-time permission, history restore, switch isolation, cancellation and login errors")
         }
     }
@@ -2347,17 +2371,68 @@ extension AgentTests {
         func parse(_ text: String) -> CodexToken? {
             CodexToken.parse(text,selection:NSRange(location:text.utf16.count,length:0))
         }
-        precondition(parse("📦看@src")?.query == "src" && parse("user@example.com") == nil)
+        precondition(parse("📦看@src") == nil && parse("📦看 @src")?.query == "src" && parse("user@example.com") == nil)
         precondition(parse("/model")?.marker == "/" && parse("test /model") == nil && parse("/tmp/notes") == nil)
         precondition(parse("use $demo")?.query == "demo")
         precondition(CodexToken.parse("@x",selection:NSRange(location:0,length:1)) == nil)
         precondition(CodexComposer.reference("File Test") == "@\"File Test\" ")
         precondition(AgentTerminal.quote("$(touch test)") == "\u{27}$(touch test)\u{27}")
+        precondition(AgentEngine.mentioned(in:"@cOdEx 你好") == .codex)
+        precondition(AgentEngine.mentioned(in:"@Claude hi") == .claudeCode)
+        precondition(AgentEngine.mentioned(in:"@OpenCode hi") == .openCode)
+        precondition(AgentEngine.mentioned(in:"@Richer") == .richer)
+        for text in ["@codex/file", "user@codex", "请@codex", "@codex助手", "@codex@foo", "a+b@codex", "@codex.com", "@codex123"] {
+            precondition(AgentEngine.mentioned(in:text) == nil)
+        }
+        precondition(CodexComposer.reference("Codex") == "@\"Codex\" ")
+        let menu = CodexComposer()
+        menu.update("@co",selection:NSRange(location:3,length:0),folder:nil,engine:.richer,agents:true)
+        guard case .agent(.codex) = menu.rows.first?.action else { fatalError("Missing @Codex") }
+        menu.update("see @co",selection:NSRange(location:7,length:0),folder:nil,engine:.richer,agents:true)
+        guard case .agent(.codex) = menu.rows.first?.action else { fatalError("Missing inline Codex") }
+        for text in ["hi @codex", "请 @Codex，看看", "hi\n@Codex hi"] {
+            precondition(AgentEngine.mentioned(in:text) == .codex)
+        }
+        let isolated = try ModelContainer(for:HistoryEntry.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        let delegated = make(), once = delegated.session
+        let original = store.providers.first { $0.label == "Test" }!
+        once.selectConnection(original)
+        delegated.inputText = "请 @Codex fixture-stop"
+        delegated.syncAgentMention()
+        let preview = try once.makePlan(delegated)
+        precondition(preview.input == "请 fixture-stop" && preview.authoredInput == delegated.inputText && preview.codex != nil && preview.runtime?.current() == true)
+        once.selectOnce(nil)
+        once.run(preview,store:store,context:isolated.mainContext)
+        precondition(!once.running && once.error != nil)
+        once.selectOnce(.codex)
+        let accepted = try once.makePlan(delegated)
+        once.run(accepted,store:store,context:isolated.mainContext)
+        delegated.consumeDraft(accepted)
+        guard let runtime = accepted.runtime, let skill = runtime.candidates.first else { fatalError("Missing skills") }
+        let resolved = try runtime.resolve(skill)
+        precondition(runtime.current() && resolved.provider.kind == .codex && resolved.codex != nil)
+        try await wait(once)
+        precondition(once.provider(store)?.id == original.id && once.oneTurnAgent == nil && delegated.inputText.isEmpty)
+        once.allow(once.grant!.id)
+        try await wait(once)
+        precondition(once.output == "Result" && once.chat.turns.last?.engine == .codex)
+        let history = try isolated.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first { $0.id == once.chat.id }!
+        let reopened = make()
+        reopened.session.restore(history,turns:try history.conversation(),vm:reopened)
+        reopened.inputText = "follow-up"
+        let follow = try reopened.session.makePlan(reopened)
+        precondition(follow.provider.id == original.id && follow.codex == nil && follow.requests[0].messages.contains { $0.content.hasSuffix("] Result") })
+        reopened.session.selectOnce(.codex)
+        let again = try reopened.session.makePlan(reopened)
+        precondition(again.codex?.resume == "richer-fixture")
+        reopened.resetForFreshInput()
+        precondition(reopened.session.oneTurnAgent == nil)
+        print("PASS: one-turn agent mention, stale preview, permission, original picker, history and explicit resume")
         let compose = CodexComposer(), input = make()
         input.inputText = "📦 @file next"
         compose.update(input.inputText,selection:NSRange(location:6,length:0),folder:nil)
         compose.replace("@readme ",vm:input)
-        precondition(input.inputText == "📦 @readme  next")
+        precondition(input.inputText == "📦 @readme next")
         print("PASS: Codex caret replacement, CJK, emoji, email exclusion, paths, skill tokens and terminal draft controls")
         try await liveInputTest(make(),expected:"Result")
         try await liveInputTest(make(),expected:"Result",reject:true)
@@ -2548,7 +2623,7 @@ extension AgentTests {
                 let chained = try session.makePlan(vm)
                 let messages = chained.requests[0].messages
                 precondition(chained.original == "Finished" && messages.count == 4)
-                precondition(messages[1].content.contains(sample) && messages[2].content == "Finished")
+                precondition(messages[1].content.contains(sample) && messages[2].content.hasSuffix("] Finished"))
                 precondition(messages[0].content.contains("most recent assistant answer"))
                 precondition(messages.last?.content == String(localized: "Use the latest answer"))
                 vm.inputText = "Another draft"
@@ -2734,7 +2809,7 @@ extension AgentTests {
         let rows = (0..<100).map { ChatMessage(role: $0 % 2 == 0 ? .user : .assistant,content:String(repeating:"a",count:900)+String($0)) }
         let history = ChatSession(turns: stride(from:0,to:rows.count,by:2).map { i in
             ChatSession.Turn(id:UUID(),question:rows[i].content,attachments:[],skill:"Ask",skillID:"free",
-                             model:"Test",target:"",notes:"",answer:rows[i+1].content)
+                             model:"Test",target:"",answer:rows[i+1].content)
         })
         precondition(history.messages == rows)
         let trimmed = AgentContext.history(history,remaining:4000)

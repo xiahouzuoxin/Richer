@@ -20,11 +20,6 @@ struct MCPServer: Identifiable, Codable, Equatable {
     var account: String { "mcp." + id.uuidString + (oauth == true ? ".oauth" : "") }
     static let key = "richer.mcp.servers.v1"
 
-    static func load(from defaults:UserDefaults) -> [Self] {
-        guard let data = defaults.data(forKey:key) else { return [] }
-        return (try? JSONDecoder().decode([Self].self,from:data)) ?? []
-    }
-
     func validate() throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TaskIssue("Enter a server name.") }
         guard available else { throw TaskIssue("Plugin disabled.") }
@@ -54,7 +49,7 @@ struct MCPServer: Identifiable, Codable, Equatable {
         }
         guard let url = URL(string: endpoint), let host = url.host, !host.isEmpty,
               url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host)),
-              url.user == nil, url.password == nil, url.fragment == nil, url.query == nil || (plugin == .web && endpoint == PluginKind.webEndpoint) else {
+              url.user == nil, url.password == nil, url.fragment == nil, url.query == nil || plugin?.profile?.endpoint == endpoint else {
             throw TaskIssue(String(localized: "Use HTTPS or localhost HTTP, without credentials or query parameters."))
         }
     }
@@ -215,7 +210,7 @@ final class MCPClient {
             params["task"] = Object()
         }
         let reply = try await rpc("tools/call", params)
-        return pluginResult(name,reply)
+        return server.plugin?.profile?.result(name,reply) ?? reply
     }
 
     func task(_ id: String, result: Bool) async throws -> Object {

@@ -46,10 +46,9 @@ import SwiftData
         let saved = try context.fetch(FetchDescriptor<HistoryEntry>())
         precondition(saved.count == 1 && saved[0].refineOptions == options)
         await HistoryWriter.record(in: context, kind: .reply, original: "Are you free?", result: "What time?",
-                             modeOrTargetLang: "reply", provider: provider,
-                             replyContext: "Ask what time")
+                             modeOrTargetLang: "reply", provider: provider)
         let replies = try context.fetch(FetchDescriptor<HistoryEntry>()).filter { $0.kind == .reply }
-        precondition(replies.count == 1 && replies[0].replyContext == "Ask what time")
+        precondition(replies.count == 1 && replies[0].resultText == "What time?")
         let legacy = HistoryEntry(kind: .refine, originalText: "Old", resultText: "Old result",
                                   modeOrTargetLang: "casual", providerLabel: "Offline", modelID: "test")
         precondition(legacy.refineOptions == RefineOptions(tone: .casual))

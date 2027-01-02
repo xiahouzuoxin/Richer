@@ -24,24 +24,23 @@ struct MaterialsBar: View {
     @Bindable var materials: Materials
     var codex: CodexOptions? = nil
     var agent: AgentEngine? = nil
-    var openChat: (UUID) -> Void = { _ in }
     @State private var preview: Material?
     @State private var quickLook: URL?
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack {
-                ForEach(materials.items) { item in
+                ForEach(materials.items.filter { $0.chatReference == nil }) { item in
                     HStack(spacing: 5) {
                         if !item.ready && item.error == nil { ProgressView().controlSize(.small) }
                         Button {
-                            if let id = item.chatReference { openChat(id) } else { preview = item }
+                            preview = item
                         } label: {
                             if let data = item.jpeg {
                                 AttachmentThumbnail(data: data)
                                 Text(verbatim: item.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 145)
                             } else {
                                 Label(item.folder == nil ? item.name + (item.pageInfo.isEmpty ? "" : " · " + item.pageInfo) : item.name + " · " + String(localized: "On demand"), systemImage: !item.usable && (item.ready || item.error != nil)
-                                    ? "exclamationmark.triangle" : item.chatReference != nil ? "bubble.left" : item.folder == nil ? "doc.text" : "folder")
+                                    ? "exclamationmark.triangle" : item.folder == nil ? "doc.text" : "folder")
                                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 175)
                             }
                         }.help(item.error ?? "Preview")
@@ -538,9 +537,34 @@ enum OriginalAttachment {
     }
 }
 
+extension ChatSession.Turn {
+    func highlightedQuestion(accent:Color) -> AttributedString? {
+        let text = displayedQuestion
+        guard text.utf8.contains(64) else { return nil }
+        var result = AttributedString()
+        var start = text.startIndex
+        for hit in InlineMention.parse(text) {
+            let link = references?.first { InlineMention.token($0.title) == hit.text }
+            guard link != nil || (agentMention != nil && hit.agent == engine) || workspaceMentions?.contains(hit.text) == true,
+                  let range = Range(hit.range,in:text) else { continue }
+            result.append(AttributedString(text[start..<range.lowerBound]))
+            var value = AttributedString(hit.text)
+            value.foregroundColor = accent
+            value.inlinePresentationIntent = .stronglyEmphasized
+            if let link { value.link = URL(string:"richer-chat:/" + link.id.uuidString) }
+            result.append(value)
+            start = range.upperBound
+        }
+        guard start != text.startIndex else { return nil }
+        result.append(AttributedString(text[start...]))
+        return result
+    }
+}
+
 // Keep the common row free of file controls. Menu construction and its
 // draft/recording subscriptions belong to the menu, not to every scroll tick.
 private struct QuestionBubble: View {
+    @Environment(InputViewModel.self) private var vm
     @Environment(\.richerPalette) private var palette
     @Environment(\.richerInk) private var ink
     @Environment(\.compactTranscript) private var compact
@@ -548,18 +572,28 @@ private struct QuestionBubble: View {
     let turn: ChatSession.Turn
     var matched = false
 
-    var body: some View {
-        let question = turn.question
-        let answer = turn.answer
+    private var question: some View {
         Group {
-            if turn.inputs == nil && turn.fileReferences == nil && turn.attachments.isEmpty && turn.references == nil {
-                Text(verbatim:question).foregroundStyle(ink).font(.system(size:CGFloat(size))).textSelection(.enabled)
+            if let rich = turn.highlightedQuestion(accent:Color(nsColor:palette.paint.accent)) {
+                Text(rich).environment(\.openURL,OpenURLAction { url in
+                    guard let link = turn.references?.first(where:{ $0.id.uuidString == url.lastPathComponent }) else { return .discarded }
+                    vm.openReference(link.id)
+                    return .handled
+                })
+            } else {
+                Text(verbatim:turn.displayedQuestion)
+            }
+        }.foregroundStyle(ink).font(.system(size:CGFloat(size))).textSelection(.enabled)
+    }
+
+    var body: some View {
+        Group {
+            if turn.inputs == nil && turn.fileReferences == nil && turn.attachments.isEmpty {
+                question
             } else {
                 VStack(alignment:.trailing,spacing:5) {
                     QuestionFiles(turn:turn)
-                    if !question.isEmpty {
-                        Text(verbatim:question).foregroundStyle(ink).font(.system(size:CGFloat(size))).textSelection(.enabled)
-                    }
+                    if !turn.question.isEmpty || turn.agentMention != nil { question }
                 }
             }
         }
@@ -573,22 +607,24 @@ private struct QuestionBubble: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
-        .contextMenu { QuestionCommands(id:turn.id,question:question,answer:answer) }
+        .contextMenu { QuestionCommands(turn:turn) }
     }
 }
 
 private struct QuestionCommands: View {
     @Environment(InputViewModel.self) private var vm
-    let id:UUID
-    let question: String
-    let answer: String
+    let turn:ChatSession.Turn
 
     var body: some View {
-        if !question.isEmpty {
+        let question = turn.question
+        let answer = turn.answer
+        if !question.isEmpty || turn.agentMention != nil {
             Button("Copy input") {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(question,forType:.string)
+                NSPasteboard.general.setString(turn.displayedQuestion,forType:.string)
             }
+        }
+        if !question.isEmpty {
             if vm.pluginHost != nil {
                 Button("Schedule task…") {
                     var draft = Schedule(prompt:question,telegram:vm.pluginHost?.telegram.defaultScheduleDelivery == true)
@@ -597,7 +633,7 @@ private struct QuestionCommands: View {
                 }
             }
             if !answer.isEmpty {
-                BranchCommands(vm:vm,id:id,answer:answer)
+                BranchCommands(vm:vm,id:turn.id,answer:answer)
                 Button("Edit as follow-up") { vm.editDraft(question) }
                     .disabled(vm.hasDraft || vm.isRecording)
                 Button("Copy & Close") {
@@ -645,7 +681,6 @@ struct SentAttachments: View {
 }
 
 private struct QuestionFiles: View {
-    @Environment(InputViewModel.self) private var vm
     let turn: ChatSession.Turn
     var managing = false
 
@@ -703,13 +738,6 @@ private struct QuestionFiles: View {
             let path = paths[index]
             row((path as NSString).lastPathComponent,path:path,source:turn.retains(path) ? .file(path) : nil,
                 content:turn.liveExcerpts?.contains { $0.source == .file(path) } == true)
-        }
-        if !managing {
-            ForEach(turn.references ?? []) { link in
-                Button { vm.openReference(link.id) } label: {
-                    Label(link.title,systemImage:"bubble.left").lineLimit(1)
-                }.buttonStyle(.link).interfaceFont(.caption)
-            }
         }
         ForEach(0..<(turn.attachments.count - saved.count),id:\.self) { i in
             let name = turn.attachments[i]

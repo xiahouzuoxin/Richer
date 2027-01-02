@@ -63,9 +63,11 @@ import SwiftData
       guard let anchor = standard ? c.inputController.window?.commandAnchor : c.inputController.panel?.commandAnchor else { throw TaskIssue("Missing anchor") }
       let original = anchor.actions
       var selected = 0
+      // Recent actions are shared across windows and reordered by name.
+      let scope = standard ? "Standard" : "Floating"
       anchor.actions = { _ in [
-        ChatAction("Select one","circle") { selected = 1 },
-        ChatAction("Select two","circle") { selected = 2 }
+        ChatAction("\(scope) Select one","circle") { selected = 1 },
+        ChatAction("\(scope) Select two","circle") { selected = 2 }
       ] }
       anchor.present(search:true)
       try await pause()

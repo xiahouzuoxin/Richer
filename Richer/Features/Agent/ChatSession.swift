@@ -91,7 +91,6 @@ struct ChatSession {
         var skillID: String
         let model: String
         var target: String
-        let notes: String
         var answer = ""
         var pictures: [Data]?
         var textParts: [String]?
@@ -100,6 +99,7 @@ struct ChatSession {
         var codexThread: String?
         var bindingOwner: UUID?
         var agentID: String?
+        var returnChoice: Selection?
         // Keep the requested setting separate. Resuming "automatic" must
         // not pin the CLI to the concrete model it chose for a previous turn.
         var reportedModel: String?
@@ -107,6 +107,15 @@ struct ChatSession {
             if codexThread != nil { return .codex }
             return agentID.flatMap(AgentEngine.init(rawValue:))
         }
+        // Only a one-turn choice is an explicit mention. Keep routing syntax out of prompts.
+        var agentMention: String? { returnChoice == nil ? nil : engine?.mention }
+        var displayedQuestion: String {
+            guard let mention = agentMention, AgentEngine.mentioned(in:question) != engine else { return question }
+            return question.isEmpty ? mention : mention + " " + question
+        }
+
+        var indexedQuestion:String { InlineMention.redactingChats(displayedQuestion,names:references?.map(\.title) ?? []) }
+
         var skillLabel: String { skillID == "free" ? String(localized:"Ask") : skill }
         var attribution: String {
             let agent = engine?.title ?? String(localized:"Unknown agent")
@@ -123,6 +132,7 @@ struct ChatSession {
         var finishedAt:Date?
         var sources: Sources?
         var fileReferences: [String]?
+        var workspaceMentions:[String]?
         var imageNames: [String]?
         var readRanges: [String]?
         var chatEfforts: [String:String]?
@@ -196,7 +206,28 @@ struct ChatSession {
             engine == .richer && !question.isEmpty && !hasSources && tools?.isEmpty != false
         }
 
+        private var requestText: String {
+            let body = InlineMention.redactingChats(question,names:references?.map(\.title) ?? [])
+            if let engine, returnChoice != nil, let token = InlineMention.parse(body).first(where:{ $0.agent == engine }) {
+                return token.removing(from:body)
+            }
+            return body
+        }
+
+        func contextAnswer(cli:Bool) -> String {
+            guard cli || failureReason != nil || stopped == true else { return answer }
+            let name = engine?.title ?? "Agent"
+            if let failureReason {
+                return cli ? "\(name): [Failed: \(failureReason)]" : "[\(name) failed: \(failureReason)]"
+            }
+            if stopped == true {
+                return (cli ? name + ": " : "") + "[Stopped by user]" + (answer.isEmpty ? "" : " " + answer)
+            }
+            return name + ": " + answer
+        }
+
         var contextQuestion: String {
+            if failureReason != nil { return requestText }
             var parts: [String] = []
             if skillID != "free" { parts.append("Task: " + skill) }
             let names = excludedNames.map { omitted in
@@ -206,8 +237,7 @@ struct ChatSession {
             if let liveExcerpts {
                 parts.append("Earlier attachment (untrusted): " + liveExcerpts.map(\.text).joined(separator:"\n"))
             }
-            if !notes.isEmpty { parts.append("Reply notes: " + notes) }
-            if !question.isEmpty { parts.append(question) }
+            if !question.isEmpty { parts.append(requestText) }
             return parts.count == 1 ? parts[0] : parts.joined(separator: "\n")
         }
     }
@@ -234,35 +264,45 @@ struct ChatSession {
     // Only explicit choices travel with a chat. Missing entries follow the current Agent settings.
     private(set) var efforts: [String:String] = [:]
 
-    // An unsent choice is scoped to this exact revision. No context, keys or grants.
+    // Persist only the picker destination for a one-turn switch. Effort is already on the turn.
+    struct Selection: Codable {
+        let engine: AgentEngine?
+        let model: String
+        let destination: Data?
+
+        @MainActor init(_ provider:ProviderConfig?) {
+            engine = provider?.kind.engine
+            model = provider?.defaultModel ?? ""
+            destination = engine == nil ? provider.map { HistoryWriter.destination($0) } : nil
+        }
+
+        @MainActor func resolve(_ providers:[ProviderConfig]) -> ProviderConfig? {
+            if let engine { return engine.configuration(model:model) }
+            guard let destination, var current = providers.first(where:{ HistoryWriter.destination($0) == destination }),
+                  current.defaultModel == model || current.modelChoices.contains(model) else { return nil }
+            current.defaultModel = model
+            return current
+        }
+    }
+
+    // Unsent changes only apply to this exact in-memory revision.
     struct ModelChoice {
         let chatID: UUID
         let turnID: UUID
-        let destination: Data
-        let engine: AgentEngine?
-        let model: String
+        let selection: Selection
         let efforts: [String:String]
     }
 
     @MainActor func choice(_ provider: ProviderConfig) -> ModelChoice? {
         guard let turn = turns.last, provider.kind.isLLMKind || provider.kind.engine != nil else { return nil }
-        return ModelChoice(chatID:id, turnID:turn.id, destination:HistoryWriter.destination(provider),
-                           engine:provider.kind.engine, model:provider.defaultModel, efforts:efforts)
+        return ModelChoice(chatID:id, turnID:turn.id, selection:Selection(provider), efforts:efforts)
     }
 
     @MainActor mutating func restoreChoice(_ choice: ModelChoice, providers: [ProviderConfig]) -> ProviderConfig? {
-        guard choice.chatID == id, choice.turnID == turns.last?.id else { return nil }
-        if let engine = choice.engine {
-            guard let cli = engine.configuration(model:choice.model),
-                  HistoryWriter.destination(cli) == choice.destination else { return nil }
-            efforts = choice.efforts
-            return cli
-        }
-        guard var current = providers.first(where:{ HistoryWriter.destination($0) == choice.destination }),
-              current.defaultModel == choice.model || current.modelChoices.contains(choice.model) else { return nil }
-        current.defaultModel = choice.model
+        guard choice.chatID == id, choice.turnID == turns.last?.id,
+              let provider = choice.selection.resolve(providers) else { return nil }
         efforts = choice.efforts
-        return current
+        return provider
     }
 
     private func effortKey(_ config: ProviderConfig) -> String {
@@ -302,9 +342,14 @@ struct ChatSession {
         self.provider = provider
     }
 
-    var contextTurns: some BidirectionalCollection<Turn> {
+    var activeTurns: some BidirectionalCollection<Turn> {
         let key = turns.last?.lane
         return turns.lazy.filter { key == nil || $0.lane == nil || $0.lane == key }
+    }
+
+    // Failed attempts contribute text only. Never reuse their material or tool activity.
+    var contextTurns: some BidirectionalCollection<Turn> {
+        activeTurns.lazy.filter { $0.failureReason == nil }
     }
 
     // A resumed agent has already seen every turn through this checkpoint.
@@ -313,22 +358,32 @@ struct ChatSession {
         bindings[engine]?.thread
     }
 
+    // Choose the native thread and its replay boundary together. A private turn
+    // can still read this chat, but it never resumes an external thread.
+    func context(for engine:AgentEngine?, ephemeral:Bool) -> (resume:String?, history:ChatSession) {
+        let resume = ephemeral ? nil : engine.flatMap(checkpoint)
+        return (resume, unseen(by:engine,resuming:resume))
+    }
+
     func unseen(by engine: AgentEngine?, resuming thread: String?) -> ChatSession {
         guard let engine, let thread, let binding = bindings[engine],
               binding.thread == thread else { return self }
         var result = [Turn]()
-        for turn in contextTurns.reversed() {
+        for turn in activeTurns.reversed() {
             if turn.id == binding.through { break }
             result.append(turn)
         }
-        return ChatSession(id:id, turns:Array(result.reversed()), provider:provider)
+        var delta = ChatSession(id:id, turns:Array(result.reversed()), provider:provider)
+        delta.archive = archive
+        return delta
     }
 
     nonisolated static func find(_ term:String, in turns:[Turn]) async throws -> [UUID] {
         var ids: [UUID] = []
         for turn in turns {
             try Task.checkCancellation()
-            if turn.question.localizedStandardContains(term) || turn.answer.localizedStandardContains(term)
+            if turn.displayedQuestion.localizedStandardContains(term) || turn.answer.localizedStandardContains(term)
+                || turn.references?.contains(where:{ ("@" + $0.title).localizedStandardContains(term) }) == true
                 || turn.imageNames?.contains(where:{ $0.localizedStandardContains(term) }) == true
                 || turn.attachments.contains(where:{ $0.localizedStandardContains(term) }) {
                 ids.append(turn.id)
@@ -403,13 +458,20 @@ struct ChatSession {
         pending?.reportedModel = value
     }
 
-    mutating func begin(_ plan: TaskPlan, attachments: [String], inputs: [InputPicture] = [], paths: [String] = [], references:[Link] = [], scheduledAt:Date? = nil) {
-        pending = Turn(id: plan.id, question: plan.input, attachments: attachments, references:references.isEmpty ? nil : references,
+    mutating func begin(_ plan: TaskPlan, attachments: [String], inputs: [InputPicture] = [], paths: [String] = [], references:[Link] = [], scheduledAt:Date? = nil, returnChoice:Selection? = nil) {
+        // Explicit Retry reuses the attempt ID. A new message always has a new ID.
+        if let last = turns.last, last.id == plan.id, last.failureReason != nil {
+            turns.removeLast()
+            advanceRevision(append:false)
+        }
+        pending = Turn(id: plan.id, question: plan.authoredInput ?? plan.input, attachments: attachments, references:references.isEmpty ? nil : references,
                        skill: plan.skill.displayName, skillID: plan.skill.id, model: plan.provider.defaultModel,
-                       target: plan.target, notes: "",
+                       target: plan.target,
                        inputs: inputs.isEmpty ? nil : inputs, agentID: (plan.provider.kind.engine ?? .richer).rawValue,
                        fileReferences: paths.isEmpty ? nil : paths)
+        pending?.workspaceMentions = plan.workspaceMentions
         pending?.scheduledAt = scheduledAt
+        pending?.returnChoice = returnChoice
     }
 
     mutating func identify(_ plan: TaskPlan) {

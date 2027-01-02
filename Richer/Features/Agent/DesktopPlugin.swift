@@ -288,3 +288,157 @@ struct WindowSnapshot {
         return tokens.contains(token) && UInt32(token.dropFirst(id.count + 1)) != nil
     }
 }
+
+// State belongs to one connection. It is never shared across approvals.
+struct DesktopState {
+    fileprivate var snapshot: WindowSnapshot?
+    fileprivate var scopedDesktop: DesktopPlugin?
+    fileprivate var projectRoot: FolderSource?
+}
+
+extension MCPClient {
+    @MainActor func prepareDesktop(_ name:String, _ args:Object, materials:[Material]) throws -> String? {
+        if server.plugin == .commander, let project = args["project"] {
+            guard server.desktop?.scope.isEmpty == true, pluginState.desktop.scopedDesktop == nil else {
+                throw ToolFailure("Use relative paths in the existing project.")
+            }
+            let path = try RequestedFolder.path(project)
+            let access = name == "edit_block" ? String(localized:"Edit a file in this folder") : String(localized:"Read from this folder")
+            return access + "\n" + path
+        }
+        if server.plugin == .cua, name == "click" || name == "set_value" {
+            guard let token = args["element_token"] as? String, let snapshot = pluginState.desktop.snapshot,
+                  snapshot.matches(["pid":snapshot.pid,"element_token":token],args["window_id"] as? UInt32) else {
+                throw ToolFailure("Stale target. Call get_window_state again and use a fresh element token.")
+            }
+        }
+        try selectScopeIfNeeded(name,args,materials:materials)
+        return reviewTarget(args)
+    }
+
+    @MainActor private func selectScopeIfNeeded(_ name:String, _ args:Object, materials:[Material] = []) throws {
+        guard let kind = server.plugin, var desktop = server.desktop else { return }
+        if kind == .cua {
+            if name == "list_windows" || name == "launch_app" {
+                if let app = args["app"] as? String, args.count == 1 {
+                    desktop.scope = try desktop.resolveApp(app)
+                } else if name == "list_windows", args.isEmpty {
+                    desktop.scope = pluginState.desktop.scopedDesktop?.scope ?? desktop.scope
+                } else { throw ToolFailure("Specify only the app name or bundle ID.") }
+                pluginState.desktop.snapshot = nil
+            } else {
+                desktop.scope = pluginState.desktop.scopedDesktop?.scope ?? desktop.scope
+            }
+            guard !desktop.scope.isEmpty, try desktop.permits(URL(fileURLWithPath:desktop.scope)) else {
+                throw ToolFailure("Use list_windows with an app name or bundle ID first. Check access in Plugins.")
+            }
+        } else {
+            guard pluginState.desktop.scopedDesktop == nil else { return }
+            if !desktop.scope.isEmpty {
+                pluginState.desktop.projectRoot = try FolderSource(URL(fileURLWithPath:desktop.scope))
+                pluginState.desktop.scopedDesktop = desktop
+                return
+            }
+            let projects = materials.filter { $0.directory != nil }
+            if projects.count == 1, let project = projects.first, let url = project.directory {
+                guard project.folder?.matches(url) == true else { throw ToolFailure("Project changed.") }
+                desktop.scope = try DesktopPlugin.scopePath(kind,url)
+            } else {
+                throw ToolFailure("Provide the project folder in project or ask the user which folder in chat.")
+            }
+            pluginState.desktop.projectRoot = try FolderSource(URL(fileURLWithPath:desktop.scope))
+        }
+        pluginState.desktop.scopedDesktop = desktop
+    }
+
+    func desktopTarget(_ arguments:Object) -> String? {
+        if let desktop = pluginState.desktop.scopedDesktop ?? server.desktop {
+            let name = (desktop.scope as NSString).lastPathComponent
+            guard let token = arguments["element_token"] as? String else { return name }
+            guard let label = pluginState.desktop.snapshot?.label(token) else { return nil }
+            return name + " · " + label
+        }
+        return ""
+    }
+    // Only host adapters can propose additional exact operations. No remote
+    // schema, tool name or read-only hint alone can opt a server in.
+    @MainActor func relatedRead(_ tool:MCPTool,_ arguments:Object) -> (MCPTool,Object)? {
+        guard server.plugin == .cua, tool.name == "list_windows",
+              let desktop = pluginState.desktop.scopedDesktop ?? server.desktop,
+              let id = desktop.singleWindow(arguments),
+              let read = tools.first(where:{ $0.name == "get_window_state" }) else { return nil }
+        return (read,["window_id":id])
+    }
+
+    @MainActor func desktopObservation(_ tool:MCPTool,_ arguments:Object) -> String? {
+        switch server.plugin {
+        case .cua:
+            guard tool.name == "get_window_state" else { return nil }
+            return (pluginState.desktop.scopedDesktop ?? server.desktop)?.windowIdentity(arguments)
+        case .commander:
+            guard tool.name == "read_file", let desktop = pluginState.desktop.scopedDesktop ?? server.desktop,
+                  let checked = try? desktop.fileArguments(tool.name,arguments),
+                  let path = checked["path"] as? String,
+                  let attrs = try? FileManager.default.attributesOfItem(atPath:path),
+                  let device = attrs[.systemNumber], let file = attrs[.systemFileNumber],
+                  let modified = attrs[.modificationDate] as? Date, let size = attrs[.size] else { return nil }
+            return "\(path):\(device):\(file):\(modified.timeIntervalSince1970):\(size)"
+        default: return nil
+        }
+    }
+
+    func performDesktopAction(_ name:String, _ args:Object,
+        connectIfNeeded: (() async throws -> AgentPipe) async throws -> Void,
+        send: (Object) async throws -> Object) async throws -> Object {
+        guard var desktop = pluginState.desktop.scopedDesktop ?? server.desktop else { throw ToolFailure("Missing desktop scope.") }
+        var args = args
+        if server.plugin == .commander, let project = args.removeValue(forKey:"project") {
+            guard desktop.scope.isEmpty else { throw ToolFailure("Project already bound.") }
+            desktop.scope = try RequestedFolder.open(RequestedFolder.path(project)).path
+        }
+        guard !desktop.scope.isEmpty else { throw ToolFailure("Missing desktop scope.") }
+        if server.plugin == .cua {
+            try await desktop.validateApp(name,args:args)
+            if name == "launch_app" { return try await desktop.launchApp() }
+        }
+        try await connectIfNeeded {
+            if server.deferredDriver {
+                let linked = try await PluginProvisioner.shared.resolve(.cua)
+                try Task.checkCancellation()
+                try await desktop.validateApp(name,args:args)
+                guard let driver = linked.desktop else { throw ToolFailure("Missing driver.") }
+                return try driver.launch(linked)
+            }
+            return try desktop.launch(server)
+        }
+        if let projectRoot = pluginState.desktop.projectRoot, !projectRoot.matches(URL(fileURLWithPath:desktop.scope)) {
+            throw ToolFailure("Project changed.")
+        }
+        let scoped = server.plugin == .cua ? try await desktop.windowArguments(name,args) : try desktop.fileArguments(name,args)
+        if server.plugin == .cua {
+            if name == "click" || name == "set_value" {
+                guard pluginState.desktop.snapshot?.matches(scoped, args["window_id"] as? UInt32) == true else {
+                    throw ToolFailure(String(localized:"Open the selected app and inspect its window again."))
+                }
+            }
+            pluginState.desktop.snapshot = nil
+        }
+        let result = try await send(["name":name,"arguments":scoped])
+        if name == "get_window_state" {
+            pluginState.desktop.snapshot = WindowSnapshot(scoped, result)
+            if var tree = result["structuredContent"] as? Object, result["isError"] as? Bool != true {
+                if let reason = tree["degraded_reason"] as? String, reason.contains("kAXErrorAPIDisabled") {
+                    throw ToolFailure(String(localized:"Allow Accessibility for Richer in System Settings, then retry."))
+                }
+                tree.removeValue(forKey:"timings_ms")
+                if let rows = tree["elements"] as? [Object] {
+                    tree["elements"] = rows.map { row in
+                        row.filter { !["frame","actions","depth"].contains($0.key) }
+                    }
+                }
+                return ["structuredContent":tree]
+            }
+        }
+        return result
+    }
+}

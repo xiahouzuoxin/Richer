@@ -57,7 +57,7 @@ extension LocalShell {
         if shell == nil { rows[keep].removeValue(forKey:"trustReadOnly") }
         if let docs, docs != keep { rows.remove(at:docs) }
         guard let updated = try? JSONSerialization.data(withJSONObject:rows),
-              (try? JSONDecoder().decode([MCPServer].self,from:updated)) != nil,
+              PluginRegistry.decode(updated) != nil,
               defaults.data(forKey:MCPServer.key) == data else { return }
         defaults.set(updated,forKey:MCPServer.key)
     }

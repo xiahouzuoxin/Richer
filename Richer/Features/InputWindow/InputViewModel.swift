@@ -22,7 +22,7 @@ final class InputViewModel {
     }
 
     func acceptsSelection(_ revision: UUID?) -> Bool {
-        !hasDraft && !isRecording && !session.running && session.pending == nil &&
+        session.oneTurnAgent == nil && !hasDraft && !isRecording && !session.running && session.pending == nil &&
         session.materials.revision == revision && session.lastInput.isEmpty && session.chat.turns.isEmpty
     }
 
@@ -46,8 +46,19 @@ final class InputViewModel {
     var resize: (CGFloat) -> Void = { _ in }
     var hide: () -> Void = {}
     private(set) var hasDraft = false
+    var workspaceMentions = Set<String>()
+    var mentionTokens:Set<String> {
+        workspaceMentions.union(session.materials.items.compactMap { $0.chatReference == nil ? nil : InlineMention.token($0.name) })
+    }
     var inputText: String = "" {
         didSet {
+            if !workspaceMentions.isEmpty || session.materials.items.contains(where:{ $0.chatReference != nil }) {
+                let tokens = Set(InlineMention.parse(inputText).map(\.text))
+                workspaceMentions.formIntersection(tokens)
+                for item in session.materials.items where item.chatReference != nil {
+                    if !tokens.contains(InlineMention.token(item.name)) { session.materials.remove(item.id) }
+                }
+            }
             // The sidebar only needs draft membership on empty/nonempty transitions.
             if oldValue.isEmpty != inputText.isEmpty {
                 editRevision &+= 1
@@ -59,7 +70,7 @@ final class InputViewModel {
     var awaitingApproval: Bool { session.grant != nil }
     var executing: Bool { session.running }
     var inProgress: Bool {
-        session.saveFailed || session.savingTemporary || executing || !followUps.isEmpty || !session.agentInput.unconfirmed.isEmpty || hasDraft || session.pending != nil || session.retry != nil ||
+        session.saveFailed || session.savingTemporary || executing || !followUps.isEmpty || !session.agentInput.unconfirmed.isEmpty || hasDraft || session.oneTurnAgent != nil || session.pending != nil || session.retry != nil ||
         !session.materials.items.isEmpty
     }
     @ObservationIgnored var temporaryLastUse = ContinuousClock.now
@@ -129,9 +140,10 @@ final class InputViewModel {
         guard let pluginHost else { return connections }
         return connections + pluginHost.nativeServers
     }
-    // Dictionary already has a direct, model-free entry.
-    var pickerTools: [MCPServer] { mcpServers.filter { $0.plugin != .dictionary } }
-    var pickerSkills: [Skill] { library.list.filter { $0.enabled } }
+    var plugins: PluginRegistry { PluginRegistry(skills:library.list,servers:mcpServers) }
+    // A skill-only lookup must not read the MCP settings.
+    var pickerTools: [MCPServer] { plugins.pickerTools }
+    var pickerSkills: [Skill] { PluginRegistry.enabledSkills(library.list) }
 
     private var connections: [MCPServer] {
         guard let data = toolDefaults.data(forKey:MCPServer.key) else {
@@ -139,7 +151,7 @@ final class InputViewModel {
             return []
         }
         if let cachedServers, cachedServers.data == data { return cachedServers.servers }
-        let servers = (try? JSONDecoder().decode([MCPServer].self, from:data))?.filter { $0.available && $0.plugin?.inProcess != true } ?? []
+        let servers = PluginRegistry.connections(data)
         cachedServers = (data,servers)
         return servers
     }
@@ -387,9 +399,18 @@ final class InputViewModel {
 
 
     func consumeDraft(_ plan: TaskPlan) {
-        if inputText.trimmingCharacters(in: .whitespacesAndNewlines) == plan.input {
+        if inputText.trimmingCharacters(in: .whitespacesAndNewlines) == (plan.authoredInput ?? plan.input) {
             inputText = ""
         }
+    }
+
+    // Interpret mentions only in the interactive composer, never in scheduled prompts or agent output.
+    @discardableResult func syncAgentMention() -> Bool {
+        guard !session.running, !session.scheduledRun, !session.skill.isLookup else { return true }
+        let targets = InlineMention.parse(inputText).compactMap(\.agent)
+        let choice = targets.count == 1 ? targets.first : nil
+        if session.oneTurnAgent != choice { session.selectOnce(choice) }
+        return targets.count <= 1
     }
 
     func chooseModel(_ model: ProviderConfig) {
@@ -406,6 +427,7 @@ final class InputViewModel {
     }
 
     private func select(_ choice: Skill, routing: TaskRouting) {
+        if choice.isLookup { session.selectOnce(nil) }
         session.routing = routing
         session.skill = choice
         session.codexOptions.skill = nil

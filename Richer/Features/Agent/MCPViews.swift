@@ -2,9 +2,10 @@ import SwiftUI
 
 private struct MCPRegistry: DynamicProperty {
     @AppStorage(MCPServer.key) private var data = Data()
-    var valid: Bool { data.isEmpty || (try? JSONDecoder().decode([MCPServer].self, from:data)) != nil }
+    @State private var cache = PluginRegistry.Cache()
+    var valid: Bool { cache.rows(data) != nil }
     var servers: [MCPServer] {
-        get { (try? JSONDecoder().decode([MCPServer].self, from: data)) ?? [] }
+        get { cache.rows(data) ?? [] }
         nonmutating set {
             guard valid, let encoded = try? JSONEncoder().encode(newValue) else { return }
             data = encoded
@@ -140,14 +141,10 @@ struct PluginSettings: View {
         })
     }
 
-    private func icon(_ server:MCPServer) -> String {
-        server.plugin?.icon ?? (server.local ? "terminal" : "network")
-    }
-
     private func installedRow(_ server:MCPServer) -> some View {
         let summary = server.plugin == .shell && server.shellAccess != .all
             ? server.shellAccess.title : (server.plugin == nil ? server.endpoint : nil)
-        return pluginRow(server.displayName, icon:icon(server), summary:summary, enabled:enabled(server), auth:PluginAuthentication.shared.status(server)) {
+        return pluginRow(server.displayName, icon:server.icon, summary:summary, enabled:enabled(server), auth:PluginAuthentication.shared.status(server)) {
             selectedTool = server.id
         }
     }
@@ -171,7 +168,7 @@ struct PluginSettings: View {
                     Text(verbatim:server.plugin?.summary ?? server.endpoint)
                         .foregroundStyle(.secondary).textSelection(.enabled)
                 } header: {
-                    Label(server.displayName,systemImage:icon(server))
+                    Label(server.displayName,systemImage:server.icon)
                         .interfaceFont(.title3).fontWeight(.semibold).foregroundStyle(.primary)
                 }
                 if server.plugin == .richer {
@@ -229,7 +226,7 @@ struct PluginSettings: View {
     }
 
     @ViewBuilder private var catalog: some View {
-        ForEach(PluginKind.allCases.filter { !$0.inProcess }) { plugin in
+        ForEach(PluginKind.installable) { plugin in
             HStack(spacing:12) {
                 Image(systemName:plugin.icon).interfaceFont(.title2).frame(width:28).foregroundStyle(.tint)
                 VStack(alignment:.leading,spacing:4) {
@@ -567,7 +564,7 @@ struct MCPTools: View {
     @Environment(\.openSettings) private var openSettings
     @State private var login:MCPOAuth?
     private var servers: [MCPServer] {
-        if let server { return registry.servers.filter { $0.id == server.id }.first.map { [$0] } ?? [server] }
+        if let server { return registry.servers.first(where:{ $0.id == server.id }).map { [$0] } ?? [server] }
         return registry.servers
     }
     private var current: MCPServer? { servers.first { $0.id == selected } ?? servers.first }

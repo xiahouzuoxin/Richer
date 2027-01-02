@@ -1,6 +1,10 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "This message only": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"仅本轮"}}}},
+    "Choose one agent per message.": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"每条消息只能指定一个智能体。"}}}},
+    "Mentions": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"选择 Agent 或引用"}}}},
+    "Remove the agent mention or switch to Ask.": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"请移除本轮 Agent 或切换到 Ask。"}}}},
     "Wait for files or remove unavailable items.": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"请等待文件就绪或移除不可用的附件。"}}}},
     "No text detected. Try another selection.": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"未识别到文字，请重新选取区域。"}}}},
     "Text only · Local OCR": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"仅发送文字 · 本机识别"}}}},
@@ -74,7 +78,6 @@
     "Completed": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已完成"}}}},
     "Interrupted": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已中断"}}}},
     "Skipped": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已跳过"}}}},
-    "Stopped or failed": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已停止或失败"}}}},
     "All": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "全部"}}}},
     "Once": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "单次"}}}},
     "Weekly": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "每周"}}}},
@@ -95,7 +98,10 @@
     "Reschedule…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "重新安排…"}}}},
     "Delete schedule?": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "删除定时任务？"}}}},
     "Request": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "任务内容"}}}},
-    "Runs share a saved chat. Each run uses only this request. Keep Richer open and your Mac awake.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "运行记录保存在同一会话，每次仅使用本次请求。请保持 Richer 运行且 Mac 处于唤醒状态。"}}}},
+    "Runs share a saved chat. Keep Richer open and your Mac awake.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "运行记录保存在同一会话。请保持 Richer 运行且 Mac 处于唤醒状态。"}}}},
+    "Use previous results": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "参考历史结果"}}}},
+    "Recent results: %lld": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "最近 %lld 次"}}}},
+    "Share text excerpts from successful runs with the selected agent.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "将成功运行的结果文本节选提供给所选智能体。"}}}},
     "Interpret timing with Richer": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "用 Richer 解析时间"}}}},
     "Timing is interpreted by the Richer provider. The selected CLI uses its own permissions.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "时间由 Richer 的模型解析。所选 CLI 使用自身权限。"}}}},
     "When": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "时间"}}}},
@@ -305,8 +311,6 @@
     "Native tools": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "原生工具"}}}},
     "Allow microphone and speech recognition in Privacy first.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请先在「隐私」中允许麦克风和语音识别。"}}}},
     "Use the microphone until paused or closed": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "持续使用麦克风，直到暂停或关闭字幕"}}}},
-    "Entire primary display \u00b7 share recognized text": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "分享主屏幕全部可见内容中识别到的文字"}}}},
-    "Selected region \u00b7 share recognized text": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "分享所选区域中识别到的文字"}}}},
     "Look up words in the configured dictionary.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "使用已配置的词典查询单词。"}}}},
     "Capture": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "截图"}}}},
     "This document needs multiple passes. Select fewer pages or choose Ask.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "此文档需要分批处理。请选择更少的页面，或切回「提问」。"}}}},
@@ -359,7 +363,6 @@
     "Choose a shortcut. Its actions may require confirmation.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "选择一个快捷指令。根据操作风险，可能需要你的确认。"}}}},
     "Approve for me": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "帮我审批"}}}},
     "Skip plugin": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "跳过此插件"}}}},
-    "Set up…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "设置…"}}}},
     "Official installation guide": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "官方安装指南"}}}},
     "Choose program…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "选择程序…"}}}},
     "Choose app…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "选择应用…"}}}},
@@ -485,7 +488,6 @@
     "Queue follow-up": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "将追问加入队列"}}}},
     "Search chats": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索会话"}}}},
     "New temporary chat": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "新建临时会话"}}}},
-    "Read-only tools": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "只读工具"}}}},
     "Always ask": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "每次询问"}}}},
     "Finalizing results…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在整理结果…"}}}},
     "Checking permissions…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在检查权限…"}}}},
@@ -560,7 +562,6 @@
     "Not installed": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未安装"}}}},
     "Built in": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "内置"}}}},
     "Default agent": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "默认智能体"}}}},
-    "Not signed in": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未登录"}}}},
     "Refresh": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "刷新"}}}},
     "Agents": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "智能体"}}}},
     "Codex uses this folder as its working directory. Richer’s file filters do not apply. Codex can read other paths and call configured tools.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Codex 会以此文件夹为工作目录。Richer 的文件过滤规则不适用，Codex 可以读取其他路径并调用已配置的工具。"}}}},
@@ -576,7 +577,6 @@
     "Read-only · Attach a folder to enable edits": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "只读 · 添加文件夹后可开启编辑"}}}},
     "Allow workspace edits": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "允许修改工作区"}}}},
     "Search Codex plugins": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索 Codex 插件"}}}},
-    "Local CLI": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "本机 CLI"}}}},
     "CLI default": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "跟随 CLI"}}}},
     "Codex plugins…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Codex 插件…"}}}},
     "On demand": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "按需读取"}}}},
@@ -2450,23 +2450,6 @@
         }
       }
     },
-    "Re-run" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Re-run"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重新运行"
-          }
-        }
-      }
-    },
     "Read aloud" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2771,23 +2754,6 @@
         }
       }
     },
-    "Show Dock icon" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Show Dock icon"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示 Dock 图标"
-          }
-        }
-      }
-    },
     "Speech Recognition" : {
       "localizations" : {
         "en" : {
@@ -2917,22 +2883,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "系统默认麦克风"
-          }
-        }
-      }
-    },
-    "System prompt" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "System prompt"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "系统提示词"
           }
         }
       }
@@ -3102,22 +3052,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "来源：%@"
-          }
-        }
-      }
-    },
-    "When off, Richer lives only in the menu bar." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "When off, Richer lives only in the menu bar."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭后,Richer 仅在菜单栏中显示。"
           }
         }
       }

@@ -16,6 +16,16 @@ def acp(method):
     assert msg['method'] == method and msg['jsonrpc'] == '2.0'
     return msg['params']
 
+def should_fail(text):
+    assert '\nCurrent request:\n' in text
+    if 'test-recovery' not in text:
+        return 'test-error' in text
+    assert text.count('test-error') == 1
+    assert 'Conversation history' in text and '> User: test-error' in text
+    assert text.count('> [') == 1 and '[Ended ' not in text and text.count(': [Failed: Login needed]') == 1
+    assert text.endswith('Current request:\ntest-recovery')
+    return False
+
 session = '44ed2cd2-5383-4e05-9a74-6a9054991400'
 if 'acp' in sys.argv:
     assert acp('initialize')['protocolVersion'] == 1
@@ -40,7 +50,7 @@ if 'acp' in sys.argv:
         assert bridge[0]['name'] == 'richer_task' and bridge[0]['command'] == '/usr/bin/nc'
         assert bridge[0]['args'][0] == '-U' and 'richer_skill' in text
     assert 'test-' in text and 'Answer' not in text
-    if 'test-error' in text:
+    if should_fail(text):
         send(jsonrpc='2.0', id=4,error={'code':-1,'message':'Login needed'})
         sys.exit()
     if 'test-live' in text:
@@ -76,7 +86,7 @@ else:
         bridge = config['mcpServers']['richer_task']
         assert bridge['command'] == '/usr/bin/nc' and bridge['args'][0] == '-U' and 'richer_skill' in text
     assert 'test-' in text and 'Answer' not in text
-    if 'test-error' in text:
+    if should_fail(text):
         send(type='result', subtype='success',is_error=True,result='Login needed')
         sys.exit()
     send(type='system',subtype='init',session_id=session,model='claude-resolved')

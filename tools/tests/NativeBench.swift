@@ -278,7 +278,7 @@ private struct StreamFixture: LLMClient {
         for n in counts {
             let turns = (0..<n).map { i in
                 ChatSession.Turn(id:UUID(),question:"Question \(i)",attachments:[],skill:"Ask",skillID:"free",
-                                 model:"fixture",target:"",notes:"",answer:"\(i) " + prose,finishedAt:.now)
+                                 model:"fixture",target:"",answer:"\(i) " + prose,finishedAt:.now)
             }
             let entry = HistoryEntry(kind:.agent,originalText:"Test",resultText:prose,
                                      modeOrTargetLang:"free",providerLabel:"Fixture",modelID:"fixture")
@@ -331,7 +331,7 @@ private struct StreamFixture: LLMClient {
     func run() async throws {
         if CommandLine.arguments.contains("--hidden") {
             let flags = Set(CommandLine.arguments)
-            guard !flags.isDisjoint(with:["--local-history","--pipeline","--workloads","--prepare-only","--transcript","--quiet","--switch-history"]) else { throw TaskIssue("Unsupported hidden workload") }
+            guard !flags.isDisjoint(with:["--local-history","--pipeline","--workloads","--prepare-only","--transcript","--quiet","--switch-history","--plugin-catalog"]) else { throw TaskIssue("Unsupported hidden workload") }
         }
         if CommandLine.arguments.contains("--pipeline") { try await pipeline(); return }
         if CommandLine.arguments.contains("--workloads") { try workloads(); return }
@@ -346,6 +346,31 @@ private struct StreamFixture: LLMClient {
                 keychainKeyId: nil))
         let container = try ModelContainer(
             for: HistoryEntry.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        if CommandLine.arguments.contains("--plugin-catalog") {
+            // Invalid endpoints make any accidental dependency on a live service visible.
+            let servers = (0..<20).map { MCPServer(name:"Service \($0)",endpoint:"https://service-\($0).invalid/mcp") }
+            preferences.set(try JSONEncoder().encode(servers),forKey:MCPServer.key)
+            let baseline = footprint()
+            for count in [100,500] {
+                let skills = (0..<count).map { Skill(name:"Fixture \($0)",instruction:"Test instructions") }
+                preferences.set(try JSONEncoder().encode(skills),forKey:"richer.skills.v1")
+                let vm = InputViewModel(providerStore:store,library:SkillLibrary(defaults:preferences),toolDefaults:preferences)
+                let start = now()
+                guard vm.pickerTools.count == 20, vm.pickerSkills.count >= count else { throw TaskIssue("Missing plugins") }
+                let cold = now()-start
+                var samples = [Double]()
+                for i in 0..<105 {
+                    let t = now()
+                    let rows = CodexSuggestion.plugins(CodexToken(marker:"/",query:"fixture-9",range:NSRange(location:0,length:10)),
+                                                       skills:vm.pickerSkills,servers:vm.pickerTools)
+                    guard !rows.isEmpty else { throw TaskIssue("Missing match") }
+                    if i >= 5 { samples.append(now()-t) }
+                }
+                samples.sort()
+                print("skills",count,"servers",20,"first_lookup_ms",cold,"p50_ms",samples[49],"p95_ms",samples[94],"delta_KiB",footprint()-baseline)
+            }
+            return
+        }
         if CommandLine.arguments.contains("--switch-history") {
             try await switchHistory(store,preferences,container)
             return
@@ -729,7 +754,7 @@ private struct StreamFixture: LLMClient {
                 answer = distinct ? "\(index) " + prose : prose
             }
             return ChatSession.Turn(id:UUID(),question:"Sample \(index)",attachments:[],
-                skill:"Ask",skillID:"free",model:"Test",target:"",notes:"",answer:answer)
+                skill:"Ask",skillID:"free",model:"Test",target:"",answer:answer)
         }
         func entry(_ name:String) -> HistoryEntry {
             HistoryEntry(kind:.agent,originalText:name,resultText:table,modeOrTargetLang:"free",providerLabel:"Test",modelID:"Test")

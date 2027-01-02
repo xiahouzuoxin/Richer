@@ -10,7 +10,8 @@ enum AgentTerminal {
         guard let binary = engine.local?.find(in:LocalAgent.searchPaths(),apps:[]) else {
             throw TaskIssue(String(localized:"CLI unavailable"))
         }
-        let context = try CLIExecution(engine:engine,session:session,ephemeral:false)
+        let resume = session.temporary ? nil : session.requestChat.checkpoint(engine)
+        let context = try CLIExecution(engine:engine,session:session,resume:resume)
         let directory = context.directory
         if let folder = context.folder {
             guard folder.folder?.matches(directory) == true else { throw TaskIssue(String(localized:"Choose one workspace.")) }
@@ -18,9 +19,9 @@ enum AgentTerminal {
         var args = [binary.path]
         if command == "/help" { args.append("--help") }
         else if engine == .codex {
-            let task = try CodexExecution(session:session,ephemeral:false)
+            let task = try CodexExecution(session:session,resume:resume)
             args += ["-a","on-request","-s",task.write ? "workspace-write" : "read-only"]
-            if let model = session.override?.defaultModel, !model.isEmpty { args.append("--model=" + model) }
+            if session.override?.kind.engine == engine, let model = session.override?.defaultModel, !model.isEmpty { args.append("--model=" + model) }
             if command == "/resume" { args.append("resume") }
             else if context.folder == nil, let id = task.resume, UUID(uuidString:id) != nil { args += ["resume",id] }
         } else if command == "/resume" {

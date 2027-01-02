@@ -10,6 +10,12 @@ private struct LocalAnswer:LLMClient {
                 stream.finish(throwing:LLMError.http(status:429,body:"private-body"))
                 return
             }
+            if request.messages.last?.content == "scheduled-progress" {
+                precondition(request.historyCount == 0 && request.images.isEmpty)
+                let text = request.messages.map(\.content).joined()
+                precondition(text.components(separatedBy:"Offline answer").count == 3)
+                precondition(!text.contains("prior-marker") && !text.contains("HTTP 429"))
+            }
             if request.messages.last?.content == "scheduled-clock" {
                 precondition(request.historyCount == 0 && request.images.isEmpty)
                 precondition(!request.messages.contains { $0.content.contains("Offline answer") || $0.content.contains("prior-marker") })
@@ -105,12 +111,12 @@ private final class BotFixture:URLProtocol {
         host.inputController.browser.current = vm
         let first = TaskSession(clientFactory:{ _,_ in LocalAnswer() })
         let newVM = InputViewModel(providerStore:host.providerStore,library:host.skills,session:first,toolDefaults:prefs)
-        let failedKey = try host.runAway("scheduled-failure",continuing:newVM,scheduled:true,destination:model.scheduleKey,telegram:false)
+        let failedKey = try host.runAway("scheduled-failure",continuing:newVM,scheduledResults:0,destination:model.scheduleKey,telegram:false)
         try await wait { !first.running }
         let initial = try await host.scheduleLog(failedKey)
         precondition(initial?.session.chat.turns.count == 1 && initial?.session.chat.turns.first?.failureReason == "Provider returned HTTP 429.")
         print("PASS: first scheduled run failed without output and reloaded")
-        let key = try host.runAway("prior-marker",continuing:vm,scheduled:true,destination:model.scheduleKey,telegram:false)
+        let key = try host.runAway("prior-marker",continuing:vm,scheduledResults:0,destination:model.scheduleKey,telegram:false)
         try await wait { !session.running }
         precondition(session.chat.id == key && session.chat.turns.first?.scheduledAt != nil)
         var item = Schedule(prompt:"scheduled-clock",rule:.interval,telegram:true)
@@ -159,13 +165,44 @@ private final class BotFixture:URLProtocol {
         precondition(host.schedules.items.first?.status == "Completed")
         precondition(session.chat.turns[3].failureReason != nil && session.chat.turns.last?.failureReason == nil)
         print("PASS: scheduled failure persisted, HTTP body excluded, next run recovered")
+        item.prompt = "scheduled-progress"
+        item.previousResults = 2
+        host.schedules.update(item)
+        host.schedules.run(item.id)
+        try await wait { !session.running && session.chat.turns.count == 6 }
+        precondition(session.chat.turns.last?.question == item.prompt && !session.scheduledRun)
+        var log = ChatSession()
+        var turn = session.chat.turns[0]
+        for i in 0..<13 {
+            var record = ChatSession.Turn(id:UUID(),question:"private question",attachments:[],skill:"Ask",skillID:"ask",model:"mock",target:"")
+            record.scheduledAt = .now
+            record.answer = "Title-\(i) " + String(repeating:"文",count:2000) + " end"
+            log.append(record,provider:model)
+        }
+        turn.answer = "manual"
+        turn.scheduledAt = nil
+        log.append(turn,provider:model)
+        var failure = session.chat.turns[3]
+        failure.answer = "private failed output"
+        log.append(failure,provider:model)
+        var stopped = session.chat.turns[1]
+        stopped.stopped = true
+        stopped.answer = "interrupted"
+        log.append(stopped,provider:model)
+        precondition(AgentContext.scheduledResults(log,limit:0) == nil)
+        let lastOnly = AgentContext.scheduledResults(log,limit:1)!
+        precondition(lastOnly.contains("Title-12 ") && !lastOnly.contains("Title-11 ") && lastOnly.hasSuffix(" end"))
+        let recent = AgentContext.scheduledResults(log,limit:10)!
+        precondition(recent.contains("Title-3 ") && recent.utf8.count < 8500)
+        for excluded in ["private","manual","interrupted","Title-2 "] { precondition(!recent.contains(excluded)) }
+        print("PASS: scheduled context bounded, limited to successful scheduled answers, prompt unchanged")
         vm.editDraft("Draft in the log")
         host.inputController.browser.current = vm
         host.schedules.run(item.id)
         try await wait { host.schedules.items.first?.status.contains("busy") == true }
-        precondition(session.chat.turns.count == 5 && vm.inputText == "Draft in the log")
+        precondition(session.chat.turns.count == 6 && vm.inputText == "Draft in the log")
         let saved = ScheduleService(host,defaults:prefs)
-        precondition(saved.items.first?.history.first?.id == key)
+        precondition(saved.items.first?.history.first?.id == key && saved.items.first?.resultCount == 2)
         host.schedules.update(item,delete:true)
         print("PASS: one log, three isolated scheduled turns, reload, per-task Telegram off/on")
     }
@@ -268,7 +305,7 @@ private final class BotFixture:URLProtocol {
         precondition(BotFailure(409).status != BotFailure(401).status && BotFailure(429,retryAfter:17).retryAfter == 17)
         precondition(BotFailure.message(URLError(.timedOut)) != BotFailure.message(URLError(.notConnectedToInternet)))
         let turn = ChatSession.Turn(id:UUID(),question:"private",attachments:["private"],skill:"Ask",skillID:"free",
-                                    model:"test",target:"",notes:"private",answer:"</div><script>x</script>&")
+                                    model:"test",target:"",answer:"</div><script>x</script>&")
         var copy = ChatExcerpt(turns:[turn],selected:turn.id)
         let html = try copy.html()
         precondition(!html.contains("<script>") && html.contains("&lt;script&gt;") && !copy.markdown.contains("private"))
@@ -542,6 +579,7 @@ private final class BotFixture:URLProtocol {
             return try await client.performNative(name,args).text
         }
         for args:MCPClient.Object in [
+            ["prompt":"clock","rule":"daily","previousResults":11],
             ["prompt":"clock","rule":"interval","minutes":10],
             ["prompt":"clock","rule":"interval","minutes":60,"recipient":8],
             ["prompt":"clock","rule":"custom","days":[8],"start":"2039-01-01 09:00"],
@@ -553,7 +591,8 @@ private final class BotFixture:URLProtocol {
         precondition(!local.telegram && local.next != nil)
         let info = try await invoke("schedule_list",[:])
         precondition(info.contains(key))
-        _ = try await invoke("schedule_update",["id":key,"enabled":false])
+        _ = try await invoke("schedule_update",["id":key,"enabled":false,"previousResults":3])
+        precondition(host.schedules.items.first?.resultCount == 3)
         precondition(host.schedules.items.first?.next == nil)
         _ = try await invoke("schedule_update",["id":key,"minutes":120,"enabled":true])
         precondition(host.schedules.items.first?.minutes == 120 && host.schedules.items.first?.next != nil)
@@ -660,8 +699,8 @@ private final class BotFixture:URLProtocol {
         }
         try await tap(18,data)
         precondition(BotFixture.lock.withLock { (BotFixture.sent.last!["text"] as! String).contains("Result fixture") })
-        let first = ChatSession.Turn(id:UUID(),question:"q",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",notes:"",answer:"Saved result")
-        let later = ChatSession.Turn(id:UUID(),question:"q",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",notes:"",answer:"Newer private result")
+        let first = ChatSession.Turn(id:UUID(),question:"q",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",answer:"Saved result")
+        let later = ChatSession.Turn(id:UUID(),question:"q",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",answer:"Newer private result")
         row.transcript = try JSONEncoder().encode([first,later])
         try context.save()
         var privateJob = Schedule(prompt:"private")

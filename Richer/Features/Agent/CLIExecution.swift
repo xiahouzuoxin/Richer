@@ -8,14 +8,14 @@ struct CLIExecution {
     let resume: String?
     let folder: Material?
 
-    @MainActor init(engine:AgentEngine, session:TaskSession, ephemeral:Bool) throws {
+    @MainActor init(engine:AgentEngine, session:TaskSession, resume:String?) throws {
         self.engine = engine
         let folders = session.requestMaterials.items.filter { $0.directory != nil }
         guard folders.count <= 1 else { throw TaskIssue(String(localized:"Choose one workspace.")) }
         folder = folders.first
         directory = folder?.directory ?? URL.applicationSupportDirectory
             .appendingPathComponent("com.zuoxin.Richer/" + engine.rawValue,isDirectory:true)
-        resume = ephemeral ? nil : session.requestChat.checkpoint(engine)
+        self.resume = resume
     }
 
     private func launch(model:String, ephemeral:Bool, executable:URL?, bridge:String? = nil) async throws -> AgentPipe {
@@ -51,13 +51,7 @@ struct CLIExecution {
         defer { pipe.close() }
         let stream = Stream(plan:plan, session:session, destination:engine.title + " · " + directory.lastPathComponent)
         try stream.check()
-        let prompt = request.messages.map { message in
-            switch message.role {
-            case .system: return "Task instructions:\n" + message.content
-            case .assistant: return "Previous answer:\n" + message.content
-            case .user: return message.content
-            }
-        }.joined(separator:"\n\n")
+        let prompt = AgentContext.cliPrompt(plan)
         let id: String?
         if engine == .claudeCode {
             id = try await claude(pipe,stream,prompt,request.images)

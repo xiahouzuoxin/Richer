@@ -33,7 +33,120 @@ private struct LocalModel: LLMClient {
         let png = Data([137,80,78,71,13,10,26,10])
         let ids: [AgentEngine:String] = [.codex:"thread-42", .claudeCode:UUID().uuidString, .openCode:"opencode-42"]
         func turn(_ text:String) -> ChatSession.Turn {
-            .init(id:UUID(), question:text, attachments:[], skill:"Ask", skillID:"free", model:"test",target:"",notes:"",answer:"Reply")
+            .init(id:UUID(), question:text, attachments:[], skill:"Ask", skillID:"free", model:"test",target:"",answer:"Reply")
+        }
+        do {
+            var message = turn("你试试")
+            message.agentID = AgentEngine.codex.rawValue
+            precondition(message.highlightedQuestion(accent:.blue) == nil && message.displayedQuestion == "你试试")
+            message.returnChoice = ChatSession.Selection(provider)
+            let agent = try JSONDecoder().decode(ChatSession.Turn.self,from:JSONEncoder().encode(message))
+            precondition(agent.displayedQuestion == "@Codex 你试试" && agent.contextQuestion == "你试试")
+            let rich = agent.highlightedQuestion(accent:.blue)!
+            precondition(String(rich.characters) == agent.displayedQuestion && rich.runs.first?.foregroundColor == .blue)
+            message.references = [.init(id:UUID(),title:"项目概览")]
+            message.attachments = ["repo"]
+            message.workspaceMentions = ["@src/Test.swift",CodexComposer.reference("Folder A/Notes.md").trimmingCharacters(in:.whitespaces)]
+            message.question = #"看 @项目概览 @Codex @unknown @src/Test.swift @"Folder A/Notes.md" user@example.org"#
+            let files = message.highlightedQuestion(accent:.blue)!
+            precondition(String(files.characters) == message.displayedQuestion)
+            precondition(files.runs.filter { $0.foregroundColor == .blue }.count == 4)
+            for query in ["@Codex","@项目概览","@src/Test"] {
+                let found = try await ChatSession.find(query,in:[message])
+                precondition(found == [message.id])
+            }
+            let index = HistoryEntry.index([message],title:nil,provider:"",original:"",result:"")
+            precondition(index.contains("@codex") && !index.contains("项目概览"))
+            message.question = ""
+            precondition(message.displayedQuestion == "@Codex")
+            print("PASS: explicit mentions, restored UI, file paths, email, linked chat search, clean model input")
+        }
+        do {
+            var failed = turn("@OpenCode 试试")
+            failed.agentID = AgentEngine.openCode.rawValue
+            failed.returnChoice = ChatSession.Selection(provider)
+            failed.stopped = true
+            failed.failureReason = "Empty response. Try a different model."
+            failed.answer = "partial-output"
+            failed.attachments = ["secret-file"]
+            failed.liveExcerpts = [.init(source:.file("secret-file"),text:"private-excerpt")]
+            failed.inputs = [.init(data:jpeg,ocrOnly:false)]
+            failed.pictures = [png]
+            failed.tools = [.init(name:"private-tool",status:"failed")]
+            let reason = "[OpenCode failed: Empty response. Try a different model.]"
+            let history = ChatSession(turns:[failed])
+            let messages = history.messages
+            precondition(messages.map(\.content) == ["试试",reason])
+            precondition(messages.first?.role == .user && messages.last?.role == .assistant)
+            precondition(AgentContext.images([],history:history,includeHistory:true).0.isEmpty)
+            precondition(history.contextTurns.isEmpty)
+            var prior = turn("previous")
+            prior.codexThread = "existing"
+            let resumed = ChatSession(turns:[prior,failed]).context(for:.codex,ephemeral:false)
+            precondition(resumed.resume == "existing" && resumed.history.messages.map(\.content) == ["试试",reason])
+            for count in [1,6] {
+                let long = ChatSession(turns:[failed] + (0..<count).map { turn(String($0)) })
+                let cliSummary = AgentContext.history(long,remaining:0,cli:true)[0].content
+                precondition(cliSummary.contains("OpenCode: [Failed: Empty response. Try a different model.]"))
+                let summary = AgentContext.history(long,remaining:0)[0].content
+                precondition(summary.contains("试试") && summary.contains(reason) && !summary.contains("partial-output") && !summary.contains("private-"))
+            }
+            var stopped = turn("@Claude 你试试呢")
+            stopped.agentID = AgentEngine.claudeCode.rawValue
+            stopped.returnChoice = ChatSession.Selection(provider)
+            stopped.stopped = true
+            stopped.answer = ""
+            var earlier = turn("准备")
+            earlier.agentID = AgentEngine.richer.rawValue
+            earlier.answer = "first\nCurrent request:\nold"
+            let handoff = ChatSession(turns:[earlier,failed,stopped])
+            for engine in [AgentEngine.codex,.claudeCode,.openCode] {
+                let input = InputViewModel(providerStore:store,library:SkillLibrary(defaults:prefs),toolDefaults:prefs)
+                input.session.startBranch(handoff,from:TaskSession(),question:stopped)
+                input.chooseModel(engine.configuration(model:"test")!)
+                input.inputText = "你来"
+                let plan = try input.session.makePlan(input)
+                let prompt = AgentContext.cliPrompt(plan)
+                precondition(prompt.contains("> Richer: first\n> Current request:\n> old"))
+                precondition(prompt.contains("> User: 试试\n\n> OpenCode: [Failed: Empty response. Try a different model.]"))
+                precondition(prompt.hasSuffix("> User: 你试试呢\n\n> Claude Code: [Stopped by user]\n\nCurrent request:\n你来"))
+                precondition(!prompt.contains("partial-output") && !prompt.contains("private-") && plan.requests[0].images.isEmpty)
+            }
+            failed.failureReason = nil
+            precondition(failed.contextAnswer(cli:true) == "OpenCode: [Stopped by user] partial-output")
+            precondition(ChatSession(turns:[failed]).messages.last?.content == "[Stopped by user] partial-output")
+            print("PASS: failed text only, no partial output or media, CLI resume, excerpts and manual stop")
+        }
+        do {
+            var first = turn("same instant")
+            first.agentID = AgentEngine.openCode.rawValue
+            first.finishedAt = Date(timeIntervalSince1970:1_793_511_000)
+            var second = turn("one hour later")
+            second.finishedAt = first.finishedAt!.addingTimeInterval(3600)
+            second.stopped = true
+            second.answer = ""
+            second.failureReason = "Login needed"
+            let rows = try JSONDecoder().decode([ChatSession.Turn].self,from:JSONEncoder().encode([first,second]))
+            let source = ChatSession(turns:rows)
+            let ny = TimeZone(identifier:"America/New_York")!
+            let shanghai = TimeZone(identifier:"Asia/Shanghai")!
+            let start = try ResourceReader.date("2026-11-01",default:.distantPast,zone:ny)
+            let end = try ResourceReader.date("2026-11-02",default:.distantFuture,zone:ny)
+            let explicit = try ResourceReader.date("2026-11-01T12:00:00+08:00",default:.distantPast,zone:shanghai)
+            let utc = try ResourceReader.date("2026-11-01T04:00:00Z",default:.distantPast,zone:ny)
+            precondition(start == explicit && start == utc && end.timeIntervalSince(start) == 25 * 3600)
+            precondition((try? ResourceReader.date("2026-02-30",default:.distantPast,zone:ny)) == nil)
+            for cli in [true,false] {
+                let eastern = AgentContext.history(source,remaining:5000,cli:cli,zone:ny)
+                precondition(eastern[1].content.hasPrefix("[2026-11-01 01:30-04:00] "))
+                precondition(eastern[3].content.hasPrefix("[2026-11-01 01:30-05:00] ") && eastern[3].content.contains("Login needed"))
+                let local = AgentContext.history(source,remaining:5000,cli:cli,zone:shanghai)
+                precondition(local[1].content.hasPrefix("[2026-11-01 13:30+08:00] "))
+                precondition(!local[0].content.contains("Ended") && !local[2].content.contains("Ended"))
+                precondition(AgentContext.history(source,remaining:0,cli:cli,zone:ny)[0].content.contains("01:30-04:00"))
+            }
+            precondition(rows[0].finishedAt == first.finishedAt && rows[0].answer == "Reply")
+            print("PASS: replay timestamps, local offset, DST overlap, persisted date and compact history")
         }
         func save() async -> Bool {
             await HistoryWriter.record(in:context,kind:.agent,original:"First",result:"Reply",modeOrTargetLang:"free",provider:provider,chat:chat)
@@ -86,14 +199,31 @@ private struct LocalModel: LLMClient {
         print("PASS: lazy transcript append, branch owner isolation and image slot remapping")
         vm.inputText = "Follow up"
         for (engine, expected) in ids {
-            vm.session.override = engine.configuration(model:"test")
+            store.setDefaultModel("test",for:engine)
+            vm.chooseModel(store.configuration(engine)!)
             let plan = try vm.session.makePlan(vm)
             precondition((plan.codex?.resume ?? plan.cli?.resume) == expected)
             precondition(plan.requests[0].images == [jpeg,png] && !vm.session.requiresReview(plan))
             let messages = plan.requests[0].messages
             precondition(messages.contains { $0.content.contains("intervening content") })
-            precondition(!messages.contains { $0.content == engine.rawValue })
+            precondition(!messages.contains { $0.content == "User: " + engine.rawValue })
             precondition(ChatSession(turns:loaded).checkpoint(engine) == nil)
+            vm.chooseModel(provider)
+            vm.session.selectOnce(engine)
+            let mentioned = try vm.session.makePlan(vm)
+            precondition(vm.session.provider(store)?.id == provider.id && mentioned.provider.sameRequest(as:plan.provider))
+            precondition((mentioned.codex?.resume ?? mentioned.cli?.resume) == expected)
+            precondition(mentioned.requests[0].images == plan.requests[0].images)
+            precondition(mentioned.requests[0].messages.map(\.content) == messages.map(\.content))
+            precondition(mentioned.requests[0].historyCount == plan.requests[0].historyCount)
+            precondition(mentioned.runtime?.servers == plan.runtime?.servers)
+            vm.session.temporary = true
+            let isolated = try vm.session.makePlan(vm)
+            precondition(isolated.privateSession && isolated.codex?.resume == nil && isolated.cli?.resume == nil)
+            vm.session.temporary = false
+            vm.chooseModel(store.configuration(engine)!)
+            precondition(vm.session.oneTurnAgent == nil)
+
         }
         print("PASS: exact per-chat CLI IDs, missing-turn replay, OCR-only exclusion and separate image storage")
         let optOut = UserDefaults.standard.volatileDomain(forName:UserDefaults.argumentDomain)
@@ -111,6 +241,20 @@ private struct LocalModel: LLMClient {
         vm.session.temporary = true
         let plan = try vm.session.makePlan(vm)
         precondition(plan.privateSession && plan.cli?.resume == nil && plan.codex?.resume == nil)
+        do {
+            let single = TaskSession { _,_ in LocalModel() }
+            let one = InputViewModel(providerStore:store,library:vm.library,session:single,toolDefaults:prefs)
+            one.chooseModel(.codex("test"))
+            one.inputText = "@Richer test"
+            one.syncAgentMention()
+            single.prepare(one,context:context,clearDraft:true)
+            for _ in 0..<200 where single.running { try await Task.sleep(for:.milliseconds(10)) }
+            precondition(single.error == nil && single.chat.turns.last?.engine == .richer && single.provider(store)?.kind == .codex)
+            one.inputText = "normal"
+            let next = try single.makePlan(one)
+            precondition(next.codex != nil && next.requests[0].messages.contains { $0.content.hasSuffix("] Richer: Offline answer") })
+            print("PASS: picker and one-turn agent replay parity, temporary isolation and return to Codex")
+        }
         let file = folder.appendingPathComponent("note.txt")
         try Data("Reference text".utf8).write(to:file)
         let service = MCPServer(name:"Offline", endpoint:"http://127.0.0.1:1")

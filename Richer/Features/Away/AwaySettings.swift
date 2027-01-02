@@ -381,7 +381,7 @@ struct ScheduleEditor:View {
                 Section("Task") {
                     TextField("Name (optional)",text:Binding(get:{ item.title ?? "" },set:{ item.title = $0 }))
                     TextField("Request",text:$item.prompt,axis:.vertical).lineLimit(2...5)
-                    Text("Runs share a saved chat. Each run uses only this request. Keep Richer open and your Mac awake.")
+                    Text("Runs share a saved chat. Keep Richer open and your Mac awake.")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("Interpret timing with Richer") { parsing = true }
                         .disabled(parsing || item.prompt.isEmpty || owner.providerStore.activeProvider == nil)
@@ -410,6 +410,19 @@ struct ScheduleEditor:View {
                                     get:{ item.days.contains(day) },
                                     set:{ if $0 { item.days.insert(day) } else { item.days.remove(day) } }))
                                 .toggleStyle(.button)
+                            }
+                        }
+                    }
+                    if item.rule != .once {
+                        Toggle("Use previous results",isOn:Binding(get:{ item.resultCount > 0 },
+                            set:{ item.previousResults = $0 ? 3 : 0 }))
+                        if item.resultCount > 0 {
+                            Stepper(value:Binding(get:{ item.resultCount },set:{ item.previousResults = $0 }),in:1...10) {
+                                VStack(alignment:.leading,spacing:2) {
+                                    Text("Recent results: \(item.resultCount)")
+                                    Text("Share text excerpts from successful runs with the selected agent.")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
@@ -460,6 +473,7 @@ struct ScheduleEditor:View {
                 draft.title = item.title
                 draft.history = item.history
                 draft.telegram = item.telegram
+                draft.previousResults = item.previousResults ?? draft.previousResults
                 draft.agent = item.agent
                 item = draft
                 issue = ""

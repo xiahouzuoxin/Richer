@@ -9,29 +9,94 @@ struct CodexToken: Equatable {
     static func parse(_ text: String, selection: NSRange) -> Self? {
         guard selection.length == 0, let end = Range(selection, in:text)?.lowerBound else { return nil }
         let left = text[..<end].suffix(258)
-        var start = left.lastIndex(where: \.isWhitespace).map { text.index(after:$0) } ?? left.startIndex
-        if let marker = left[start...].lastIndex(where:{ $0 == "@" || $0 == "$" }), marker > start {
-            let previous = text[text.index(before:marker)]
-            if !previous.isASCII || "([{".contains(previous) { start = marker }
-        }
+        let start = left.lastIndex(where: \.isWhitespace).map { text.index(after:$0) } ?? left.startIndex
         guard start < end, "/@$".contains(text[start]), text[start] != "/" || start == text.startIndex else { return nil }
         let token = text[start..<end]
         guard token.utf8.count <= 256, !token.contains("\""),
               text[start] != "/" || !token.dropFirst().contains("/") else { return nil }
-        let right = text[end...].firstIndex { $0.isWhitespace || ")]}，。？！".contains($0) } ?? text.endIndex
+        if text[start] == "@", !InlineMention.canStart(in:text,at:start) { return nil }
+        if text[start] == "@", token.dropFirst().contains(where:InlineMention.isSeparator) { return nil }
+        let right = text[end...].firstIndex(where:InlineMention.isSeparator) ?? text.endIndex
         return Self(marker:text[start],query:String(token.dropFirst()),range:NSRange(start..<right,in:text))
+    }
+}
+
+extension AgentEngine {
+    var mention: String { "@" + (self == .claudeCode ? "Claude" : title) }
+
+    static func mentioned(in text:String) -> AgentEngine? {
+        InlineMention.parse(text).compactMap(\.agent).first
+    }
+}
+
+// The picker, draft and transcript must agree on which @ belongs to a token.
+struct InlineMention {
+    let range:NSRange
+    let text:String
+    var agent:AgentEngine? { AgentEngine.allCases.first { $0.mention.caseInsensitiveCompare(text) == .orderedSame } }
+
+    static func canStart(in text:String, at start:String.Index) -> Bool {
+        guard start != text.startIndex else { return true }
+        let previous = text[text.index(before:start)]
+        return previous.isWhitespace
+    }
+
+    static func isSeparator(_ c:Character) -> Bool {
+        c.isWhitespace || "，。！？；：、,!?;:（）【】()[]{}".contains(c)
+    }
+
+    private static let pattern = try! NSRegularExpression(pattern:#"@(?:"(?:[^"\\]|\\.)*"|[^\s"@，。！？；：、,!?;:（）【】()\[\]{}]+)"#)
+    static func parse(_ text:String) -> [Self] {
+        guard text.utf8.contains(64) else { return [] }
+        return pattern.matches(in:text,range:NSRange(location:0,length:text.utf16.count)).compactMap { match in
+            guard let r = Range(match.range,in:text), canStart(in:text,at:r.lowerBound),
+                  r.upperBound == text.endIndex || isSeparator(text[r.upperBound]) else { return nil }
+            return Self(range:match.range,text:String(text[r]))
+        }
+    }
+
+    static func redactingChats(_ text:String, names:[String]) -> String {
+        guard !names.isEmpty else { return text }
+        let tokens = Set(names.map(token))
+        var result = text
+        for hit in parse(text).reversed() where tokens.contains(hit.text) {
+            if let range = Range(hit.range,in:result) { result.replaceSubrange(range,with:"[chat]") }
+        }
+        return result
+    }
+
+    static func token(_ name:String) -> String {
+        let plain = "@" + name
+        if !name.contains("\""), parse(plain).first?.text == plain, AgentEngine.mentioned(in:plain) == nil { return plain }
+        return "@\"" + name.replacingOccurrences(of:"\\",with:"\\\\").replacingOccurrences(of:"\"",with:"\\\"") + "\""
+    }
+
+    func removing(from source:String) -> String {
+        guard var r = Range(range,in:source) else { return source }
+        if r.upperBound < source.endIndex && source[r.upperBound] == " " &&
+            (r.lowerBound == source.startIndex || source[source.index(before:r.lowerBound)].isWhitespace) {
+            r = r.lowerBound..<source.index(after:r.upperBound)
+        }
+        return source.replacingCharacters(in:r,with:"").trimmingCharacters(in:.whitespacesAndNewlines)
     }
 }
 
 struct CodexSuggestion: Identifiable {
     enum Action {
-        case command(String), file(String), skill(CodexSkill), richer(Skill), plugin(UUID), chat(SessionSummary), attach
+        case agent(AgentEngine), command(String), file(String), skill(CodexSkill), richer(Skill), plugin(UUID), chat(SessionSummary), attach
     }
     let title: String
     let detail: String
     let symbol: String
     let action: Action
-    var id: String { if case .chat(let row) = action { return row.id.uuidString }; return title + "\n" + detail }
+    var id: String {
+        switch action {
+        case .chat(let row): row.id.uuidString
+        case .richer(let skill): "skill." + skill.id
+        case .plugin(let id): "tool." + id.uuidString
+        default: title + "\n" + detail
+        }
+    }
 
     static let commands: [Self] = [
         ("model","Choose model"),("skills","Skills"),("mention","Attach files or folders"),
@@ -60,7 +125,7 @@ struct CodexSuggestion: Identifiable {
         }
         for server in servers where server.available && (matches(server.name) || matches(server.displayName) || (server.plugin.map { $0.inProcess && matches($0.rawValue) } ?? false)) {
             result.append(Self(title:marker + server.displayName.replacingOccurrences(of:" ",with:"-"),
-                               detail:String(localized:"Tool plugin"),symbol:server.plugin?.icon ?? "puzzlepiece.extension",
+                               detail:String(localized:"Tool plugin"),symbol:server.icon,
                                action:.plugin(server.id)))
         }
         return result
@@ -102,18 +167,29 @@ struct CodexSuggestion: Identifiable {
     }
 
     func update(_ text: String, selection: NSRange, folder: Material?, engine:AgentEngine = .codex,
-                skills: @autoclosure () -> [Skill] = [], servers: @autoclosure () -> [MCPServer] = [], browse:Bool = false, chats: (@MainActor (String) async throws -> [CodexSuggestion])? = nil) {
+                skills: @autoclosure () -> [Skill] = [], servers: @autoclosure () -> [MCPServer] = [], browse:Bool = false, agents:Bool = false, chats: (@MainActor (String) async throws -> [CodexSuggestion])? = nil) {
         let parsed = browse ? CodexToken(marker:"/",query:"",range:NSRange(location:selection.location,length:0))
                             : CodexToken.parse(text,selection:selection)
-        guard let next = parsed, !(engine == .richer && next.marker == "@" && folder == nil && chats == nil) else { dismiss(); return }
+        guard let next = parsed else { dismiss(); return }
+        let mentions = agents && next.marker == "@"
         guard next != token || snapshot != text || rootID != folder?.id else { return }
         dismiss()
         rootID = folder?.id
         token = next
         snapshot = text
         let query = next.query
+        if mentions {
+            for agent in AgentEngine.allCases where agent != engine &&
+                agent.mention.dropFirst().lowercased().hasPrefix(query.lowercased()) {
+                rows.append(.init(title:agent.mention,detail:String(localized:"This message only"),
+                                  symbol:"arrow.up.forward.circle",action:.agent(agent)))
+            }
+        }
         if next.marker == "@" && folder == nil && chats == nil {
-            rows = [.init(title:String(localized:"Choose a workspace…"),detail:"",symbol:"folder.badge.plus",action:.attach)]
+            if engine != .richer {
+                rows.append(.init(title:String(localized:"Choose a workspace…"),detail:"",symbol:"folder.badge.plus",action:.attach))
+            }
+            if rows.isEmpty { dismiss() }
             return
         }
         if next.marker != "@" {
@@ -144,6 +220,7 @@ struct CodexSuggestion: Identifiable {
                 .map { .init(title:String(next.marker) + $0.name, detail:"Codex", symbol:"sparkles", action:.skill($0)) }
         }
         if next.marker != "@", let cached, cached.0 == url { appendSkills(cached.1); return }
+        let agentRows = next.marker == "@" ? rows : []
         loading = true
         lookup = Task { [weak self] in
             do {
@@ -155,11 +232,11 @@ struct CodexSuggestion: Identifiable {
                         catch { try Task.checkCancellation(); self?.problem = error.localizedDescription }
                     }
                     try Task.checkCancellation()
-                    self?.rows = results
+                    self?.rows = agentRows + results
                     if let folder {
                         let files = try await CodexSuggestion.files(in:folder,query:query)
                         try Task.checkCancellation()
-                        self?.rows = Array(files.prefix(3)) + results + files.dropFirst(3)
+                        self?.rows = agentRows + Array(files.prefix(3)) + results + files.dropFirst(3)
                     } else if engine != .richer {
                         self?.rows.append(.init(title:String(localized:"Choose a workspace…"),detail:"",symbol:"folder.badge.plus",action:.attach))
                     }
@@ -179,6 +256,10 @@ struct CodexSuggestion: Identifiable {
 
     @discardableResult func replace(_ replacement: String, vm: InputViewModel) -> Bool {
         guard let token, snapshot == vm.inputText, let range = Range(token.range, in:snapshot) else { dismiss(); return false }
+        var replacement = replacement
+        if token.marker == "@", replacement.last == " ", snapshot[range.upperBound...].first == " " {
+            replacement.removeLast()
+        }
         let newText = snapshot.replacingCharacters(in:range,with:replacement)
         let editor = self.editor
         let useEditor = editor?.string == snapshot && editor?.hasMarkedText() == false
@@ -191,9 +272,6 @@ struct CodexSuggestion: Identifiable {
     }
 
     static func reference(_ path: String) -> String {
-        if path.contains(where:\.isWhitespace) || path.contains("\"") {
-            return "@\"" + path.replacingOccurrences(of:"\\",with:"\\\\").replacingOccurrences(of:"\"",with:"\\\"") + "\" "
-        }
-        return "@" + path + " "
+        InlineMention.token(path) + " "
     }
 }

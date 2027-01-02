@@ -17,7 +17,8 @@ import SwiftData
                     }
                 } else {
                     if request.messages.last?.content == "next" {
-                        precondition(request.messages.suffix(3).map(\.content) == ["interrupt","partial","next"])
+                        let last = request.messages.suffix(3).map(\.content)
+                        precondition(last[0] == "interrupt" && last[1].hasSuffix("] [Stopped by user] partial") && last[2] == "next")
                     }
                     stream.yield(.init(text:"second"))
                     stream.finish()
@@ -47,7 +48,7 @@ import SwiftData
             session.stop()
             precondition(session.chat.pending == nil && session.chat.turns.count == 1)
             precondition(session.chat.turns[0].stopped == true)
-            precondition(session.chat.messages.map(\.content) == ["interrupt","partial"])
+            precondition(session.chat.messages.count == 2 && session.chat.messages.last!.content.hasSuffix("] [Stopped by user] partial"))
             vm.inputText = "next"
             session.prepare(vm,context:db.mainContext,clearDraft:true)
             try await Task.sleep(for:.milliseconds(500))
@@ -59,7 +60,7 @@ import SwiftData
                 precondition(rows.count == 1)
                 let saved = try HistoryEntry.decode(rows[0].transcript!,images:[:])
                 precondition(saved.map(\.id) == turns.map(\.id) && saved.first?.stopped == true)
-                precondition(ChatSession(turns:saved).messages.map(\.content) == ["interrupt","partial","next","second"])
+                precondition(ChatSession(turns:saved).messages == session.chat.messages)
             }
             vm.inputText = "no reply"
             session.prepare(vm,context:db.mainContext,clearDraft:true)
@@ -67,7 +68,8 @@ import SwiftData
             precondition(session.chat.turns.last?.question == "no reply" && session.chat.turns.last?.stopped == true)
             vm.inputText = "additional details"
             let followUp = try session.makePlan(vm)
-            precondition(followUp.requests[0].messages.suffix(3).map(\.content) == ["second","no reply","additional details"])
+            let last = followUp.requests[0].messages.suffix(4).map(\.content)
+            precondition(last[0].hasSuffix("] second") && last[1] == "no reply" && last[2].hasSuffix("] [Stopped by user]") && last[3] == "additional details")
         }
         print("PASS: stop and immediately resend, late chunks, saved and temporary history")
     }
@@ -127,7 +129,7 @@ import SwiftData
     let a=create("Synthetic lighthouse",marker)
     let b=create("Other",other)
     for (from,to) in [(a,b),(b,a)] {
-        let turn=ChatSession.Turn(id:UUID(),question:from.originalText,attachments:[],references:[.init(id:to.id,title:to.originalText)],skill:"Ask",skillID:"free",model:"mock",target:"",notes:"",answer:from.resultText)
+        let turn=ChatSession.Turn(id:UUID(),question:from.originalText,attachments:[],references:[.init(id:to.id,title:to.originalText)],skill:"Ask",skillID:"free",model:"mock",target:"",answer:from.resultText)
         from.transcript=try JSONEncoder().encode([turn])
         from.updateSummary([turn])
     }
@@ -180,7 +182,10 @@ import SwiftData
         vm.inputText = "stale"
         precondition(!composer.replace("",vm:vm))
     }
+    precondition(s.materials.items.isEmpty)
     vm.inputText = "Read this saved chat"
+    vm.addReference(row)
+    for _ in 0..<100 where s.materials.items.first?.ready != true {try await Task.sleep(for:.milliseconds(20))}
     s.temporary = true
     for engine in [AgentEngine.codex,.claudeCode,.openCode] {
         s.override = engine.configuration(model:"")
@@ -283,7 +288,7 @@ import SwiftData
         for path in ["alias.html","%2E%2E/escape.html","sub/%2e%2e/escape.html","//example.org/f","file://remote/f","missing.html","javascript:bad"] {
             precondition(OutputLink.target(URL(string:path)!,folder:folder) == .unavailable,path)
         }
-        var turn = ChatSession.Turn(id:UUID(),question:"demo",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",notes:"",answer:answer)
+        var turn = ChatSession.Turn(id:UUID(),question:"demo",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",answer:answer)
         turn.tools = [.init(name:"fixture",status:"completed",outputFolder:folder)]
         let key = OutputLink.index(turn)
         defer { try? fm.removeItem(at:key) }
@@ -442,7 +447,7 @@ import SwiftData
         precondition(vm.responseStyle(for:.chatgpt).hasSuffix("x"))
         prefs.removeObject(forKey:key)
         let id = UUID()
-        var turn = ChatSession.Turn(id:id,question:"Review this",attachments:["April.csv"],skill:"Refine",skillID:"refine",model:"Fake",target:"",notes:"",answer:"四月 🔎")
+        var turn = ChatSession.Turn(id:id,question:"Review this",attachments:["April.csv"],skill:"Refine",skillID:"refine",model:"Fake",target:"",answer:"四月 🔎")
         let old = try JSONEncoder().encode(turn)
         let migrated = try JSONDecoder().decode(ChatSession.Turn.self,from:old)
         precondition(migrated.elapsedSeconds == nil)
@@ -539,8 +544,8 @@ import SwiftData
         vm.session.finding = false
         vm.resetForFreshInput()
         precondition(!vm.session.finding && vm.session.findQuery.isEmpty)
-        let a = ChatSession.Turn(id:UUID(),question:"a",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",notes:"",answer:"alpha",codexThread:"original")
-        let b = ChatSession.Turn(id:UUID(),question:"b",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",notes:"",answer:"beta")
+        let a = ChatSession.Turn(id:UUID(),question:"a",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",answer:"alpha",codexThread:"original")
+        let b = ChatSession.Turn(id:UUID(),question:"b",attachments:[],skill:"Ask",skillID:"free",model:"test",target:"",answer:"beta")
         var large = b
         large.answer = String(repeating:"x",count:4097)
         let short = Array(repeating:a,count:33)
@@ -604,7 +609,7 @@ import SwiftData
         let writerContext = db.mainContext
         for n in 1...16 {
             let turn = ChatSession.Turn(id:UUID(),question:"q\(n)",attachments:["\(n)"],skill:"Ask",skillID:"free",
-                model:"test",target:"",notes:"",answer:"a\(n)",fileReferences:["/synthetic/\(n)"])
+                model:"test",target:"",answer:"a\(n)",fileReferences:["/synthetic/\(n)"])
             chain.append(turn,provider:flash)
             let ok = await HistoryWriter.record(in:writerContext,kind:.agent,original:turn.question,
                 result:turn.answer,modeOrTargetLang:"free",provider:flash,chat:chain)

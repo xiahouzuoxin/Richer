@@ -74,13 +74,13 @@ struct CodexExecution {
     let resume: String?
     let write: Bool
 
-    @MainActor init(session: TaskSession, ephemeral: Bool) throws {
+    @MainActor init(session: TaskSession, resume: String?) throws {
         let folders = session.requestMaterials.items.filter { $0.folder != nil }
         guard folders.count <= 1 else { throw TaskIssue(String(localized: "Choose one workspace for Codex.")) }
         directory = folders.first?.directory ?? CodexServer.workspace
         options = session.codexOptions
         write = folders.first.map { $0.id == session.codexOptions.writableFolder } ?? false
-        resume = ephemeral ? nil : session.requestChat.checkpoint(.codex)
+        self.resume = resume
     }
 
     @MainActor func execute(_ work: TaskPlan, session: TaskSession, server: CodexServer) async throws -> (String, String?) {
@@ -125,13 +125,7 @@ struct CodexExecution {
         session.recordModel(state["model"] as? String, for: work)
         thread = id
         let request = work.requests[0]
-        let text = request.messages.map { message in
-            switch message.role {
-            case .system: return "Task instructions:\n" + message.content
-            case .assistant: return "Previous answer:\n" + message.content
-            case .user: return message.content
-            }
-        }.joined(separator: "\n\n")
+        let text = AgentContext.cliPrompt(work)
         var inputs: [CodexObject] = [["type":"text", "text":text, "text_elements":[]]]
         for image in request.images { inputs.append(["type":"image", "url":"data:\(image.chatImageType);base64," + image.base64EncodedString()]) }
         if let skill = options.skill { inputs.append(["type":"skill","name":skill.name,"path":skill.path]) }

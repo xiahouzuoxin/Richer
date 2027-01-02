@@ -21,6 +21,7 @@ final class HistoryEntry {
     var providerLabel: String
     var modelID: String
     var refineOptionsData: Data?
+    // Archive-only column for existing stores.
     var replyContext: String?
     // Optional columns allow lightweight migration of existing one-turn entries.
     var transcript: Data?
@@ -89,7 +90,7 @@ final class HistoryEntry {
         }
         if turns.isEmpty { field(original); field(result) }
         for turn in turns {
-            field(turn.question)
+            field(turn.indexedQuestion)
             field(turn.answer)
             field(turn.attachments.isEmpty ? "" : turn.attachments.joined(separator:" "))
             if let names = turn.imageNames { field(names.joined(separator:" ")) }
@@ -106,7 +107,7 @@ final class HistoryEntry {
         let skillID = kind == .agent ? modeOrTargetLang : kind.rawValue
         return [.init(id: id, question: originalText, attachments: [], skill: skillID == "free" ? "Ask" : skillID,
                       skillID: skillID, model: modelID, target: modeOrTargetLang,
-                      notes: replyContext ?? "", answer: resultText, finishedAt:timestamp)]
+                      answer: resultText, finishedAt:timestamp)]
     }
 
     var refineOptions: RefineOptions {

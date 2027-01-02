@@ -9,6 +9,8 @@ import os
 struct RicherTextEditor: NSViewRepresentable {
     @Binding var text: String
     var fontSize: CGFloat
+    var mentionColor:NSColor? = nil
+    var mentionTokens = Set<String>()
     var placeholder = ""
     var focusRequest:UInt64 = 0
     var onSubmit: () -> Void
@@ -64,12 +66,26 @@ struct RicherTextEditor: NSViewRepresentable {
             textView.setSelectedRange(NSRange(location:textView.string.utf16.count,length:0))
         }
         context.coordinator.parent = self
+        context.coordinator.highlight(textView)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: RicherTextEditor
+        private var colored = false
+
+        func highlight(_ view:NSTextView) {
+            guard let color = parent.mentionColor, !view.hasMarkedText() else { return }
+            let text = view.string
+            let hits = InlineMention.parse(text).filter { $0.agent != nil || parent.mentionTokens.contains($0.text) }
+            guard colored || !hits.isEmpty, let layout = view.layoutManager else { return }
+            if !text.isEmpty {
+                layout.removeTemporaryAttribute(.foregroundColor,forCharacterRange:NSRange(location:0,length:text.utf16.count))
+                for hit in hits { layout.addTemporaryAttribute(.foregroundColor,value:color,forCharacterRange:hit.range) }
+            }
+            colored = !hits.isEmpty
+        }
 
         init(_ parent: RicherTextEditor) {
             self.parent = parent

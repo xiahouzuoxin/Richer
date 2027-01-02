@@ -11,6 +11,7 @@ private struct NoNetwork: LLMClient {
 
 @main struct PluginTests {
     @MainActor static func main() async throws {
+        try testRegistry()
         try await testFreshInstall()
         try await testLocalTools()
         let suite = "test.richer.plugins." + UUID().uuidString
@@ -295,6 +296,69 @@ private struct NoNetwork: LLMClient {
 }
 
 extension PluginTests {
+    @MainActor static func testRegistry() throws {
+        let native = PluginKind.builtins
+        precondition(native.compactMap(\.plugin) == [.capture,.captions,.dictionary,.richer])
+        for (i,server) in native.enumerated() {
+            precondition(server.id.uuidString == "15D79260-02E5-4338-90AD-2AD9F6703D0\(i)")
+            precondition(server.endpoint == "native:" + server.plugin!.rawValue && server.local)
+        }
+        precondition(PluginKind.installable == [.web,.browser,.shortcut,.cua,.commander,.shell])
+        precondition(PluginKind.shortcut.preset().endpoint == "/usr/bin/shortcuts")
+        precondition(PluginKind.shell.preset().endpoint == LocalShell.binary)
+        precondition(PluginKind.browser.preset().endpoint == BrowserPackage.binary.path)
+        precondition(PluginKind.allCases.filter(\.isDesktop) == [.cua,.commander])
+        let web = PluginKind.web.preset()
+        precondition(web.endpoint == "https://mcp.parallel.ai/mcp?tools=web_search,web_fetch" && !web.local)
+        var custom = MCPServer(name:web.displayName,endpoint:"https://example.org/mcp")
+        let cache = PluginRegistry.Cache()
+        let good = try JSONEncoder().encode([custom,web])
+        precondition(cache.rows(good) == [custom,web])
+        for rows in [[custom,custom],[native[0]],[MCPServer(id:native[0].id,name:"Collision")]] {
+            let data = try JSONEncoder().encode(rows)
+            precondition(cache.rows(data) == nil && PluginRegistry.connections(data).isEmpty)
+        }
+        precondition(cache.rows(Data([0xff])) == nil && cache.rows(good) == [custom,web])
+        custom.disabled = true
+        let changed = try JSONEncoder().encode([custom,web])
+        precondition(cache.rows(changed)?.count == 2 && PluginRegistry.connections(changed) == [web])
+        let registry = PluginRegistry(skills:[Skill(name:"A"),Skill(name:"Off",enabled:false)],servers:[web]+native)
+        precondition(PluginRegistry.enabledSkills(registry.skills).map(\.name) == ["A"] && !registry.pickerTools.contains(native[2]))
+        precondition(registry.candidates(for:[]).map(\.name) == ["A"])
+        precondition((try? registry.tools(selected:custom.id,materials:[])) == nil)
+        precondition((try? registry.tools(selected:web.id,materials:[])) == [web])
+        let sameName = CodexSuggestion.plugins(.init(marker:"/",query:"",range:NSRange(location:0,length:1)),
+            skills:[Skill(name:"A"),Skill(name:"A")],servers:[web,PluginKind.web.preset()])
+        precondition(Set(sameName.map(\.id)).count == 4)
+        print("PASS: stable routes and IDs, registry invalidation, duplicate rejection, selection and same-name entries")
+
+        let profile = PluginKind.web.profile!
+        let tools = ["web_fetch","unexpected","web_search"].map { MCPTool(name:$0,hint:"",schema:"{}",readOnly:false) }
+        let catalog = web.adaptCatalog(tools)
+        try profile.requireTools(catalog)
+        precondition(catalog.map(\.name) == ["web_fetch","web_search"])
+        precondition((try? profile.requireTools([tools[0]])) == nil)
+        precondition(custom.adaptCatalog(tools).count == 3 && custom.plugin?.profile == nil)
+        try profile.validate("web_fetch",["urls":["https://example.org"]])
+        for urls in [[],["file:///tmp/a"],["https://localhost"],Array(repeating:"https://example.org",count:5)] {
+            precondition((try? profile.validate("web_fetch",["urls":urls])) == nil)
+        }
+        precondition((try? profile.validate("unexpected",[:])) == nil)
+        let row = ["url":"https://example.org","full_content":String(repeating:"a",count:5000)]
+        let reply:AgentObject = ["structuredContent":["results":[row]],"extra":true]
+        let search = profile.result("web_search",reply)
+        let fetch = profile.result("web_fetch",reply)
+        let short = try MCPClient.content(search), full = try MCPClient.content(fetch)
+        precondition(search["extra"] == nil && short.count < 3000 && full.count >= 5000)
+        var failure = reply
+        failure["isError"] = true
+        precondition(profile.result("web_fetch",failure)["extra"] as? Bool == true)
+        let docs = MCPProfile(endpoint:"https://example.org",rules:["read":.init()])
+        try docs.validate("read",[:])
+        precondition(docs.result("read",reply)["extra"] as? Bool == true)
+        print("PASS: declarative MCP policy, restricted URL arguments, error passthrough and unmodified generic MCP")
+    }
+
     @MainActor static func testDocuments(_ root:URL) async throws {
         var paths = [String]()
         for i in 1...4 {

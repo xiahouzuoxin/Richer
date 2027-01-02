@@ -31,6 +31,12 @@ Keep the app and the embedded RicherOCR executable together. Debug uses `com.zuo
 
 For a signed archive, run `tools/package-local.sh build arm64` or `tools/package-local.sh build x86_64`. The script verifies both executables against the pinned certificate and requested architecture after extracting the ZIP. Keep the local signing file out of version control.
 
+## Plugin registration
+
+Register built-in tools in `PluginRegistry.swift`. Keep the existing `PluginKind` raw values and native UUIDs stable across upgrades because they identify saved permissions. Use the registry snapshot for selection and discovery. Keep installation and execution details in the owning adapter.
+
+Custom HTTP and stdio MCP servers use the standard client. For a bundled remote service, define a host-owned `MCPProfile` with its endpoint and allowed tools. Keep service-specific argument checks and result formatting there. Never infer a privileged profile from a user-supplied name or URL. Browser and desktop adapters retain their own target checks.
+
 ## Offline tests
 
 Run from the repository root after building Debug. If you set `-clonedSourcePackagesDirPath`, export `RICHER_PACKAGES` as that directory’s absolute path.
@@ -72,6 +78,7 @@ products="$PWD/build/Build/Products/Release"
 tools/tests/run-native-bench.sh "$products"
 tools/tests/run-native-bench.sh "$products" --prepare-only
 tools/tests/run-native-bench.sh "$products" --hidden --switch-history
+tools/tests/run-native-bench.sh "$products" --hidden --plugin-catalog
 tools/tests/run-native-bench.sh "$products" --hidden --quiet
 tools/tests/run-native-bench.sh "$products" --hidden --quiet --tg --many
 tools/tests/run-native-bench.sh "$products" --transcript
@@ -93,6 +100,8 @@ tools/tests/run-native-bench.sh "$products" --local-history "$HOME/Library/Appli
 ~~~
 
 Run each pipeline mode in a separate process for a fresh peak RSS counter. The reference mode uses full-image JSON serialization, one function per service, unmodified tool results and full-prefix history fetches. The optimized mode uses the production request builder, discovery and incremental page queries. Both verify the resulting 300 session IDs against a single fetch. Payload counts are serialized JSON bytes. These fixtures use synthetic inputs and an in-memory store without model calls.
+
+The plugin catalog benchmark measures first lookup and repeated slash-command suggestions with 100 or 500 synthetic skills and 20 offline MCP servers. It excludes server startup and model calls.
 
 ## Source layout
 

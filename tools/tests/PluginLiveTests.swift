@@ -68,6 +68,7 @@ import Foundation
         store.add(config)
         vm = InputViewModel(providerStore:store,library:SkillLibrary(defaults:prefs),toolDefaults:prefs)
         vm.session.override = config
+        vm.selectPlugin(server.id)
         vm.inputText = "Public test"
         vm.session.lastProvider = config
         let plan = try vm.session.makePlan(vm)

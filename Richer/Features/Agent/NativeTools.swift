@@ -2,15 +2,6 @@ import AppKit
 import ImageIO
 
 extension PluginKind {
-    var inProcess: Bool { self == .capture || self == .captions || self == .dictionary || self == .richer }
-
-    // Stable identities without inserting pseudo-connections in the user's MCP registry.
-    static let builtins: [MCPServer] = [PluginKind.capture, .captions, .dictionary, .richer].enumerated().map { index, kind in
-        var server = kind.preset()
-        server.id = UUID(uuidString:"15D79260-02E5-4338-90AD-2AD9F6703D0\(index)")!
-        return server
-    }
-
     private static let captureTools = PluginKind.capture.makeNativeCatalog()
     private static let captionTools = PluginKind.captions.makeNativeCatalog()
     static let captionControls = captionTools.filter { $0.name != "get_transcript" }

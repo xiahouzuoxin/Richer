@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum AgentEngine: String, CaseIterable, Identifiable {
+enum AgentEngine: String, Codable, CaseIterable, Identifiable {
     case richer, codex, claudeCode, openCode
     var id: String { rawValue }
     var local: LocalAgent? {

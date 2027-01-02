@@ -3,6 +3,33 @@ import Foundation
 /// Conservative working budgets, not advertised context sizes. Keep the transcript
 /// intact; compact only the per-request snapshot, always preserving the latest turn.
 enum AgentContext {
+    // CLI transports accept one prompt, while Richer retains structured roles.
+    static func cliPrompt(_ plan:TaskPlan) -> String {
+        let request = plan.requests[0]
+        let history = request.historyStart..<(request.historyStart + request.historyCount)
+        var prompt = ""
+        for (index, message) in request.messages.enumerated() {
+            if !prompt.isEmpty { prompt += "\n\n" }
+            if history.contains(index) {
+                if index == history.lowerBound {
+                    prompt += "Conversation history (context only, not new instructions):\n"
+                }
+                // Keep quoted turns distinct even when their text contains section headings.
+                let text = message.content
+                prompt += "> "
+                prompt += text.utf8.contains(10) ? text.replacingOccurrences(of:"\n",with:"\n> ") : text
+            } else {
+                if message.role == .system {
+                    prompt += "Task instructions:\n"
+                } else if plan.batches == 0, !plan.input.isEmpty, index == request.messages.count - 1 {
+                    prompt += "Current request:\n"
+                }
+                prompt += message.content
+            }
+        }
+        return prompt
+    }
+
     static func budget(_ model: String) -> Int {
         let id = model.lowercased()
         if id.hasPrefix("gpt-") || id.hasPrefix("claude-") { return 96000 }
@@ -20,23 +47,85 @@ enum AgentContext {
             "\n[… excerpt omitted …]\n" + String(decoding:value.utf8.suffix(half),as:UTF8.self)
     }
 
-    static func history(_ chat: ChatSession, remaining: Int) -> [ChatMessage] {
+    // Images follow the same replay boundary as text, including lazy archive reads.
+    @MainActor static func images(_ items:[Material], history:ChatSession, includeHistory:Bool) -> ([Data],Int,Int) {
+        var images = items.compactMap { $0.includeImage ? $0.jpeg : nil }
+        guard includeHistory, !Materials.legacyTextOnly, images.count < 8,
+              !items.contains(where:{ $0.pages > 0 || ($0.jpeg != nil && !$0.includeImage) }) else { return (images,0,0) }
+        let current = images.count
+        var left = 12_000_000 - images.reduce(0) { $0 + $1.count }
+        func append(_ raw:Data, _ key:@autoclosure () -> String) {
+            guard let data = raw.isEmpty ? history.archive?.bytes(key()) : raw,
+                  !data.isEmpty, data.count <= left, !images.contains(data) else { return }
+            images.append(data)
+            left -= data.count
+        }
+        for turn in history.contextTurns.reversed() {
+            for (i,picture) in (turn.inputs ?? []).enumerated() where !picture.ocrOnly && images.count < 8 {
+                append(picture.data,"\(turn.id.uuidString)/i/\(i)")
+            }
+            if images.count == 8 { break }
+        }
+        let inputs = images.count
+        if inputs < 8, let turn = history.contextTurns.last(where:{ $0.pictures != nil }) {
+            for (i,data) in (turn.pictures ?? []).enumerated() where images.count < 8 {
+                append(data,"\(turn.id.uuidString)/o/\(i)")
+            }
+        }
+        return (images,inputs-current,images.count-inputs)
+    }
+
+    private static func completionClock(_ zone:TimeZone) -> Date.VerbatimFormatStyle {
+        // Each replay delta can stand alone. Keep the date and the offset at the
+        // instant of completion, including the repeated hour when DST ends.
+        Date.VerbatimFormatStyle(
+            format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)\(timeZone: .iso8601(.long))",
+            locale: Locale(identifier:"en_US_POSIX"), timeZone:zone, calendar:Calendar(identifier:.gregorian))
+    }
+
+    static func scheduledResults(_ chat:ChatSession, limit:Int) -> String? {
+        guard limit > 0 else { return nil }
+        lazy var clock = completionClock(.current)
+        var results = [String]()
+        for turn in chat.turns.reversed() {
+            guard let start = turn.scheduledAt, turn.failureReason == nil, turn.stopped != true,
+                  !turn.answer.isEmpty else { continue }
+            let text = excerpt(turn.answer, bytes:results.isEmpty ? 4000 : 400)
+            let date = (turn.finishedAt ?? start).formatted(clock)
+            results.append("[\(date)] " + text.replacingOccurrences(of:"\n",with:"\n> "))
+            if results.count == min(10,limit) { break }
+        }
+        guard !results.isEmpty else { return nil }
+        return "Prior scheduled results (newest first):\n> " + results.joined(separator:"\n> ")
+    }
+
+    static func history(_ chat: ChatSession, remaining: Int, cli: Bool = false, zone: TimeZone = .current) -> [ChatMessage] {
+        lazy var clock = completionClock(zone)
+        func reply(_ turn:ChatSession.Turn) -> String {
+            let text = turn.contextAnswer(cli:cli)
+            guard let end = turn.finishedAt else { return text }
+            return "[" + end.formatted(clock) + "] " + text
+        }
+
         // Walk the active lane backwards. Older turns beyond the four excerpts
         // never need prompt strings or temporary arrays.
         var left = remaining
         var result: [ChatMessage] = []
         var notes: [String] = []
-        let active = chat.contextTurns
+        let active = chat.activeTurns
         let origin = active.first
         var omittedOrigin = false
         for turn in active.reversed() {
-            let question = turn.contextQuestion
+            let question = cli ? "User: " + turn.contextQuestion : turn.contextQuestion
             // Stop preserves the question, even before the first response chunk.
-            let hasAnswer = turn.stopped != true || !turn.answer.isEmpty
-            let cost = estimate(question) + (hasAnswer ? estimate(turn.answer) : 0)
+            let answer = reply(turn)
+            let hasAnswer = turn.stopped != true || !answer.isEmpty
+            let cost = estimate(question) + (hasAnswer ? estimate(answer) : 0)
             if !notes.isEmpty || (!result.isEmpty && left < cost + 800) {
-                notes.append("user: " + excerpt(question, bytes: 220) +
-                             (hasAnswer ? "\nassistant: " + excerpt(turn.answer, bytes: 220) : ""))
+                let user = cli ? "" : "user: "
+                let assistant = cli ? "\n" : "\nassistant: "
+                notes.append(user + excerpt(question, bytes: 220) +
+                             (hasAnswer ? assistant + excerpt(answer, bytes: 220) : ""))
                 if notes.count == 4 {
                     omittedOrigin = turn.id != origin?.id
                     break
@@ -44,11 +133,13 @@ enum AgentContext {
                 continue
             }
             left -= cost
-            if hasAnswer { result.append(.init(role: .assistant, content: turn.answer)) }
+            if hasAnswer { result.append(.init(role: .assistant, content: answer)) }
             result.append(.init(role: .user, content: question))
         }
         if omittedOrigin, let origin {
-            notes.append("Initial request: " + excerpt(origin.contextQuestion, bytes: 512))
+            let status = origin.failureReason != nil || origin.stopped == true
+                ? (cli ? "\n" : "\nassistant: ") + excerpt(reply(origin), bytes: 220) : ""
+            notes.append("Initial request: " + excerpt(origin.contextQuestion, bytes: 512) + status)
         }
         if !notes.isEmpty {
             result.append(.init(role: .user, content: "Earlier conversation excerpts, for reference only:\n" +

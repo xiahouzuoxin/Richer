@@ -64,11 +64,11 @@ enum HistoryWriter {
         modeOrTargetLang: String,
         provider: ProviderConfig,
         refineOptions: RefineOptions? = nil,
-        replyContext: String? = nil, chat: ChatSession? = nil, promoteTemporary: Bool = false
+        chat: ChatSession? = nil, promoteTemporary: Bool = false
     ) async -> Bool {
         await enqueue(in:context, kind:kind, original:original, result:result,
                       modeOrTargetLang:modeOrTargetLang, provider:provider, refineOptions:refineOptions,
-                      replyContext:replyContext, chat:chat, promoteTemporary:promoteTemporary).value
+                      chat:chat, promoteTemporary:promoteTemporary).value
     }
 
     // Reserve the writer synchronously before a stopped run can hand off to
@@ -81,7 +81,7 @@ enum HistoryWriter {
         modeOrTargetLang: String,
         provider: ProviderConfig,
         refineOptions: RefineOptions? = nil,
-        replyContext: String? = nil, chat: ChatSession? = nil, promoteTemporary: Bool = false
+        chat: ChatSession? = nil, promoteTemporary: Bool = false
     ) -> Task<Bool,Never> {
         guard !offline else { return Task { false } }
         let id = chat?.id ?? UUID()
@@ -139,7 +139,6 @@ enum HistoryWriter {
                 entry.destinationID = destination(provider)
                 entry.refineOptionsData = try refineOptions.map { try JSONEncoder().encode($0) }
                 entry.updateSummary(turns, index: title == entry.customTitle ? snapshot.index : nil)
-                entry.replyContext = replyContext
                 try context.save()
                 if paths {
                     for turn in turns.suffix(promoteTemporary ? turns.count : 1) where turn.outputDirectory != nil {

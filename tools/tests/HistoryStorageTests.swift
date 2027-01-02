@@ -23,7 +23,7 @@ import SwiftData
         let context = original.mainContext
         let id = UUID()
         let answer = ChatSession.Turn(id: UUID(), question: "中文", attachments: ["example.pdf"], skill: "Ask",
-            skillID: "free", model: "", target: "", notes: "", answer: "result", pictures: [Data()],
+            skillID: "free", model: "", target: "", answer: "result", pictures: [Data()],
             codexThread: "fixture", bindingOwner: id, reportedModel: "resolved", fileReferences: ["/tmp/example.pdf"])
         let data = Data(repeating: 85, count: 2_000_000)
         let row = HistoryEntry(id: id, kind: .agent, originalText: "中文", resultText: "result",

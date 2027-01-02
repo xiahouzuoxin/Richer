@@ -231,14 +231,6 @@ final class ProviderStore {
         else { defaults.set(model,forKey:"richer.model." + engine.rawValue) }
     }
 
-    var inputCodexModel: String? {
-        get { defaultAgent == .codex ? codexDefaultModel : nil }
-        set {
-            if let newValue { codexDefaultModel = newValue }
-            defaultAgent = newValue == nil ? .richer : .codex
-        }
-    }
-
     var activeProvider: ProviderConfig? {
         providers.first { $0.id == activeProviderID && $0.kind.isRicherConnection }
             ?? providers.first { $0.kind.isRicherConnection }

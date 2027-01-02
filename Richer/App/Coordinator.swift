@@ -359,7 +359,7 @@ final class Coordinator {
     // from SwiftData only when selected, so deletion and expiry stay effective.
     private func slot(_ vm: InputViewModel) -> TaskSlot {
         let session = vm.session
-        let unsent = !session.materials.items.isEmpty
+        let unsent = session.oneTurnAgent != nil || !session.materials.items.isEmpty
         if vm.awaitingApproval || !session.agentInput.pending.isEmpty || session.agentInput.active != nil || (session.error != nil && !session.lastInput.isEmpty) || session.savingTemporary || session.saveFailed || !session.agentInput.unconfirmed.isEmpty || !vm.followUps.isEmpty || !vm.inputText.isEmpty || session.running || session.pending != nil || session.retry != nil
             || (session.temporary && !session.chat.turns.isEmpty) || unsent || vm.isRecording { return .draft(vm) }
         if !session.chat.turns.isEmpty { return .saved(session.chat.id) }
@@ -996,7 +996,7 @@ extension Coordinator {
         return liveSessions.first(where:{ $0.session.chat.id == id }) ?? vm
     }
 
-    func runAway(_ prompt:String, continuing existing:InputViewModel? = nil, scheduled:Bool = false,
+    func runAway(_ prompt:String, continuing existing:InputViewModel? = nil, scheduledResults:Int? = nil,
                  destination:String, telegram send:Bool, agent:String = "richer") throws -> UUID {
         guard let context = modelContainer?.mainContext, HistoryWriter.savesChats, !HistoryWriter.offline,
               away.count < 4 else { throw TaskIssue("Enable saved history or wait for a free slot.") }
@@ -1007,17 +1007,17 @@ extension Coordinator {
               session.materials.items.isEmpty, session.skill.id == Skill.free.id,
               !pendingDeletion.contains(session.chat.id) else { throw TaskIssue("Chat busy or unavailable.") }
         vm.pluginHost = self
-        if scheduled {
+        if let scheduledResults {
             guard session.routing.pluginID == nil, session.codexOptions.skill == nil,
                   let config = providerStore.awayModel(agent), config.scheduleKey == destination
             else { throw TaskIssue("Review the model or private context on Mac.") }
             if existing != nil, liveSessions.contains(where:{ $0 === vm }) {
                 guard session.provider(providerStore)?.scheduleKey == destination else { throw TaskIssue("Chat model changed.") }
             } else { session.override = config }
-            session.scheduledRun = true
+            session.scheduledResults = scheduledResults
         }
-        defer { if !session.running { session.scheduledRun = false } }
-        if !scheduled, existing == nil, agent != "richer" {
+        defer { if !session.running { session.scheduledResults = nil } }
+        if scheduledResults == nil, existing == nil, agent != "richer" {
             guard let config = providerStore.awayModel(agent) else { throw TaskIssue("Agent unavailable.") }
             session.override = config
         }
